@@ -1,0 +1,1 @@
+{"interface_name":"nope0","v4":{"gateway_ip":"192.0.2.1","range_start":"192.0.2.10","range_end":"192.0.2.20","subnet_mask":"255.255.255.0","lease_duration":3600},"v6":{"range_start":"","lease_duration":86400},"leases":[],"static_leases":[],"enabled":true}

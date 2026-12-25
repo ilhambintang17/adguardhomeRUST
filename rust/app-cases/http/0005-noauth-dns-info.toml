@@ -1,0 +1,7 @@
+[request]
+method = "GET"
+path = "/control/dns_info"
+
+[response]
+status = 401
+optional_headers = []

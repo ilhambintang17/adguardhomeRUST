@@ -1,0 +1,1 @@
+{"allowed_clients":[],"disallowed_clients":["192.0.2.7","2001:db8::/32","bad-client"],"blocked_hosts":["version.bind","||y.example^"]}

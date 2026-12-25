@@ -1,0 +1,11 @@
+[request]
+method = "PUT"
+path = "/control/safesearch/settings"
+body = "{}"
+
+[request.headers]
+Content-Type = "application/json"
+
+[response]
+status = 401
+optional_headers = []

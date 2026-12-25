@@ -1,0 +1,1 @@
+{"interface_name":"lo","v4":{"gateway_ip":"192.0.2.1","range_start":"192.0.2.10","range_end":"192.0.2.20","subnet_mask":"1.2.3.4","lease_duration":3600},"v6":{"range_start":"2001:db8::1","lease_duration":60},"leases":[],"static_leases":[],"enabled":false}

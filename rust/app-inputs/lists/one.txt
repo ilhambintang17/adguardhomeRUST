@@ -1,0 +1,7 @@
+! Title: Local List One
+||one.example^
+@@||ok.one.example^
+127.0.0.1 hosts.example
+/regex[0-9]+/
+||mod.example^$dnstype=AAAA
+||rw.example^$dnsrewrite=NOERROR;A;192.0.2.7

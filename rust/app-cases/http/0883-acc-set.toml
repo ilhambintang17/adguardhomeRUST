@@ -1,0 +1,18 @@
+[request]
+method = "POST"
+path = "/control/access/set"
+body = '{"allowed_clients": ["192.0.2.1", "192.0.2.0/24", "cli-1"], "disallowed_clients": [], "blocked_hosts": ["x.example"]}'
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+Content-Type = "application/json"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+expires = "0"
+pragma = "no-cache"
+vary = "Accept-Encoding"

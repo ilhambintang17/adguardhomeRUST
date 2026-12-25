@@ -1,0 +1,1 @@
+{"reason":"FilteredBlackList","rules":[{"text":"||deny.example^$denyallow=x.deny.example","filter_list_id":0}],"service_name":"","cname":"","ip_addrs":null}

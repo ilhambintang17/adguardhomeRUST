@@ -1,0 +1,1 @@
+decoding json: json: cannot unmarshal string into Go value of type dhcpd.leaseStatic

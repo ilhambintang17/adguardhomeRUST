@@ -1,0 +1,1 @@
+{"reason":"RewriteEtcHosts","rules":[{"text":"127.0.0.1 localhost","filter_list_id":-1}],"service_name":"","cname":"","ip_addrs":null}

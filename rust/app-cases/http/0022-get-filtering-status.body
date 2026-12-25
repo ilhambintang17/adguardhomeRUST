@@ -1,0 +1,1 @@
+{"filters":null,"whitelist_filters":null,"user_rules":["||blocked.example^","@@||fine.blocked.example^","||rewrite.example^$dnsrewrite=192.0.2.5"],"interval":0,"enabled":true}

@@ -1,0 +1,17 @@
+[request]
+method = "GET"
+path = "/control/logout"
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+
+[response]
+status = 302
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+expires = "0"
+location = "/login.html"
+pragma = "no-cache"
+vary = "Accept-Encoding"

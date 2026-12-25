@@ -1,0 +1,19 @@
+[request]
+method = "PUT"
+path = "/control/parental"
+body = '{"enabled": false}'
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+Content-Type = "application/json"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+content-type = "application/json"
+expires = "0"
+pragma = "no-cache"
+vary = "Accept-Encoding"

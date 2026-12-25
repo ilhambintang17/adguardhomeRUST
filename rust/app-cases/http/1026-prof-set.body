@@ -1,0 +1,1 @@
+reading req: json: cannot unmarshal number into Go struct field profileJSON.theme of type configmgr.Theme: JSON value must be string type

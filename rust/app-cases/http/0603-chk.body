@@ -1,0 +1,1 @@
+{"reason":"RewriteRule","rules":[{"text":"||rw.example^$dnsrewrite=NOERROR;A;192.0.2.7","filter_list_id":[..]}],"service_name":"","cname":"","ip_addrs":null}

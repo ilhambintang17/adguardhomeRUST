@@ -1,0 +1,7 @@
+[request]
+method = "POST"
+path = "/control/dhcp/reset"
+
+[response]
+status = 401
+optional_headers = []

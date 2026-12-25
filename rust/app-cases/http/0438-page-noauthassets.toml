@@ -1,0 +1,11 @@
+[request]
+method = "GET"
+path = "/assets/"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "text/html; charset=utf-8"
+vary = "Accept-Encoding"

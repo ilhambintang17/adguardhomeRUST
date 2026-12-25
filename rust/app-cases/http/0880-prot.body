@@ -1,0 +1,1 @@
+reading req: json: cannot unmarshal number into Go struct field protectionJSON.enabled of type bool

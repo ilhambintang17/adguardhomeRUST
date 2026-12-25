@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/control/tls/validate"
+body = "{}"
+
+[request.headers]
+Content-Type = "application/json"
+
+[response]
+status = 401
+optional_headers = []

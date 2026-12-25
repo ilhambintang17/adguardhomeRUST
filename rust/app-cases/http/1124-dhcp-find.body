@@ -1,0 +1,1 @@
+{"v4":{"other_server":{"found":"error","error":"couldn't find interface by name nope0: route ip+net: no such network interface"},"static_ip":{"static":"error","error":"no information about static ip"}},"v6":{"other_server":{"found":"error","error":"couldn't find interface by name nope0: route ip+net: no such network interface"}}}

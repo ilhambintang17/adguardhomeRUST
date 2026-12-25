@@ -1,0 +1,7 @@
+[request]
+method = "POST"
+path = "/control/cache_clear"
+
+[response]
+status = 401
+optional_headers = []

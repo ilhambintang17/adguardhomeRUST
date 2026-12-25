@@ -1,0 +1,20 @@
+[request]
+method = "POST"
+path = "/control/clients/delete"
+body = "{"
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+Content-Type = "application/json"
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+content-type = "text/plain; charset=utf-8"
+expires = "0"
+pragma = "no-cache"
+vary = "Accept-Encoding"
+x-content-type-options = "nosniff"

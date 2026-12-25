@@ -1,0 +1,1 @@
+json decode: json: cannot unmarshal number -1 into Go struct field filteringConfig.interval of type uint32

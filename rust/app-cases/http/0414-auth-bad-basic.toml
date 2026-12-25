@@ -1,0 +1,10 @@
+[request]
+method = "GET"
+path = "/control/status"
+
+[request.headers]
+Authorization = "Basic YWRtaW46d3Jvbmc="
+
+[response]
+status = 401
+optional_headers = []

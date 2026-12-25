@@ -1,0 +1,19 @@
+[request]
+method = "POST"
+path = "/control/login"
+body = '{"name": "admin", "password": "no"}'
+
+[request.headers]
+Content-Type = "application/json"
+
+[response]
+status = 429
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+content-type = "text/plain; charset=utf-8"
+expires = "0"
+pragma = "no-cache"
+retry-after = "899"
+x-content-type-options = "nosniff"

@@ -1,0 +1,1 @@
+{"allowed_clients":["192.0.2.1","192.0.2.0/24","cli-1"],"disallowed_clients":[],"blocked_hosts":["x.example"]}

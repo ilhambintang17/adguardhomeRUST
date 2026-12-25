@@ -1,0 +1,17 @@
+[request]
+method = "GET"
+path = "/apple/dot.mobileconfig?host=dns.example.com"
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+content-disposition = "attachment; filename=dot.mobileconfig"
+content-type = "application/xml"
+expires = "0"
+pragma = "no-cache"

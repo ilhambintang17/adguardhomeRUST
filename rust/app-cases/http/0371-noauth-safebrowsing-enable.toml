@@ -1,0 +1,7 @@
+[request]
+method = "POST"
+path = "/control/safebrowsing/enable"
+
+[response]
+status = 401
+optional_headers = []

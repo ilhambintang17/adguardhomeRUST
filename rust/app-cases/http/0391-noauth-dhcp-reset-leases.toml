@@ -1,0 +1,7 @@
+[request]
+method = "POST"
+path = "/control/dhcp/reset_leases"
+
+[response]
+status = 401
+optional_headers = []

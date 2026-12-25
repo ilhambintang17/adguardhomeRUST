@@ -1,0 +1,1 @@
+{"reason":"RewriteRule","rules":[{"text":"||nx.example^$dnsrewrite=NXDOMAIN;;","filter_list_id":0}],"service_name":"","cname":"","ip_addrs":null}

@@ -1,0 +1,14 @@
+[request]
+method = "GET"
+path = "/assets/"
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "text/html; charset=utf-8"
+vary = "Accept-Encoding"

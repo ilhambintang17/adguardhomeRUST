@@ -1,0 +1,18 @@
+[request]
+method = "POST"
+path = "/control/dns_config"
+body = '{"cache_ttl_min": 10, "cache_ttl_max": 100}'
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+Content-Type = "application/json"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+expires = "0"
+pragma = "no-cache"
+vary = "Accept-Encoding"

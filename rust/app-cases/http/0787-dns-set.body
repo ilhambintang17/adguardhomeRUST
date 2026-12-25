@@ -1,0 +1,1 @@
+decoding request: json: cannot unmarshal number -1 into Go struct field jsonDNSConfig.blocked_response_ttl of type uint32

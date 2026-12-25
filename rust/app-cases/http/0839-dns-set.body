@@ -1,0 +1,1 @@
+validating dns config: checking bootstrap tls://dns.example: not a bootstrap: ParseAddr("dns.example"): unexpected character (at "dns.example")

@@ -1,0 +1,1 @@
+validating dns config: upstream servers: parsing error at index 0: cannot prepare the upstream: invalid port 99999: strconv.ParseUint: parsing "99999": value out of range

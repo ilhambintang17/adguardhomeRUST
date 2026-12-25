@@ -1,0 +1,1 @@
+json.Decode: json: cannot unmarshal string into Go struct field rewriteSettings.enabled of type bool

@@ -1,0 +1,14 @@
+[request]
+method = "GET"
+path = "/apple/doh.mobileconfig?host=dns.example.com"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+content-disposition = "attachment; filename=doh.mobileconfig"
+content-type = "application/xml"
+expires = "0"
+pragma = "no-cache"

@@ -1,0 +1,1 @@
+Couldn't fetch filter from URL "http://127.0.0.1:1/list.txt": Get "http://127.0.0.1:1/list.txt": dial tcp 127.0.0.1:1: connect: connection refused

@@ -1,0 +1,7 @@
+[request]
+method = "POST"
+path = "/control/parental/enable"
+
+[response]
+status = 401
+optional_headers = []

@@ -1,0 +1,7 @@
+[request]
+method = "GET"
+path = "/control/safebrowsing/status"
+
+[response]
+status = 401
+optional_headers = []

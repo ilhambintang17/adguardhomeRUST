@@ -1,0 +1,1 @@
+validating dns config: upstream servers: parsing error at index 0: cannot prepare the upstream: failed to parse sdns://bad: unsupported stamp version or protocol

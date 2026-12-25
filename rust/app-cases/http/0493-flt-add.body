@@ -1,0 +1,1 @@
+checking filter: bad http(s) url "ftp://x.example/a": scheme: bad enum value: "ftp"; want "http" or "https"

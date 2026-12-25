@@ -1,0 +1,18 @@
+[request]
+method = "POST"
+path = "/control/dhcp/set_config"
+body = '{"enabled": false, "interface_name": "lo", "v4": {"gateway_ip": "192.0.2.1", "subnet_mask": "255.255.255.0", "range_start": "192.0.2.10", "range_end": "192.0.2.20", "lease_duration": 3600}}'
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+Content-Type = "application/json"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+expires = "0"
+pragma = "no-cache"
+vary = "Accept-Encoding"

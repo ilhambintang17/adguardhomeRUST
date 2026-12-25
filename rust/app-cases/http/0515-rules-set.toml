@@ -1,0 +1,18 @@
+[request]
+method = "POST"
+path = "/control/filtering/set_rules"
+body = '{"rules": ["||blocked.example^", "@@||fine.blocked.example^", "192.0.2.77 hosts.example h2.example", "||rewrite.example^$dnsrewrite=192.0.2.5", "||cn.example^$dnsrewrite=NOERROR;CNAME;a.example", "||mx.example^$dnsrewrite=NOERROR;MX;10 mail.example", "||nx.example^$dnsrewrite=NXDOMAIN;;", "||t.example^$dnstype=AAAA", "||cl.example^$client=192.0.2.200", "! comment", "", "# hash", "/^re[0-9]+\\.example$/", "||bad^$unknown", "||imp.example^$important", "@@||imp.example^", "||ref.example^$dnsrewrite=REFUSED", "|exact.example|", "part.exa", "||svcb.example^$dnsrewrite=NOERROR;HTTPS;1 . alpn=h3", "||deny.example^$denyallow=x.deny.example", "*.wild.example", "||bf.example^$badfilter", "||bf.example^", "::1 six.example"]}'
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+Content-Type = "application/json"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+expires = "0"
+pragma = "no-cache"
+vary = "Accept-Encoding"

@@ -1,0 +1,7 @@
+[request]
+method = "POST"
+path = "/control/parental/disable"
+
+[response]
+status = 401
+optional_headers = []

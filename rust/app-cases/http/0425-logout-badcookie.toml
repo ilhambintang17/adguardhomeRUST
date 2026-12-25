@@ -1,0 +1,11 @@
+[request]
+method = "GET"
+path = "/control/logout"
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+Cookie = "agh_session=zz"
+
+[response]
+status = 401
+optional_headers = []

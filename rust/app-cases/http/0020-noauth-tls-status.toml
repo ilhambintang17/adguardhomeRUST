@@ -1,0 +1,7 @@
+[request]
+method = "GET"
+path = "/control/tls/status"
+
+[response]
+status = 401
+optional_headers = []

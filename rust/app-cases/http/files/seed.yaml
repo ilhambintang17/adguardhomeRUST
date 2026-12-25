@@ -1,0 +1,12 @@
+schema_version: 35
+http: {address: "127.0.0.1:13000", session_ttl: 720h}
+users: [{name: admin, password: "$2a$04$1W.2kcqb2JjeegvXyxHlauJwxhoOm73CrNrhVodTqQC536xLX9qFO"}]
+auth_attempts: 5
+block_auth_min: 15
+dns: {bind_hosts: ["127.0.0.1"], port: 15399, upstream_dns: ["127.0.0.1:15398"], bootstrap_dns: ["127.0.0.1:15398"], ratelimit: 0, cache_enabled: true, cache_size: 4194304, upstream_mode: load_balance, upstream_timeout: 300ms}
+querylog: {enabled: true, file_enabled: false, interval: 24h, size_memory: 1000}
+statistics: {enabled: true, interval: 24h}
+filters: []
+user_rules: ["||blocked.example^", "@@||fine.blocked.example^", "||rewrite.example^$dnsrewrite=192.0.2.5"]
+filtering: {protection_enabled: true, filtering_enabled: true, blocking_mode: default, filters_update_interval: 0, blocked_response_ttl: 10, safe_fs_patterns: ["/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/app-inputs/lists/*"]}
+clients: {runtime_sources: {whois: false, arp: false, rdns: false, dhcp: false, hosts: false}, persistent: []}

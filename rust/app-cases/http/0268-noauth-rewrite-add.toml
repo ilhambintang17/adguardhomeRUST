@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/control/rewrite/add"
+body = "{}"
+
+[request.headers]
+Content-Type = "application/json"
+
+[response]
+status = 401
+optional_headers = []

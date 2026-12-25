@@ -1,0 +1,17 @@
+[request]
+method = "GET"
+path = "/control/filtering/check_host?name=sub.blocked.example"
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+content-type = "application/json"
+expires = "0"
+pragma = "no-cache"
+vary = "Accept-Encoding"

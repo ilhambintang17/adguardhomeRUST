@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/control/dhcp/find_active_dhcp"
+body = "{}"
+
+[request.headers]
+Content-Type = "application/json"
+
+[response]
+status = 401
+optional_headers = []

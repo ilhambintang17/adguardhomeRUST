@@ -1,0 +1,1 @@
+{"reason":"RewriteRule","rules":[{"text":"||mx.example^$dnsrewrite=NOERROR;MX;10 mail.example","filter_list_id":0}],"service_name":"","cname":"","ip_addrs":null}

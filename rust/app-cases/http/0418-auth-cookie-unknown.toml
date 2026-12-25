@@ -1,0 +1,10 @@
+[request]
+method = "GET"
+path = "/control/status"
+
+[request.headers]
+Cookie = "agh_session=abababababababababababababababab"
+
+[response]
+status = 401
+optional_headers = []

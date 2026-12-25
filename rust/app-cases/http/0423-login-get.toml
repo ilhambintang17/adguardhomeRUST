@@ -1,0 +1,14 @@
+[request]
+method = "GET"
+path = "/control/login"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "text/plain; charset=utf-8"
+expires = "0"
+pragma = "no-cache"
+vary = "Accept-Encoding"
+x-content-type-options = "nosniff"

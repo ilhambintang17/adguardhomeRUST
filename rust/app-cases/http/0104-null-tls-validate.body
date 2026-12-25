@@ -1,0 +1,1 @@
+{"not_before":"0001-01-01T00:00:00Z","not_after":"0001-01-01T00:00:00Z","dns_names":null,"valid_cert":false,"valid_chain":false,"valid_key":false,"valid_pair":false,"certificate_chain":"","certificate_path":"","dnscrypt_config_file":"","private_key":"","private_key_path":"","port_dnscrypt":0,"enabled":false,"force_https":false,"private_key_saved":false,"serve_plain_dns":null}

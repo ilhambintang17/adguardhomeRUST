@@ -1,0 +1,1 @@
+validating dns config: cache_ttl_min must be less than or equal to cache_ttl_max

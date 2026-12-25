@@ -1,0 +1,18 @@
+[request]
+method = "POST"
+path = "/control/dns_config"
+body = '{"upstream_dns": ["127.0.0.1:15398"], "bootstrap_dns": ["127.0.0.1:15398"]}'
+
+[request.headers]
+Authorization = "Basic YWRtaW46dGVzdC1wYXNzd29yZC0x"
+Content-Type = "application/json"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store, no-cache, must-revalidate, proxy-revalidate"
+expires = "0"
+pragma = "no-cache"
+vary = "Accept-Encoding"
