@@ -3,11 +3,12 @@
 mod netip;
 mod netutil;
 mod text;
+mod url;
 
 use crate::common::{Op, Outcome, Rng};
 
 pub fn all() -> Vec<Op> {
-    [text::ops(), netip::ops(), netutil::ops()]
+    [text::ops(), netip::ops(), netutil::ops(), url::ops()]
         .into_iter()
         .flatten()
         .collect()

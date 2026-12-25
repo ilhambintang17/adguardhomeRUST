@@ -841,7 +841,7 @@ pub fn validate_http_url(url: Option<&Url>) -> Result<(), Error> {
 
     if [SCHEME_HTTP, SCHEME_HTTPS]
         .iter()
-        .any(|s| url.scheme.eq_ignore_ascii_case(s))
+        .any(|s| crate::lower::equal_fold(&url.scheme, s))
     {
         return Ok(());
     }
@@ -857,4 +857,643 @@ pub fn validate_http_url(url: Option<&Url>) -> Result<(), Error> {
     );
 
     Err(err.context(format!("bad http(s) url {}", quote(url.to_bytes()))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url_with_scheme(scheme: &str, host: &str) -> Url {
+        Url {
+            scheme: scheme.to_owned(),
+            host: host.into(),
+            ..Url::default()
+        }
+    }
+
+    // Cases from Go net/url/url_test.go: urltests.
+    #[test]
+    fn parse_and_roundtrip_like_go() {
+        let cases: &[(&str, Url, &str)] = &[
+            (
+                "http://www.google.com",
+                url_with_scheme("http", "www.google.com"),
+                "",
+            ),
+            (
+                "http://www.google.com/",
+                Url {
+                    scheme: "http".into(),
+                    host: "www.google.com".into(),
+                    path: "/".into(),
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "http://www.google.com/file%20one%26two",
+                Url {
+                    scheme: "http".into(),
+                    host: "www.google.com".into(),
+                    path: "/file one&two".into(),
+                    raw_path: "/file%20one%26two".into(),
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "http://www.google.com/#file%20one%26two",
+                Url {
+                    scheme: "http".into(),
+                    host: "www.google.com".into(),
+                    path: "/".into(),
+                    fragment: "file one&two".into(),
+                    raw_fragment: "file%20one%26two".into(),
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "ftp://webmaster@www.google.com/",
+                Url {
+                    scheme: "ftp".into(),
+                    user: Some(Userinfo::new("webmaster")),
+                    host: "www.google.com".into(),
+                    path: "/".into(),
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "ftp://john%20doe@www.google.com/",
+                Url {
+                    scheme: "ftp".into(),
+                    user: Some(Userinfo::new("john doe")),
+                    host: "www.google.com".into(),
+                    path: "/".into(),
+                    ..Url::default()
+                },
+                "ftp://john%20doe@www.google.com/",
+            ),
+            (
+                "http://www.google.com/?",
+                Url {
+                    scheme: "http".into(),
+                    host: "www.google.com".into(),
+                    path: "/".into(),
+                    force_query: true,
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "http://www.google.com/?foo=bar?",
+                Url {
+                    scheme: "http".into(),
+                    host: "www.google.com".into(),
+                    path: "/".into(),
+                    raw_query: "foo=bar?".into(),
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "http:www.google.com/?q=go+language",
+                Url {
+                    scheme: "http".into(),
+                    opaque: "www.google.com/".into(),
+                    raw_query: "q=go+language".into(),
+                    ..Url::default()
+                },
+                "http:www.google.com/?q=go+language",
+            ),
+            (
+                "mailto:/webmaster@golang.org",
+                Url {
+                    scheme: "mailto".into(),
+                    path: "/webmaster@golang.org".into(),
+                    omit_host: true,
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "mailto:webmaster@golang.org",
+                Url {
+                    scheme: "mailto".into(),
+                    opaque: "webmaster@golang.org".into(),
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "/foo?query=http://bad",
+                Url {
+                    path: "/foo".into(),
+                    raw_query: "query=http://bad".into(),
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "//foo",
+                Url {
+                    host: "foo".into(),
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "///threeslashes",
+                Url {
+                    path: "///threeslashes".into(),
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "http://j@ne:password@google.com/p@th?q=@go",
+                Url {
+                    scheme: "http".into(),
+                    user: Some(Userinfo::with_password("j@ne", "password")),
+                    host: "google.com".into(),
+                    path: "/p@th".into(),
+                    raw_query: "q=@go".into(),
+                    ..Url::default()
+                },
+                "http://j%40ne:password@google.com/p@th?q=@go",
+            ),
+            (
+                "http://www.google.com/?q=go+language#foo&bar",
+                Url {
+                    scheme: "http".into(),
+                    host: "www.google.com".into(),
+                    path: "/".into(),
+                    raw_query: "q=go+language".into(),
+                    fragment: "foo&bar".into(),
+                    ..Url::default()
+                },
+                "http://www.google.com/?q=go+language#foo&bar",
+            ),
+            (
+                "file:///home/adg/rabbits",
+                Url {
+                    scheme: "file".into(),
+                    path: "/home/adg/rabbits".into(),
+                    ..Url::default()
+                },
+                "file:///home/adg/rabbits",
+            ),
+            (
+                "MaIlTo:webmaster@golang.org",
+                Url {
+                    scheme: "mailto".into(),
+                    opaque: "webmaster@golang.org".into(),
+                    ..Url::default()
+                },
+                "mailto:webmaster@golang.org",
+            ),
+            (
+                "http://[fe80::1%25%65%6e%301-._~]:8080/",
+                Url {
+                    scheme: "http".into(),
+                    host: "[fe80::1%en01-._~]:8080".into(),
+                    path: "/".into(),
+                    ..Url::default()
+                },
+                "http://[fe80::1%25en01-._~]:8080/",
+            ),
+            (
+                "http://rest.rsc.io/foo%2fbar/baz%2Fquux?alt=media",
+                Url {
+                    scheme: "http".into(),
+                    host: "rest.rsc.io".into(),
+                    path: "/foo/bar/baz/quux".into(),
+                    raw_path: "/foo%2fbar/baz%2Fquux".into(),
+                    raw_query: "alt=media".into(),
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "http://host/!$&'()*+,;=:@[hello]",
+                Url {
+                    scheme: "http".into(),
+                    host: "host".into(),
+                    path: "/!$&'()*+,;=:@[hello]".into(),
+                    raw_path: "/!$&'()*+,;=:@[hello]".into(),
+                    ..Url::default()
+                },
+                "",
+            ),
+            (
+                "http://hello.世界.com/foo",
+                Url {
+                    scheme: "http".into(),
+                    host: "hello.世界.com".into(),
+                    path: "/foo".into(),
+                    ..Url::default()
+                },
+                "http://hello.%E4%B8%96%E7%95%8C.com/foo",
+            ),
+            (
+                "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn",
+                Url {
+                    scheme: "magnet".into(),
+                    raw_query: "xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn".into(),
+                    ..Url::default()
+                },
+                "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn",
+            ),
+            (
+                "postgres://host1:1,host2:2,host3:3",
+                url_with_scheme("postgres", "host1:1,host2:2,host3:3"),
+                "",
+            ),
+        ];
+
+        for (input, want, roundtrip) in cases {
+            let got = Url::parse(input).unwrap();
+            assert_eq!(&got, want, "parse {input}");
+            let expected = if roundtrip.is_empty() {
+                *input
+            } else {
+                *roundtrip
+            };
+            assert_eq!(got.to_bytes(), expected, "to_bytes {input}");
+        }
+    }
+
+    // Constructed URLs (not parsed), from url_test.go: urltests/stringURLTests/TestURLRedacted.
+    #[test]
+    fn constructed_url_to_bytes_and_redacted() {
+        let constructed = [
+            (
+                Url {
+                    scheme: "http".into(),
+                    omit_host: true,
+                    path: "//host/path".into(),
+                    ..Url::default()
+                },
+                "http:%2F/host/path",
+            ),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "www.google.com".into(),
+                    path: "search".into(),
+                    ..Url::default()
+                },
+                "http://www.google.com/search",
+            ),
+            (
+                Url {
+                    path: "this:that".into(),
+                    ..Url::default()
+                },
+                "./this:that",
+            ),
+            (
+                Url {
+                    path: "here/this:that".into(),
+                    ..Url::default()
+                },
+                "here/this:that",
+            ),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "www.google.com".into(),
+                    path: "this:that".into(),
+                    ..Url::default()
+                },
+                "http://www.google.com/this:that",
+            ),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "example.com".into(),
+                    path: "*".into(),
+                    ..Url::default()
+                },
+                "http://example.com/*",
+            ),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "hello.世界.com".into(),
+                    user: Some(Userinfo::with_password("u:1", "p@2")),
+                    path: "a b".into(),
+                    force_query: true,
+                    fragment: "x y".into(),
+                    ..Url::default()
+                },
+                "http://u%3A1:p%402@hello.%E4%B8%96%E7%95%8C.com/a%20b?#x%20y",
+            ),
+            (Url::default(), ""),
+        ];
+        for (u, want) in constructed {
+            assert_eq!(u.to_bytes(), want);
+        }
+
+        // TestURLRedacted
+        let redactions = [
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "host.tld".into(),
+                    path: "this:that".into(),
+                    user: Some(Userinfo::with_password("user", "password")),
+                    ..Url::default()
+                },
+                "http://user:xxxxx@host.tld/this:that",
+            ),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "host.tld".into(),
+                    path: "this:that".into(),
+                    user: Some(Userinfo::new("user")),
+                    ..Url::default()
+                },
+                "http://user@host.tld/this:that",
+            ),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "host.tld".into(),
+                    path: "this:that".into(),
+                    user: Some(Userinfo::with_password("", "password")),
+                    ..Url::default()
+                },
+                "http://:xxxxx@host.tld/this:that",
+            ),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "host.tld".into(),
+                    path: "this:that".into(),
+                    user: Some(Userinfo::with_password("user", "")),
+                    ..Url::default()
+                },
+                "http://user:xxxxx@host.tld/this:that",
+            ),
+            (Url::default(), ""),
+        ];
+        for (u, want) in redactions {
+            assert_eq!(u.redacted(), want);
+        }
+    }
+
+    #[test]
+    fn parse_request_uri_and_errors_like_go() {
+        for (input, ok) in [
+            ("http://foo.com", true),
+            ("http://foo.com/", true),
+            ("/", true),
+            ("//not.a.user@not.a.host/just/a/path", true),
+            ("*", true),
+            ("http://[fe80::1%25en0]:8080/", true),
+            ("foo.html", false),
+            ("../dir/", false),
+            (" http://foo.com", false),
+            ("http://192.168.0.%31/", false),
+            ("http://[fe80::%31%25en0]/", false),
+            ("http://[fe80::1%en0]/", false),
+            ("https://1:2:3:4:5:6:7:8", false),
+            ("https://example.com:80:", false),
+            ("", false),
+        ] {
+            assert_eq!(
+                Url::parse_request_uri(input).is_ok(),
+                ok,
+                "request_uri {input}"
+            );
+        }
+
+        assert_eq!(Url::parse("*").unwrap().request_uri(), "*");
+
+        let parse_cases: &[(&[u8], bool)] = &[
+            (b"", false),
+            (b":", true),
+            (b"http://user^:passwo^rd@foo.com/", true),
+            (b"http://foo.com/?foo\nbar", true),
+            (b"http\r://foo.com/", true),
+            (b"http://foo\x7f.com/", true),
+            (b"http://foo.com/ctl\x80", false),
+            (b"http://[192.168.0.1]/", true),
+            (b"http://[::ffff:192.168.0.1]/", false),
+            (b"http://[fe80::1", true),
+            (b"http://.[::1]", true),
+        ];
+        for (input, want_err) in parse_cases {
+            assert_eq!(
+                Url::parse(input).is_err(),
+                *want_err,
+                "parse {}",
+                quote(input)
+            );
+        }
+
+        // urlutil.Parse
+        assert!(Url::parse_not_empty("").unwrap_err().is(ERR_EMPTY));
+        assert_eq!(
+            Url::parse_not_empty(":").unwrap_err().to_string(),
+            r#"parse ":": missing protocol scheme"#
+        );
+    }
+
+    #[test]
+    fn escape_and_unescape_like_go() {
+        for (input, want_q, want_p) in [
+            ("", "", ""),
+            ("abc", "abc", "abc"),
+            ("one two", "one+two", "one%20two"),
+            ("a/b", "a%2Fb", "a%2Fb"),
+            ("10%", "10%25", "10%25"),
+            (
+                " ?&=#+%!<>#\"{}|\\^[]`☺\t:/@$'()*,;",
+                "+%3F%26%3D%23%2B%25%21%3C%3E%23%22%7B%7D%7C%5C%5E%5B%5D%60%E2%98%BA%09%3A%2F%40%24%27%28%29%2A%2C%3B",
+                "%20%3F&=%23+%25%21%3C%3E%23%22%7B%7D%7C%5C%5E%5B%5D%60%E2%98%BA%09:%2F@$%27%28%29%2A%2C%3B",
+            ),
+        ] {
+            assert_eq!(query_escape(input), want_q);
+            assert_eq!(path_escape(input), want_p);
+            assert_eq!(query_unescape(want_q).unwrap(), input);
+            assert_eq!(path_unescape(want_p).unwrap(), input);
+        }
+
+        assert!(query_unescape("%").is_err());
+        assert!(query_unescape("%a").is_err());
+        assert!(query_unescape("123%45%6").is_err());
+        assert_eq!(
+            query_unescape("%zzzzz").unwrap_err().to_string(),
+            r#"invalid URL escape "%zz""#
+        );
+    }
+
+    #[test]
+    fn hostname_port_request_uri_and_resolve_like_go() {
+        for (host, want_h, want_p) in [
+            ("foo.com:80", "foo.com", "80"),
+            ("foo.com", "foo.com", ""),
+            ("foo.com:", "foo.com", ""),
+            ("FOO.COM", "FOO.COM", ""),
+            ("[::1]:80", "::1", "80"),
+            ("[::1]", "::1", ""),
+            ("[google.com]:80", "google.com", "80"),
+            ("google.com]:80", "google.com]", "80"),
+            (
+                "google.com:80_invalid_port",
+                "google.com:80_invalid_port",
+                "",
+            ),
+            ("[::1]extra]:80", "::1]extra", "80"),
+        ] {
+            let u = url_with_scheme("", host);
+            assert_eq!(u.hostname(), want_h.as_bytes());
+            assert_eq!(u.port(), want_p);
+        }
+
+        // RequestURI
+        for (u, want) in [
+            (url_with_scheme("http", "example.com"), "/"),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "example.com".into(),
+                    opaque: "/%2F/%2F/".into(),
+                    ..Url::default()
+                },
+                "/%2F/%2F/",
+            ),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "example.com".into(),
+                    opaque: "//other.example.com/%2F/%2F/".into(),
+                    ..Url::default()
+                },
+                "http://other.example.com/%2F/%2F/",
+            ),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "example.com".into(),
+                    path: "/////".into(),
+                    raw_path: "/%2F/%2F/".into(),
+                    ..Url::default()
+                },
+                "/%2F/%2F/",
+            ),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "example.com".into(),
+                    path: "/////".into(),
+                    raw_path: "/WRONG/".into(),
+                    ..Url::default()
+                },
+                "/////",
+            ),
+            (
+                Url {
+                    scheme: "http".into(),
+                    host: "example.com".into(),
+                    path: "/foo".into(),
+                    force_query: true,
+                    ..Url::default()
+                },
+                "/foo?",
+            ),
+        ] {
+            assert_eq!(u.request_uri(), want);
+        }
+
+        // ResolveReference / join
+        for (base, rel, want) in [
+            ("http://a/b/c/d;p?q", "g:h", "g:h"),
+            ("http://a/b/c/d;p?q", "g", "http://a/b/c/g"),
+            ("http://a/b/c/d;p?q", "./g", "http://a/b/c/g"),
+            ("http://a/b/c/d;p?q", "/g", "http://a/g"),
+            ("http://a/b/c/d;p?q", "//g", "http://g"),
+            ("http://a/b/c/d;p?q", "?y", "http://a/b/c/d;p?y"),
+            ("http://a/b/c/d;p?q", "#s", "http://a/b/c/d;p?q#s"),
+            ("http://a/b/c/d;p?q", "", "http://a/b/c/d;p?q"),
+            ("http://a/b/c/d;p?q", "..", "http://a/b/"),
+            ("http://a/b/c/d;p?q", "../../g", "http://a/g"),
+            ("http://a/b/c/d;p?q", "../../../../g", "http://a/g"),
+            (
+                "http://foo.com/1/2%2f/3%2f4/5",
+                "../../a/b/c",
+                "http://foo.com/1/a/b/c",
+            ),
+            ("https://a/b/c/d;p?q#s", "?", "https://a/b/c/d;p?"),
+            ("http:opaque?x=y#zzz", "?a=b#frag", "http:opaque?a=b#frag"),
+        ] {
+            let b = Url::parse(base).unwrap();
+            let r = Url::parse(rel).unwrap();
+            assert_eq!(b.resolve_reference(&r).to_bytes(), want);
+            assert_eq!(b.join(rel).unwrap().to_bytes(), want);
+        }
+    }
+
+    #[test]
+    fn values_and_validate_http_like_go() {
+        let u = Url::parse("http://x.com?foo=bar&bar=1&bar=2&baz").unwrap();
+        let mut v = u.query();
+        assert_eq!(v.0.len(), 3);
+        assert_eq!(v.get("foo"), b"bar");
+        assert_eq!(v.get("Foo"), b"");
+        assert_eq!(v.get("bar"), b"1");
+        assert_eq!(v.all("bar"), &["1", "2"]);
+        assert_eq!(v.get("baz"), b"");
+        assert!(v.has("foo"));
+        assert!(v.has("baz"));
+        assert!(!v.has("noexist"));
+        v.remove("bar");
+        assert_eq!(v.get("bar"), b"");
+        v.set("x", "1");
+        v.add("x", "2");
+        assert_eq!(v.encode(), "baz=&foo=bar&x=1&x=2");
+
+        // Parameter limit: 10000 OK, 10001 error.
+        let ok_q = (0..MAX_PARAMS)
+            .map(|i| format!("p{i}"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let (parsed, err) = Values::parse(&ok_q);
+        assert!(err.is_none());
+        assert_eq!(parsed.0.len(), MAX_PARAMS);
+
+        let bad_q = format!("{ok_q}&extra");
+        let (_, err) = Values::parse(&bad_q);
+        assert_eq!(
+            err.unwrap().to_string(),
+            "number of URL query parameters exceeded limit"
+        );
+
+        let (partial, err) = Values::parse("a=1&b=2;c=3&d=%gh");
+        assert_eq!(partial.encode(), "a=1");
+        assert_eq!(
+            err.unwrap().to_string(),
+            "invalid semicolon separator in query"
+        );
+
+        let (_, err) = Values::parse("%gh&%ij");
+        assert!(err.unwrap().to_string().contains("%gh"));
+
+        // urlutil.ValidateHTTPURL including Unicode SimpleFold ("httpſ").
+        assert!(validate_http_url(None).unwrap_err().is(ERR_NO_VALUE));
+        assert!(validate_http_url(Some(&url_with_scheme("http", "a"))).is_ok());
+        assert!(validate_http_url(Some(&url_with_scheme("HTTPS", "a"))).is_ok());
+        assert!(validate_http_url(Some(&url_with_scheme("http\u{017f}", "a"))).is_ok());
+
+        let err = validate_http_url(Some(&url_with_scheme("ftp", "a"))).unwrap_err();
+        assert!(err.is(ERR_BAD_ENUM_VALUE));
+        assert_eq!(
+            err.to_string(),
+            r#"bad http(s) url "ftp://a": scheme: bad enum value: "ftp"; want "http" or "https""#
+        );
+    }
 }

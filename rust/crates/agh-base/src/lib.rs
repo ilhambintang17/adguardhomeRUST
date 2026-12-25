@@ -9,16 +9,21 @@
 //! that may hold such bytes are [`ByteString`]s.
 
 pub mod bytestring;
+pub mod container;
 pub mod duration;
 pub mod error;
+pub mod hostsfile;
 pub mod idna;
 pub mod lower;
+pub mod mathutil;
 pub mod netip;
 pub mod netutil;
 pub mod quote;
 pub mod strconv;
+pub mod stringutil;
 mod tables;
 pub mod url;
+pub mod validate;
 
 pub use bytestring::ByteString;
 pub use error::{Error, ResultExt, Sentinel};
