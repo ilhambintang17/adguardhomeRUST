@@ -28,9 +28,8 @@ Belum ada. Kode port belum masuk ke `rust-rewrite`.
 
 ## Utang harness
 
-- Alur instalasi (`/control/install/*`) belum punya uji diferensial.
 - `pending_requests` dimatikan di semua skenario `dnsdiff`, jadi perlu tes sendiri.
-- Uji DHCP butuh network namespace atau Docker. Daemon Docker mati, dan menyalakannya mungkin butuh `sudo`, jadi tanya pengguna dulu.
+- Uji DHCP belum ada. `unshare -rnm` jalan tanpa `sudo` di mesin ini, jadi pakai namespace dengan pasangan veth, tanpa Docker.
 
 ## Perintah
 
@@ -47,6 +46,9 @@ go build -o bin/dnsdiff ./rust/oracle/dnsdiff
 
 # Uji DNS: Go melawan binary uji
 bin/dnsdiff -a bin/agh-go -b <binary> -s all
+
+# Uji alur instalasi (namespace sendiri, tanpa sudo)
+python3 rust/oracle/installdiff.py bin/agh-go <binary>
 
 # Uji HTTP
 rust-anything app replay . --build ./<binary>
