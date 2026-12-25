@@ -1,6 +1,7 @@
 # Serah terima
 
 Diperbarui: 2026-12-25, saat pengguna hampir kena batas pemakaian. Semua agen sudah berhenti dan semua pekerjaan sudah di-commit.
+Prompt untuk melanjutkan: `../../PROMPT-LANJUT.md`.
 Baca file ini dulu, lalu `MAP.md`, `REVIEW-PLAN.md`, `DECISIONS.md`, dan `../../PROMPT.md` (aturan kerja, bagian 7 sampai 13).
 
 ## Posisi
