@@ -8,24 +8,21 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
-	"github.com/AdguardTeam/dnscrypt"
 	"github.com/miekg/dns"
-	"go.yaml.in/yaml/v4"
 )
 
 var discard = slog.New(slog.DiscardHandler)
@@ -40,15 +37,6 @@ var persistent atomic.Int64
 
 var verbose = flag.Bool("v", false, "print timings per worker")
 
-type server struct {
-	ports map[string]int
-	dir   string
-	stamp string
-	cmd   *exec.Cmd
-}
-
-func (s *server) addr(p string) string { return fmt.Sprintf("127.0.0.1:%d", s.ports[p]) }
-
 func must[T any](v T, err error) T {
 	if err != nil {
 		panic(err)
@@ -57,74 +45,25 @@ func must[T any](v T, err error) T {
 	return v
 }
 
-func start(bin, here, scenario string, base, stub int) (s *server) {
-	s = &server{dir: must(os.MkdirTemp("", "dnsdiff")), ports: map[string]int{}}
-	repl := []string{"{{STUB}}", strconv.Itoa(stub), "{{HERE}}", here, "{{WORK}}", s.dir}
-	for i, p := range []string{"WEB", "DNS", "HTTPS", "DOT", "DC"} {
-		s.ports[p] = base + i
-		repl = append(repl, "{{"+p+"}}", strconv.Itoa(base+i))
-	}
-	conf := must(os.ReadFile(filepath.Join(here, "scenarios", scenario+".yaml")))
-	conf = []byte(strings.NewReplacer(repl...).Replace(string(conf)))
-	if err := os.WriteFile(s.dir+"/AdGuardHome.yaml", conf, 0o600); err != nil {
-		panic(err)
-	}
-	fdir := s.dir + "/data/filters"
-	_ = os.MkdirAll(fdir, 0o700)
-	for _, f := range must(filepath.Glob(here + "/lists/*.txt")) {
-		_ = os.WriteFile(filepath.Join(fdir, filepath.Base(f)), must(os.ReadFile(f)), 0o600)
-	}
-	rc := &dnscrypt.ResolverConfig{}
-	if err := yaml.Unmarshal(must(os.ReadFile(here+"/dnscrypt.yaml")), rc); err != nil {
-		panic(err)
-	}
-	st := must(rc.CreateStamp(s.addr("DC")))
-	s.stamp = st.String()
-
-	logf := must(os.Create(s.dir + "/log"))
-	s.cmd = exec.Command(bin, "-c", s.dir+"/AdGuardHome.yaml", "-w", s.dir, "--no-check-update", "--no-permcheck")
-	s.cmd.Stdout, s.cmd.Stderr = logf, logf
-	s.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-	if err := s.cmd.Start(); err != nil {
-		panic(err)
-	}
-	c := &udpClient{addr: s.addr("DNS")}
-	m := new(dns.Msg)
-	m.SetQuestion("ready.example.", dns.TypeNS)
-	raw := must(m.Pack())
-	for range 100 {
-		if _, err := c.exchange(raw); err == nil {
-			return s
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	b, _ := os.ReadFile(s.dir + "/log")
-	panic(fmt.Sprintf("%s did not start:\n%s", bin, b))
-}
-
-func (s *server) stop() {
-	_ = s.cmd.Process.Signal(syscall.SIGTERM)
-	done := make(chan struct{})
-	go func() { _ = s.cmd.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		fmt.Println("DIFF shutdown: did not stop on SIGTERM", s.cmd.Path)
-		_ = s.cmd.Process.Kill()
-	}
+// answer is what one server did with one packet.
+type answer struct {
+	err error
+	raw []byte
 }
 
 // norm renders a response without its ID.  TTLs are returned separately.
 // Owner names lose their case if fold is true: with parallel clients a server
 // may answer several equal questions from one upstream answer.
-func norm(b []byte, fold bool) (text string, ttls []uint32, size int) {
+func norm(s *server, b []byte, fold bool) (text string, ttls []uint32) {
 	m := new(dns.Msg)
 	if err := m.Unpack(b); err != nil {
-		return fmt.Sprintf("unparsable %x", b[min(2, len(b)):]), nil, len(b)
+		return fmt.Sprintf("unparsable %x", b[min(2, len(b)):]), nil
 	}
 	m.Id = 0
+	ddr := false
 	for _, sec := range [][]dns.RR{m.Answer, m.Ns, m.Extra} {
 		for _, rr := range sec {
+			ddr = ddr || rr.Header().Rrtype == dns.TypeSVCB
 			if h := rr.Header(); h.Rrtype != dns.TypeOPT {
 				if fold {
 					h.Name = strings.ToLower(h.Name)
@@ -134,20 +73,33 @@ func norm(b []byte, fold bool) (text string, ttls []uint32, size int) {
 			}
 		}
 	}
+	text = m.String()
+	if ddr {
+		// Discovery answers hold the ports of the server.
+		text = s.hidePorts(text)
+	}
 
-	return m.String(), ttls, len(b)
+	return text, ttls
 }
 
-func compare(a, b []byte, ea, eb error, wire, fold bool) (diff string) {
-	if ea != nil || eb != nil {
-		if fmt.Sprint(ea) == fmt.Sprint(eb) {
+// sameID reports whether a response carries the ID of its query.
+func sameID(query, resp []byte) (ok bool) {
+	return len(query) >= 2 && len(resp) >= 2 && query[0] == resp[0] && query[1] == resp[1]
+}
+
+func (p *pair) compare(raw []byte, a, b answer, wire, fold bool) (diff string) {
+	if a.err != nil || b.err != nil {
+		if fmt.Sprint(a.err) == fmt.Sprint(b.err) {
 			return ""
 		}
 
-		return fmt.Sprintf("error A=%v B=%v", ea, eb)
+		return fmt.Sprintf("error A=%v B=%v", a.err, b.err)
 	}
-	ta, la, sa := norm(a, fold)
-	tb, lb, sb := norm(b, fold)
+	if ia, ib := sameID(raw, a.raw), sameID(raw, b.raw); ia != ib {
+		return fmt.Sprintf("response has the ID of the query: A=%t B=%t", ia, ib)
+	}
+	ta, la := norm(p.a, a.raw, fold)
+	tb, lb := norm(p.b, b.raw, fold)
 	if ta != tb {
 		return fmt.Sprintf("message\n--- A\n%s\n--- B\n%s", ta, tb)
 	}
@@ -157,12 +109,54 @@ func compare(a, b []byte, ea, eb error, wire, fold bool) (diff string) {
 			return fmt.Sprintf("ttl %d A=%v B=%v\n%s", i, la, lb, ta)
 		}
 	}
-	if wire && sa != sb {
-		return fmt.Sprintf("wire size A=%d B=%d\n%s", sa, sb, ta)
+	if wire && len(a.raw) != len(b.raw) {
+		return fmt.Sprintf("wire size A=%d B=%d\n%s", len(a.raw), len(b.raw), ta)
 	}
 
 	return ""
 }
+
+// pair is a reference and a server under test in one scenario.
+type pair struct {
+	a, b *server
+	name string
+
+	mu    sync.Mutex
+	shown int
+
+	diffs atomic.Int64
+
+	// transient counts the differences that went away when asked again.
+	transient atomic.Int64
+
+	// silentA and silentB count the packets that only one server left without
+	// an answer.  Such a packet is asked again, but it still counts: a server
+	// that loses packets must not pass.
+	silentA, silentB atomic.Int64
+}
+
+func (p *pair) report(what, d string) {
+	if d == "" {
+		return
+	}
+	p.diffs.Add(1)
+	p.print("DIFF", what, d)
+}
+
+func (p *pair) print(kind, what, d string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.shown++; p.shown <= *show {
+		fmt.Printf("%s [%s] %s: %.3000s\n", kind, p.name, what, d)
+	}
+}
+
+var (
+	names    = flag.Int("names", 2000, "random name pool")
+	seed     = flag.Uint64("seed", 1, "random seed")
+	show     = flag.Int("show", 5, "differences to print per scenario")
+	slackFor = flag.Float64("slack", 0.0005, "share of queries that may be lost or transient")
+)
 
 func main() {
 	binA := flag.String("a", "", "reference binary")
@@ -170,15 +164,12 @@ func main() {
 	scen := flag.String("s", "all", "comma-separated scenarios or all")
 	n := flag.Int("n", 20000, "queries per scenario")
 	workers := flag.Int("w", 16, "parallel workers")
-	seed := flag.Uint64("seed", 1, "random seed")
-	names := flag.Int("names", 2000, "random name pool")
-	protos := flag.String("p", "udp,tcp,dot,doh,doh1,doh3,doq,dnscrypt", "protocols")
+	protos := flag.String("p", "", "protocols instead of those of the scenario")
 	here := flag.String("here", "rust/oracle/dnsdiff", "path of this directory")
 	bad := flag.Int("bad", 2000, "malformed packets per scenario")
-	api := flag.Bool("api", true, "compare query log, statistics, and configuration")
-	show := flag.Int("show", 5, "differences to print per scenario")
+	api := flag.Bool("api", true, "run the ordered, live, and restart phases")
 	base := flag.Int("port", 21000, "first port")
-	seq := flag.Int("seq", 1200, "ordered queries before the API comparison")
+	seq := flag.Int("seq", 1600, "ordered queries before the API comparison")
 	par := flag.Int("par", 4, "scenarios to run at once")
 	flag.Parse()
 
@@ -198,148 +189,303 @@ func main() {
 		all.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			p := *base + i*20
-			runStub(fmt.Sprintf("127.0.0.1:%d", p))
-			a := start(*binA, dir, sc, p+1, p)
-			b := start(*binB, dir, sc, p+8, p)
 			t := time.Now()
-			var diffs atomic.Int64
-			var mu sync.Mutex
-			report := func(what, d string) {
-				if d == "" {
-					return
-				}
-				if c := diffs.Add(1); c <= int64(*show) {
-					mu.Lock()
-					defer mu.Unlock()
-					fmt.Printf("DIFF [%s] %s: %s\n", sc, what, d)
-				}
+			first := *base + i*2*len(portNames)
+			p := &pair{
+				a:    newServer(*binA, *binA, dir, sc, first),
+				b:    newServer(*binB, *binA, dir, sc, first+len(portNames)),
+				name: sc,
+			}
+			p.a.start()
+			p.b.start()
+			list := p.a.opts.Protocols
+			if len(list) == 0 {
+				list = strings.Split(allProtos, ",")
+			}
+			if *protos != "" {
+				list = strings.Split(*protos, ",")
 			}
 
 			if *api {
-				// One worker, so that both query logs have the same order.
-				run(a, b, *seq, 1, *seed+99, *names, []string{"udp"}, 0, report)
-				compareAPI(a, b, report)
+				p.ordered(*seq, *seed+99, list)
+				p.compareAPI(true)
 			}
-			run(a, b, *n, *workers, *seed, *names, strings.Split(*protos, ","), *bad, report)
-			a.stop()
-			b.stop()
+			p.parallel(*n, *workers, *seed, list)
+			p.malformed(*bad)
+			p.pipelined()
+			if p.a.opts.Burst {
+				p.burst()
+			}
 			if *api {
-				compareConfig(a, b, report)
-			}
-			d := diffs.Load()
-			total.Add(d)
-			fmt.Printf("scenario %-10s queries=%d malformed=%d diffs=%d in %s\n", sc, *n, *bad, d, time.Since(t).Round(time.Millisecond))
-			if d == 0 {
-				_ = os.RemoveAll(a.dir)
-				_ = os.RemoveAll(b.dir)
+				p.live()
+				p.restart()
 			} else {
-				fmt.Println("  kept", a.dir, b.dir)
+				p.stop()
+			}
+			p.compareRandomness()
+			p.a.close()
+			p.b.close()
+
+			limit := int64(5 + *slackFor*float64(*n+*bad+*seq))
+			lostA, lostB, tr := p.silentA.Load(), p.silentB.Load(), p.transient.Load()
+			if lostB > lostA+limit {
+				p.report("lost", fmt.Sprintf("answers missing on one side only: A=%d B=%d", lostA, lostB))
+			}
+			if tr > limit {
+				p.report("transient", fmt.Sprintf("%d differences went away when asked again, limit %d", tr, limit))
+			}
+			d := p.diffs.Load()
+			total.Add(d)
+			fmt.Printf("scenario %-10s diffs=%d transient=%d lost A=%d B=%d in %s\n",
+				sc, d, tr, lostA, lostB, time.Since(t).Round(time.Millisecond))
+			if d == 0 {
+				_ = os.RemoveAll(p.a.dir)
+				_ = os.RemoveAll(p.b.dir)
+			} else {
+				fmt.Println("  kept", p.a.dir, p.b.dir)
 			}
 		})
 	}
 	all.Wait()
-	fmt.Println("total diffs", total.Load(), "transient", transient.Load())
+	fmt.Println("total diffs", total.Load())
 	if total.Load() > 0 {
 		os.Exit(1)
 	}
 }
 
-// exchangeBoth asks both servers at the same time.  If only one of them
+// ask sends a packet to both servers at the same time.  If only one of them
 // answered, it asks again, since a busy machine can cause a timeout.
-func exchangeBoth(ca, cb client, raw []byte) (ra, rb []byte, ea, eb error) {
+func (p *pair) ask(ca, cb client, raw []byte) (a, b answer) {
 	for range 3 {
 		var g sync.WaitGroup
-		g.Go(func() { ra, ea = ca.exchange(raw) })
-		rb, eb = cb.exchange(raw)
+		g.Go(func() { a.raw, a.err = ca.exchange(raw) })
+		b.raw, b.err = cb.exchange(raw)
 		g.Wait()
-		if (ea == nil) == (eb == nil) {
+		silentA := a.err != nil && strings.HasSuffix(a.err.Error(), "no answer")
+		silentB := b.err != nil && strings.HasSuffix(b.err.Error(), "no answer")
+		if silentA == silentB {
 			break
+		} else if silentA {
+			p.silentA.Add(1)
+		} else {
+			p.silentB.Add(1)
 		}
 	}
 
-	return ra, rb, ea, eb
+	return a, b
 }
 
-func run(a, b *server, n, workers int, seed uint64, names int, protos []string, bad int, report func(what, d string)) {
+func onWire(proto string) bool { return proto == "udp" || proto == "tcp" || proto == "dot" }
+
+func describe(raw []byte) string {
+	q := new(dns.Msg)
+	if err := q.Unpack(raw); err != nil {
+		return fmt.Sprintf("packet %x", raw)
+	}
+
+	return "query " + q.String()
+}
+
+// ordered asks with one worker, protocol by protocol and from several client
+// addresses, so that both query logs and both upstreams see the same order.
+func (p *pair) ordered(n int, seed uint64, protos []string) {
+	r := rand.New(rand.NewPCG(seed, 0))
+	p.a.stub.take()
+	p.b.stub.take()
+	for i, proto := range protos {
+		for src := range byte(4) {
+			ca, cb := newClient(proto, p.a, src+1), newClient(proto, p.b, src+1)
+			for j := range n / len(protos) / 4 {
+				raw := genQuery(r, *names, &p.a.opts)
+				a, b := p.ask(ca, cb, raw)
+				d := p.compare(raw, a, b, onWire(proto), false)
+				if d != "" {
+					p.report(fmt.Sprintf("ordered %s %d.%d.%d", proto, i, src, j), d+"\n"+describe(raw))
+				}
+			}
+		}
+	}
+	p.compareUpstream(p.a.stub.take(), p.b.stub.take())
+}
+
+// compareUpstream compares what both servers asked their upstreams.
+func (p *pair) compareUpstream(qa, qb []string) {
+	count := map[string]int{}
+	for i, q := range qa {
+		qa[i] = p.a.hidePorts(q)
+		count[qa[i]]++
+	}
+	for i, q := range qb {
+		qb[i] = p.b.hidePorts(q)
+		count[qb[i]]--
+	}
+	var only []string
+	for q, c := range count {
+		if c != 0 {
+			only = append(only, fmt.Sprintf("%+d %s", c, q))
+		}
+	}
+	slices.Sort(only)
+	// A cached answer may expire between the two asks.
+	if len(only) > 4 {
+		p.report("upstream", fmt.Sprintf("queries A=%d B=%d, %d differ (+ is more in A)\n%s",
+			len(qa), len(qb), len(only), strings.Join(only[:min(12, len(only))], "\n")))
+	} else {
+		p.transient.Add(int64(len(only)))
+	}
+}
+
+// compareRandomness checks that the server under test is as hard to spoof as
+// the reference.
+func (p *pair) compareRandomness() {
+	share := func(s *stub) (ids, ports float64) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.udp < 200 {
+			return 1, 1
+		}
+		// The most distinct IDs that random choice is expected to give.
+		most := 65536 * (1 - math.Exp(-float64(s.udp)/65536))
+
+		return float64(len(s.ids)) / most, float64(len(s.from)) / float64(min(s.udp, 28000))
+	}
+	ia, pa := share(p.a.stub)
+	ib, pb := share(p.b.stub)
+	if ib < ia*0.9 || pb < pa*0.8 {
+		p.report("spoofing", fmt.Sprintf("distinct IDs A=%.2f B=%.2f, distinct source ports A=%.2f B=%.2f", ia, ib, pa, pb))
+	}
+}
+
+func (p *pair) parallel(n, workers int, seed uint64, protos []string) {
 	var wg sync.WaitGroup
 	for w := range workers {
 		wg.Go(func() {
 			r := rand.New(rand.NewPCG(seed, uint64(w)))
 			proto := protos[w%len(protos)]
-			began, silent := time.Now(), map[string]int{}
-			defer func() {
-				if *verbose {
-					fmt.Println("timing", proto, n/workers, time.Since(began).Round(time.Millisecond), silent)
-				}
-			}()
-			ca, cb := newClient(proto, a), newClient(proto, b)
+			src := byte(w/len(protos)%4 + 1)
+			ca, cb := newClient(proto, p.a, src), newClient(proto, p.b, src)
 			for i := range n / workers {
-				raw := genQuery(r, names)
-				ra, rb, ea, eb := exchangeBoth(ca, cb, raw)
-				if ea != nil {
-					q := new(dns.Msg)
-					_ = q.Unpack(raw)
-					k := fmt.Sprintf("op%d q%d", q.Opcode, len(q.Question))
-					if len(q.Question) == 1 {
-						k += " " + q.Question[0].String()
-					}
-					silent[k+" "+ea.Error()]++
+				raw := genQuery(r, *names, &p.a.opts)
+				a, b := p.ask(ca, cb, raw)
+				d := p.compare(raw, a, b, onWire(proto), true)
+				if d == "" {
+					continue
 				}
-				wire := proto == "udp" || proto == "tcp" || proto == "dot"
-				d := compare(ra, rb, ea, eb, wire, workers > 1)
-				if d != "" && workers > 1 && persistent.Load() < 20 {
+				what := fmt.Sprintf("%s w%d#%d", proto, w, i)
+				first := d
+				if p.diffs.Load() < 20 && p.transient.Load() < 200 {
 					// The recursion detector and a cache filled by another
 					// client make a few answers depend on timing.  Such a
-					// difference goes away when asked again.
+					// difference goes away when asked again, but it counts.
 					for range 6 {
 						time.Sleep(time.Duration(1050+r.IntN(900)) * time.Millisecond)
-						ra, rb, ea, eb = exchangeBoth(ca, cb, raw)
-						again := compare(ra, rb, ea, eb, wire, true)
-						if again == "" {
-							transient.Add(1)
-							d = ""
-
+						a, b = p.ask(ca, cb, raw)
+						if d = p.compare(raw, a, b, onWire(proto), true); d == "" {
 							break
 						}
 					}
 				}
-				if d != "" {
-					persistent.Add(1)
-					q := new(dns.Msg)
-					_ = q.Unpack(raw)
-					report(fmt.Sprintf("%s w%d#%d", proto, w, i), fmt.Sprintf("%s\nquery %s", d, q))
+				if d == "" {
+					p.transient.Add(1)
+					p.print("transient", what, first+"\n"+describe(raw))
+				} else {
+					p.report(what, d+"\n"+describe(raw))
 				}
 			}
 		})
 	}
 	wg.Wait()
+}
 
-	// Malformed packets go last and in parallel: most of them time out.
-	const badWorkers = 64
-	for w := range badWorkers {
+// malformed sends broken packets from many clients, since most of them time
+// out.
+func (p *pair) malformed(n int) {
+	const workers = 64
+	var wg sync.WaitGroup
+	for w := range workers {
 		wg.Go(func() {
-			r := rand.New(rand.NewPCG(seed+7, uint64(w)))
+			r := rand.New(rand.NewPCG(*seed+7, uint64(w)))
 			proto := []string{"udp", "tcp"}[w%2]
-			ca, cb := newClient(proto, a), newClient(proto, b)
-			for range bad / badWorkers {
-				raw := mutate(r, genQuery(r, names))
+			ca, cb := newClient(proto, p.a, 1), newClient(proto, p.b, 1)
+			for range n / workers {
+				raw := mutate(r, genQuery(r, *names, &p.a.opts))
 				if len(raw) < 2 {
 					continue
 				}
-				ra, rb, ea, eb := exchangeBoth(ca, cb, raw)
-				report("malformed "+proto, func() string {
-					d := compare(ra, rb, ea, eb, false, true)
-					if d != "" {
-						d += fmt.Sprintf("\npacket %x", raw)
-					}
-
-					return d
-				}())
+				a, b := p.ask(ca, cb, raw)
+				if d := p.compare(raw, a, b, false, true); d != "" {
+					p.report("malformed "+proto, fmt.Sprintf("%s\npacket %x", d, raw))
+				}
 			}
 		})
 	}
 	wg.Wait()
+}
+
+// pipelined sends many queries on one connection before it reads any answer.
+func (p *pair) pipelined() {
+	for _, proto := range []string{"tcp", "dot"} {
+		r := rand.New(rand.NewPCG(*seed, 77))
+		var raws [][]byte
+		for i := range 30 {
+			raw := genQuery(r, *names, &options{})
+			raw[0], raw[1] = 1, byte(i)
+			raws = append(raws, raw)
+		}
+		got := [2][]string{}
+		for i, s := range []*server{p.a, p.b} {
+			c := newClient(proto, s, 1).(*streamClient)
+			for id, b := range c.pipeline(raws) {
+				text, _ := norm(s, b, true)
+				got[i] = append(got[i], fmt.Sprintf("%d %s", id, text))
+			}
+			slices.Sort(got[i])
+		}
+		if !slices.Equal(got[0], got[1]) {
+			p.report("pipelined "+proto, fmt.Sprintf("answers A=%d B=%d of %d", len(got[0]), len(got[1]), len(raws)))
+		}
+	}
+}
+
+// burst sends more queries than the default rate limit allows in a second.
+func (p *pair) burst() {
+	// Let the quota that the earlier phases used come back.
+	time.Sleep(1500 * time.Millisecond)
+	got := [2]int{}
+	for i, s := range []*server{p.a, p.b} {
+		c := newClient("udp", s, 1).(*udpClient)
+		got[i] = c.burst(200)
+	}
+	if d := got[0] - got[1]; d > 3 || d < -3 {
+		p.report("rate limit", fmt.Sprintf("answers to a burst of 200: A=%d B=%d", got[0], got[1]))
+	}
+}
+
+// stop stops both servers and compares how they exit and what they leave.
+func (p *pair) stop() {
+	if ea, eb := p.a.stop(), p.b.stop(); ea != eb {
+		p.report("shutdown", fmt.Sprintf("A=%s B=%s", ea, eb))
+	}
+	p.compareConfig()
+	p.compareLogFile()
+}
+
+// restart starts each binary on the data of the other one.  Both must read what
+// the other wrote, and must then write the same again.
+func (p *pair) restart() {
+	p.stop()
+	if p.diffs.Load() > 0 {
+		return
+	}
+	p.a.bin, p.b.bin = p.b.bin, p.a.bin
+	defer func() { p.a.bin, p.b.bin = p.b.bin, p.a.bin }()
+	p.a.start()
+	p.b.start()
+	p.name += " swapped"
+	p.compareAPI(true)
+	p.ordered(200, *seed+5, []string{"tcp"})
+	p.compareAPI(false)
+	p.stop()
 }
 
 func getJSON(s *server, path string) (v any) {
@@ -348,7 +494,7 @@ func getJSON(s *server, path string) (v any) {
 		return err.Error()
 	}
 	defer func() { _ = r.Body.Close() }()
-	b := must(io.ReadAll(r.Body))
+	b := []byte(s.hideAddrs(string(must(io.ReadAll(r.Body)))))
 	if json.Unmarshal(b, &v) != nil {
 		return string(b)
 	}
@@ -360,14 +506,16 @@ func getJSON(s *server, path string) (v any) {
 func strip(v any) any {
 	switch v := v.(type) {
 	case map[string]any:
-		for _, k := range []string{"time", "elapsedMs", "oldest", "avg_processing_time", "top_upstreams_avg_time", "start_time", "http_port", "dns_port", "dns_addresses", "last_updated"} {
+		for _, k := range []string{"time", "elapsedMs", "oldest", "avg_processing_time", "top_upstreams_avg_time", "start_time", "http_port", "dns_port", "last_updated"} {
 			delete(v, k)
 		}
 		for k, x := range v {
 			v[k] = strip(x)
-			// Ties in the top lists have no defined order.
-			if l, ok := x.([]any); ok && strings.HasPrefix(k, "top_") {
-				l = dropTies(l)
+			// Ties in the top lists and runtime clients have no defined order.
+			if l, ok := x.([]any); ok && (strings.HasPrefix(k, "top_") || k == "auto_clients") {
+				if k != "auto_clients" {
+					l = dropTies(l)
+				}
 				v[k] = l
 				slices.SortFunc(l, func(a, b any) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
 			}
@@ -406,18 +554,26 @@ func dropTies(l []any) (res []any) {
 	return slices.DeleteFunc(l, func(e any) bool { return val(e) == least })
 }
 
-func compareAPI(a, b *server, report func(what, d string)) {
+// compareAPI compares the read-only API.  tops is false if the top lists of the
+// statistics cannot be equal: the original keeps only 100 entries of each on
+// disk, chosen at random among ties, so counts drift apart after a restart.
+func (p *pair) compareAPI(tops bool) {
 	time.Sleep(300 * time.Millisecond)
-	for _, p := range []string{
-		"/control/querylog?limit=1000", "/control/querylog?limit=50&search=blocked", "/control/stats", "/control/status", "/control/dns_info",
+	for _, path := range []string{
+		"/control/querylog?limit=2000", "/control/querylog?limit=50&search=blocked", "/control/stats", "/control/status", "/control/dns_info",
 		"/control/querylog?response_status=filtered&limit=100", "/control/querylog?response_status=processed&limit=100",
 		"/control/filtering/status", "/control/clients",
 	} {
-		va, vb := strip(getJSON(a, p)), strip(getJSON(b, p))
+		va, vb := strip(getJSON(p.a, path)), strip(getJSON(p.b, path))
+		if !tops && path == "/control/stats" {
+			for _, v := range []any{va, vb} {
+				maps.DeleteFunc(v.(map[string]any), func(k string, _ any) bool { return strings.HasPrefix(k, "top_") })
+			}
+		}
 		if reflect.DeepEqual(va, vb) {
 			continue
 		}
-		report("api "+p, firstDiff("", va, vb))
+		p.report("api "+path, firstDiff("", va, vb))
 	}
 }
 
@@ -456,27 +612,44 @@ func firstDiff(path string, a, b any) string {
 	return fmt.Sprintf("%s\nA=%.1500s\nB=%.1500s", path, fmt.Sprint(a), fmt.Sprint(b))
 }
 
-func compareConfig(a, b *server, report func(what, d string)) {
-	read := func(s *server) []string {
-		t := string(must(os.ReadFile(s.dir + "/AdGuardHome.yaml")))
-		t = strings.ReplaceAll(t, s.dir, "WORK")
-		for p, n := range s.ports {
-			t = strings.ReplaceAll(t, strconv.Itoa(n), p)
-		}
-
-		t = regexp.MustCompile(`uid: [0-9a-f-]{36}`).ReplaceAllString(t, "uid: UID")
-
-		return strings.Split(t, "\n")
+// lines reads a file of a server without the values that differ on every run.
+func lines(s *server, name string, drop *regexp.Regexp) (l []string) {
+	b, err := os.ReadFile(s.dir + "/" + name)
+	if err != nil {
+		return []string{strings.ReplaceAll(err.Error(), s.dir, "WORK")}
 	}
-	la, lb := read(a), read(b)
+
+	return strings.Split(drop.ReplaceAllString(s.hidePorts(string(b)), ""), "\n")
+}
+
+var (
+	randomConfig = regexp.MustCompile(`uid: [0-9a-f-]{36}`)
+	randomLog    = regexp.MustCompile(`"(T|Elapsed)":("[^"]*"|\d+),?`)
+)
+
+func (p *pair) compareConfig() {
+	p.compareLines("config", lines(p.a, "AdGuardHome.yaml", randomConfig), lines(p.b, "AdGuardHome.yaml", randomConfig))
+}
+
+// compareLogFile compares the query log on disk.  With parallel clients its
+// order is random, and so is the ID in the stored answers.
+func (p *pair) compareLogFile() {
+	count := func(s *server) (n int) { return len(lines(s, "data/querylog.json", randomLog)) }
+	a, b := count(p.a), count(p.b)
+	if d := a - b; d > 5+a/500 || -d > 5+a/500 {
+		p.report("querylog.json", fmt.Sprintf("lines A=%d B=%d", a, b))
+	}
+}
+
+func (p *pair) compareLines(what string, la, lb []string) {
 	for i := range min(len(la), len(lb)) {
 		if la[i] != lb[i] {
-			report("config", fmt.Sprintf("line %d A=%q B=%q", i+1, la[i], lb[i]))
+			p.report(what, fmt.Sprintf("line %d A=%q B=%q", i+1, la[i], lb[i]))
 
 			return
 		}
 	}
 	if len(la) != len(lb) {
-		report("config", fmt.Sprintf("lines A=%d B=%d", len(la), len(lb)))
+		p.report(what, fmt.Sprintf("lines A=%d B=%d", len(la), len(lb)))
 	}
 }

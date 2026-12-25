@@ -1,0 +1,8 @@
+x-dnsdiff: {forwarded: true}
+dns:
+  allowed_clients: ["127.0.0.0/8", "cli-1", "203.0.113.0/24"]
+  disallowed_clients: ["127.0.0.3"]
+  blocked_hosts: ["version.bind", "*.blocked.test", "||exact.test^"]
+  trusted_proxies: ["127.0.0.0/30"]
+  private_networks: ["203.0.113.0/24"]
+  ratelimit_whitelist: ["127.0.0.1"]

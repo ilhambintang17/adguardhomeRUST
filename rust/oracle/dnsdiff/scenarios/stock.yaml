@@ -1,0 +1,4 @@
+# Only ports, upstreams, and filters are set.  Everything else is the default of
+# the binary, so a wrong default shows up here and in the rewritten file.
+x-dnsdiff: {stock: true, protocols: [tcp, dot, doh, doh1, doh3, doq, dnscrypt], burst: true}
+dns: {serve_http3: true}
