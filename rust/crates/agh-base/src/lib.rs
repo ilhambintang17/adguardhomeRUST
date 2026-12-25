@@ -14,6 +14,7 @@ pub mod error;
 pub mod idna;
 pub mod lower;
 pub mod netip;
+pub mod netutil;
 pub mod quote;
 pub mod strconv;
 mod tables;

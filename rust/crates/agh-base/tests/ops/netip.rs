@@ -1,5 +1,7 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use agh_base::Error;
-use agh_base::netip::{Addr, AddrPort, Prefix};
+use agh_base::netip::{Addr, AddrPort, LONG_ZONES_LIMIT, Prefix};
 
 use super::{arg, int, join, outcome};
 use crate::common::{Op, Rng};
@@ -58,8 +60,25 @@ const TOKENS: &[&str] = &[
     "/", "/24", "-", "+", "g", "1.2.3.4", ":0:0", ":53",
 ];
 
-fn random_text(rng: &mut Rng) -> Vec<u8> {
-    rng.mutate(ADDRS, TOKENS)
+pub fn random_text(rng: &mut Rng) -> Vec<u8> {
+    let mut s = rng.mutate(ADDRS, TOKENS);
+    limit_long_zones(&mut s);
+
+    s
+}
+
+/// Cuts long zones after a while.  The port keeps only so many of them, see
+/// `LONG_ZONES_LIMIT`, and a long run would make more.
+pub fn limit_long_zones(s: &mut Vec<u8>) {
+    static SIZE: AtomicUsize = AtomicUsize::new(0);
+
+    let Some(i) = s.iter().position(|&b| b == b'%') else {
+        return;
+    };
+    let zone = s.len() - i - 1;
+    if zone > 15 && SIZE.fetch_add(zone + 100, Ordering::Relaxed) > LONG_ZONES_LIMIT / 2 {
+        s.truncate(i + 1 + 15);
+    }
 }
 
 /// A valid address, often close to the network of another.
@@ -94,7 +113,7 @@ pub fn random_addr(rng: &mut Rng) -> Addr {
     }
 }
 
-fn random_valid(rng: &mut Rng) -> Addr {
+pub fn random_valid(rng: &mut Rng) -> Addr {
     std::iter::repeat_with(|| random_addr(rng))
         .find(|a| a.is_valid())
         .unwrap()
@@ -107,7 +126,7 @@ pub fn random_prefix(rng: &mut Rng) -> Prefix {
     Prefix::from_addr(a, bits)
 }
 
-fn addr(a: &[u8]) -> Addr {
+pub fn addr(a: &[u8]) -> Addr {
     Addr::parse(a).unwrap()
 }
 
