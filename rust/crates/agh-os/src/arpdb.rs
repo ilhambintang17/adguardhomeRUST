@@ -30,10 +30,30 @@ pub struct Neighbor {
     pub mac: Mac,
 }
 
+enum NeighborError {
+    Error(Error),
+    Raw(Vec<u8>),
+}
+
 impl Neighbor {
-    fn parse(name: &str, ip: &[u8], mac: &[u8]) -> Result<Self, Error> {
-        let ip = Addr::parse(ip).context("parsing neighbor ip")?;
-        let mac = Mac::parse(&lossy(mac)).context("parsing neighbor mac")?;
+    fn parse(name: &str, ip: &[u8], mac: &[u8]) -> Result<Self, NeighborError> {
+        let ip = Addr::parse(ip)
+            .context("parsing neighbor ip")
+            .map_err(NeighborError::Error)?;
+        let mac = match std::str::from_utf8(mac) {
+            Ok(s) => Mac::parse(s)
+                .context("parsing neighbor mac")
+                .map_err(NeighborError::Error)?,
+            Err(_) => {
+                // Match Go's `net.ParseMAC` error on arbitrary bytes without
+                // replacing invalid UTF-8 sequences before logging.
+                let mut msg = b"parsing neighbor mac: address ".to_vec();
+                msg.extend_from_slice(mac);
+                msg.extend_from_slice(b": invalid MAC address");
+
+                return Err(NeighborError::Raw(msg));
+            }
+        };
 
         Ok(Self {
             name: name.to_owned(),
@@ -243,7 +263,7 @@ fn parse_arp_file(l: &Logger, data: &[u8]) -> Result<Vec<Neighbor>, Error> {
                 log::debug!(l, "parsing arp cache", "line" => Value::ByteStr(line), KEY_ERROR => Value::Nil);
             }
             Ok(n) => neighbors.push(n),
-            Err(err) => log::debug!(l, "parsing arp cache", "line" => Value::ByteStr(line), KEY_ERROR => %err),
+            Err(err) => log_neighbor_error(l, "parsing arp cache", line, err),
         }
     }
 
@@ -265,7 +285,7 @@ fn parse_arp(l: &Logger, data: &[u8]) -> Result<Vec<Neighbor>, Error> {
         };
 
         // Remove the parentheses.
-        let Some(ip) = ip.get(1..ip.len() - 1) else {
+        let Some(ip) = ip.len().checked_sub(1).and_then(|end| ip.get(1..end)) else {
             continue;
         };
 
@@ -331,7 +351,18 @@ fn push_parsed(
 ) {
     match Neighbor::parse(name, ip, mac) {
         Ok(n) => neighbors.push(n),
-        Err(err) => log::debug!(l, "parsing arp output", "line" => Value::ByteStr(line), KEY_ERROR => %err),
+        Err(err) => log_neighbor_error(l, "parsing arp output", line, err),
+    }
+}
+
+fn log_neighbor_error(l: &Logger, msg: &str, line: &[u8], err: NeighborError) {
+    match err {
+        NeighborError::Error(err) => {
+            log::debug!(l, msg, "line" => Value::ByteStr(line), KEY_ERROR => %err);
+        }
+        NeighborError::Raw(raw) => {
+            log::debug!(l, msg, "line" => Value::ByteStr(line), KEY_ERROR => Value::ByteStr(&raw));
+        }
     }
 }
 

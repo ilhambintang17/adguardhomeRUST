@@ -8,9 +8,10 @@ use std::path::Path;
 use agh_base::Error;
 use agh_base::quote::{quote, quote_slice};
 use agh_os::fs::{Walk, walk_files};
+use agh_os::os::is_openwrt_at;
 use agh_os::renameio::{PendingFile, write_file};
 
-use super::{TempDir, fixed_only, int, ok, show_result, text};
+use super::{TempDir, int, ok, show_result, text};
 use crate::common::{Args, Op, Outcome, Rng};
 
 pub fn ops() -> Vec<Op> {
@@ -21,14 +22,19 @@ pub fn ops() -> Vec<Op> {
             random: random_walk,
         },
         Op {
+            name: "is_openwrt",
+            run: openwrt,
+            random: random_openwrt,
+        },
+        Op {
             name: "maybe_write",
             run: maybe_write,
-            random: fixed_only,
+            random: random_maybe_write,
         },
         Op {
             name: "pending_write",
             run: pending_write,
-            random: fixed_only,
+            random: random_pending_write,
         },
     ]
 }
@@ -87,6 +93,71 @@ fn walk(a: &[Vec<u8>]) -> Outcome {
     };
 
     ok(dir.hide(&format!("{} {is_stopped} {err}", quote_slice(&visited))))
+}
+
+const RELEASE_PATHS: &[&str] = &[
+    "etc/os-release",
+    "etc/lsb-release",
+    "etc/openwrt_release",
+    "etc/release",
+    "etc/release/",
+    "etc/other",
+    "usr/lib/os-release",
+    "etc/release/sub",
+];
+
+const RELEASE_TEXTS: &[&str] = &[
+    "NAME=\"OpenWrt\"",
+    "ID=OPENWRT\n",
+    "ID=debian",
+    "openwrt",
+    "open\nwrt",
+    "",
+];
+
+fn random_openwrt(rng: &mut Rng) -> Option<Args> {
+    let mut args = Vec::new();
+    for _ in 0..rng.below(5) {
+        args.push(rng.pick(RELEASE_PATHS).into());
+        args.push(rng.mutate(RELEASE_TEXTS, &["open", "wrt", "OpenWrt", "\n", " "]));
+    }
+
+    Some(args)
+}
+
+fn openwrt(a: &[Vec<u8>]) -> Outcome {
+    let dir = TempDir::new();
+    dir.write_tree(a);
+
+    ok(is_openwrt_at(&dir.0).to_string())
+}
+
+const TARGET_NAMES: &[&str] = &[
+    "new",
+    "loose",
+    "strict",
+    "link",
+    "dir",
+    "dir/new",
+    "none/new",
+    "loose/new",
+];
+
+fn random_maybe_write(rng: &mut Rng) -> Option<Args> {
+    Some(vec![
+        rng.pick(TARGET_NAMES).into(),
+        rng.pick(&["0", "384", "420", "493", "511"]).into(),
+        rng.text(),
+    ])
+}
+
+fn random_pending_write(rng: &mut Rng) -> Option<Args> {
+    Some(vec![
+        rng.pick(TARGET_NAMES).into(),
+        rng.pick(&["0", "384", "420", "493", "511"]).into(),
+        rng.text(),
+        rng.pick(&["", "write failed", "oops"]).into(),
+    ])
 }
 
 /// Shows a mode like Go does.
@@ -171,14 +242,13 @@ fn pending_write(a: &[Vec<u8>]) -> Outcome {
 /// Removes the names that are different each time.
 fn hide_temp_name(msg: &str, dir: &TempDir, path: &Path) -> String {
     let name = path.file_name().unwrap().to_str().unwrap();
-    let temp = path.with_file_name(format!(".{name}"));
-    let temp = temp.to_str().unwrap();
+    let prefix = format!("/.{name}");
 
-    dir.hide(&match msg.split_once(temp) {
+    dir.hide(&match msg.split_once(&prefix) {
         Some((before, after)) => {
             let after = after.trim_start_matches(|c: char| c.is_ascii_digit());
 
-            format!("{before}{temp}RANDOM{after}")
+            format!("{before}{prefix}RANDOM{after}")
         }
         None => msg.to_owned(),
     })

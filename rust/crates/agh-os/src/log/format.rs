@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::time::SystemTime;
 
 use agh_base::quote::Q;
@@ -16,13 +17,13 @@ const MAX_KEPT_BUFFER: usize = 4 * 1024;
 
 thread_local! {
     /// The buffer for the lines of this thread.
-    static BUFFER: Cell<String> = const { Cell::new(String::new()) };
+    static BUFFER: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
 }
 
 /// The attributes of a logger, already formatted.
 #[derive(Clone, Default)]
 pub(super) struct LoggerAttrs {
-    prefix: String,
+    prefix: Vec<u8>,
 
     /// The attributes with spaces between them, but without the prefix.
     text: String,
@@ -37,7 +38,7 @@ impl LoggerAttrs {
         for (key, value) in attrs {
             if format == Format::AdGuard && *key == KEY_PREFIX {
                 res.prefix.clear();
-                value.append_raw(&mut res.prefix);
+                value.append_raw_bytes(&mut res.prefix);
             } else {
                 append_attr(&mut res.text, 0, (key, *value), format);
             }
@@ -69,21 +70,21 @@ impl Line<'_> {
             Format::GoDefault => self.append_go_default(&mut out, level, msg, attrs),
         }
 
-        self.shared.queue.push(out.as_bytes());
+        self.shared.queue.push(&out);
 
         if out.capacity() <= MAX_KEPT_BUFFER {
             BUFFER.set(out);
         }
     }
 
-    fn append_adguard(&self, out: &mut String, level: Level, msg: &str, attrs: &[Attr<'_>]) {
-        let mut msg_prefix = String::new();
+    fn append_adguard(&self, out: &mut Vec<u8>, level: Level, msg: &str, attrs: &[Attr<'_>]) {
+        let mut msg_prefix = Vec::new();
         for (_, value) in attrs.iter().filter(|(key, _)| *key == KEY_PREFIX) {
             msg_prefix.clear();
-            value.append_raw(&mut msg_prefix);
+            value.append_raw_bytes(&mut msg_prefix);
         }
 
-        let mut prefix = self.logger.prefix.as_str();
+        let mut prefix = self.logger.prefix.as_slice();
         if prefix.is_empty() {
             prefix = &msg_prefix;
         } else if !msg_prefix.is_empty() && self.is_debug {
@@ -96,7 +97,7 @@ impl Line<'_> {
             );
 
             // The original writes this as a message of its own.
-            self.shared.queue.push(out.as_bytes());
+            self.shared.queue.push(out);
             out.clear();
         }
 
@@ -110,70 +111,86 @@ impl Line<'_> {
 
         self.append_header(out, name);
         if !prefix.is_empty() {
-            out.push_str(prefix);
-            out.push_str(": ");
+            out.extend_from_slice(prefix);
+            out.extend_from_slice(b": ");
         }
 
-        out.push_str(note);
-        out.push_str(msg);
+        out.extend_from_slice(note.as_bytes());
+        out.extend_from_slice(msg.as_bytes());
 
         // The original counts all attributes here, even those that it doesn't
         // show, but only one prefix.
         let count = self.logger.count + attrs.len();
         if count > usize::from(!prefix.is_empty()) {
-            out.push(' ');
+            out.push(b' ');
         }
 
-        let start = out.len();
-        out.push_str(&self.logger.text);
+        let mut attr_buf = String::new();
+        attr_buf.push_str(&self.logger.text);
         for (key, value) in attrs {
             if *key != KEY_PREFIX {
-                append_attr(out, start, (key, *value), Format::AdGuard);
+                append_attr(&mut attr_buf, 0, (key, *value), Format::AdGuard);
             }
         }
+        out.extend_from_slice(attr_buf.as_bytes());
 
-        out.push('\n');
+        out.push(b'\n');
     }
 
-    fn append_go_default(&self, out: &mut String, level: Level, msg: &str, attrs: &[Attr<'_>]) {
-        self.append_time(out);
-        out.push_str(match level {
+    fn append_go_default(&self, out: &mut Vec<u8>, level: Level, msg: &str, attrs: &[Attr<'_>]) {
+        let mut line = String::new();
+        self.append_time_str(&mut line);
+        line.push_str(match level {
             Level::Trace => "DEBUG-4",
             Level::Debug => "DEBUG",
             Level::Info => "INFO",
             Level::Warn => "WARN",
             Level::Error => "ERROR",
         });
-        out.push(' ');
-        out.push_str(msg);
+        line.push(' ');
+        line.push_str(msg);
 
         if !self.logger.text.is_empty() {
-            out.push(' ');
-            out.push_str(&self.logger.text);
+            line.push(' ');
+            line.push_str(&self.logger.text);
         }
 
         for (key, value) in attrs {
-            append_attr(out, 0, (key, *value), Format::GoDefault);
+            append_attr(&mut line, 0, (key, *value), Format::GoDefault);
         }
 
-        if !out.ends_with('\n') {
-            out.push('\n');
+        if !line.ends_with('\n') {
+            line.push('\n');
         }
+        out.extend_from_slice(line.as_bytes());
     }
 
     /// Appends the part of the line that doesn't depend on the message.
-    fn append_header(&self, out: &mut String, level: &str) {
+    fn append_header(&self, out: &mut Vec<u8>, level: &str) {
         self.append_time(out);
         if self.is_debug {
             let _ = write!(out, "{}#{} ", self.shared.pid, task_number());
         }
 
-        out.push('[');
-        out.push_str(level);
-        out.push_str("] ");
+        out.push(b'[');
+        out.extend_from_slice(level.as_bytes());
+        out.extend_from_slice(b"] ");
     }
 
-    fn append_time(&self, out: &mut String) {
+    fn append_time(&self, out: &mut Vec<u8>) {
+        if self.shared.timestamps != Timestamps::None {
+            let mut s = String::new();
+            append_time(
+                &mut s,
+                now(),
+                &self.shared.zone,
+                self.shared.timestamps == Timestamps::Micros,
+            );
+            out.extend_from_slice(s.as_bytes());
+        }
+    }
+
+    fn append_time_str(&self, out: &mut String) {
         if self.shared.timestamps != Timestamps::None {
             append_time(
                 out,

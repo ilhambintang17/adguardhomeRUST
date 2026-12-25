@@ -44,6 +44,19 @@ pub enum Value<'a> {
 }
 
 impl Value<'_> {
+    /// Appends the raw bytes without quotes, like Go's `slog.Value.String`.
+    pub(super) fn append_raw_bytes(self, out: &mut Vec<u8>) {
+        match self {
+            Self::Str(s) => out.extend_from_slice(s.as_bytes()),
+            Self::ByteStr(b) => out.extend_from_slice(b),
+            _ => {
+                let mut s = String::new();
+                self.append_raw(&mut s);
+                out.extend_from_slice(s.as_bytes());
+            }
+        }
+    }
+
     /// Appends the text without quotes, like Go's `slog.Value.String`.
     pub(super) fn append_raw(self, out: &mut String) {
         // Writing to a string doesn't fail, unless an implementation of Display

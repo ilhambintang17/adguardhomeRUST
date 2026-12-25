@@ -58,13 +58,33 @@ impl PendingFile {
             .sync_all()
             .map_err(path_error("sync", &self.temp_path))?;
 
-        fs::rename(&self.temp_path, &self.path).map_err(|err| {
+        let rename_err = |err| {
             let mut paths = self.temp_path.clone().into_os_string();
             paths.push(" ");
             paths.push(&self.path);
 
             PathError::new("rename", paths, err)
-        })?;
+        };
+
+        // Go's os.Rename checks Lstat(newname) and returns EEXIST when the
+        // destination is an existing directory, whereas Linux rename(2) returns
+        // EISDIR.
+        if let Ok(meta) = fs::symlink_metadata(&self.path)
+            && meta.is_dir()
+        {
+            match fs::symlink_metadata(&self.temp_path) {
+                Err(err) => return Err(rename_err(err).into()),
+                Ok(old_meta)
+                    if self.path == self.temp_path
+                        || (meta.dev(), meta.ino()) != (old_meta.dev(), old_meta.ino()) =>
+                {
+                    return Err(rename_err(nix::errno::Errno::EEXIST.into()).into());
+                }
+                Ok(_) => {}
+            }
+        }
+
+        fs::rename(&self.temp_path, &self.path).map_err(rename_err)?;
         self.is_done = true;
 
         Ok(())

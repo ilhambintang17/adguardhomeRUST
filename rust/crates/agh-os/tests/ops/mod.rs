@@ -4,9 +4,10 @@ mod arp;
 mod cache;
 mod files;
 mod log;
+mod rdns;
 mod text;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::common::{Args, Op, Outcome, Rng};
@@ -18,6 +19,7 @@ pub fn all() -> Vec<Op> {
         cache::ops(),
         files::ops(),
         log::ops(),
+        rdns::ops(),
         text::ops(),
     ]
     .into_iter()
@@ -55,8 +57,7 @@ impl TempDir {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
 
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("agh-os-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agh-os-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
         Self(dir)

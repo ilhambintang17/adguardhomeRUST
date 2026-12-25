@@ -6,6 +6,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,7 +23,9 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/aghos"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghrenameio"
 	"github.com/AdguardTeam/AdGuardHome/internal/version"
+	golibsioutil "github.com/AdguardTeam/golibs/ioutil"
 	"github.com/AdguardTeam/golibs/osutil/executil"
+	"github.com/AdguardTeam/golibs/stringutil"
 	"github.com/c2h5oh/datasize"
 	"github.com/google/renameio/v2/maybe"
 )
@@ -41,6 +47,9 @@ func init() {
 			return strconv.FormatBool(ok), err
 		},
 		"walk":            walk,
+		"is_openwrt":      checkOpenWrt,
+		"limited_reader":  limitedReader,
+		"http_log":        httpLog,
 		"json_time":       jsonTime,
 		"json_duration":   jsonDuration,
 		"format_time":     formatTime,
@@ -239,7 +248,7 @@ func hideTempName(err error, dir, p string) (res error) {
 	}
 
 	msg := err.Error()
-	tmp := filepath.Join(filepath.Dir(p), "."+filepath.Base(p))
+	tmp := "/." + filepath.Base(p)
 	if before, after, ok := strings.Cut(msg, tmp); ok {
 		msg = before + tmp + "RANDOM" + strings.TrimLeft(after, "0123456789")
 	}
@@ -259,4 +268,62 @@ func versionText(a args) (res string, err error) {
 	res, _, _ = strings.Cut(version.Verbose(uint(a.int(0))), "Dependencies:")
 
 	return strings.Replace(res, "Go version: "+runtime.Version(), "COMPILER", 1), nil
+}
+
+func checkOpenWrt(a args) (res string, err error) {
+	dir := must(os.MkdirTemp(tempDir, ""))
+	defer func() { _ = os.RemoveAll(dir) }()
+	writeTree(dir, a)
+
+	ok, err := aghos.FileWalker(func(r io.Reader) (_ []string, cont bool, err error) {
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return nil, false, err
+		}
+
+		return nil, !stringutil.ContainsFold(string(data), "openwrt"), nil
+	}).Walk(os.DirFS(dir), "etc/*release*")
+
+	return strconv.FormatBool(err == nil && ok), nil
+}
+
+func limitedReader(a args) (res string, err error) {
+	lr := golibsioutil.LimitReader(bytes.NewReader(a[1]), uint64(a.int(0)))
+	var sb strings.Builder
+	for _, b := range a[2:] {
+		n := int(args{b}.int(0))
+		buf := make([]byte, n)
+		readN, rerr := lr.Read(buf)
+		errStr := "<nil>"
+		if rerr != nil {
+			if rerr == io.EOF {
+				errStr = "EOF"
+			} else {
+				errStr = rerr.Error()
+			}
+		}
+		_, _ = fmt.Fprintf(&sb, "%d %q %s\n", readN, buf[:readN], errStr)
+	}
+
+	return sb.String(), nil
+}
+
+func httpLog(a args) (res string, err error) {
+	buf := &bytes.Buffer{}
+	l := newLegacy(buf, slog.LevelInfo)
+	r := &http.Request{
+		Host:       a.str(0),
+		Method:     a.str(1),
+		RemoteAddr: a.str(2),
+		RequestURI: a.str(3),
+		URL:        &url.URL{Path: a.str(4)},
+	}
+	w1 := httptest.NewRecorder()
+	aghhttp.ErrorAndLog(context.Background(), l, r, w1, int(a.int(5)), "%s", a.str(6))
+
+	w2 := httptest.NewRecorder()
+	versionVersion = ""
+	aghhttp.WriteJSONResponseError(context.Background(), l, w2, r, errText(a.str(6)))
+
+	return fmt.Sprintf("%s%s|%s", buf.String(), aghhttp.UserAgent(), w1.Body.String()), nil
 }

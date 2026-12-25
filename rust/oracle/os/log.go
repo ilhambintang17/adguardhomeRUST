@@ -6,7 +6,9 @@ import (
 	"fmt"
 	stdlog "log"
 	"log/slog"
+	"log/syslog"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,6 +26,7 @@ func init() {
 		"log_go":     logGoDefault,
 		"log_lines":  logLines,
 		"log_rotate": logRotate,
+		"syslog":     logSyslog,
 	})
 }
 
@@ -199,4 +202,40 @@ func logRotate(a args) (res string, err error) {
 	}
 
 	return strings.Join(lines, "\n"), nil
+}
+
+var syslogHdrRe = regexp.MustCompile(`^<([0-9]+)>[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} ([^\[]+)\[[0-9]+\]: `)
+
+func logSyslog(a args) (res string, err error) {
+	dir := must(os.MkdirTemp(tempDir, ""))
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	sockPath := filepath.Join(dir, "log.sock")
+	pc, err := net.ListenPacket("unixgram", sockPath)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = pc.Close() }()
+
+	w, err := syslog.Dial("unixgram", sockPath, syslog.LOG_NOTICE|syslog.LOG_USER, a.str(0))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = w.Close() }()
+
+	l := newLegacy(&bytes.Buffer{}, slog.LevelInfo)
+	aglog.SetOutput(w)
+	l.Info(a.str(1))
+
+	buf := make([]byte, 4096)
+	_ = pc.SetReadDeadline(time.Now().Add(time.Second))
+	n, _, err := pc.ReadFrom(buf)
+	if err != nil {
+		return "", err
+	}
+
+	pkt := string(buf[:n])
+	pkt = syslogHdrRe.ReplaceAllString(pkt, "<$1>STAMP $2[PID]: ")
+
+	return pkt, nil
 }

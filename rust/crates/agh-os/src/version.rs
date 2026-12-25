@@ -143,19 +143,64 @@ impl BuildInfo<'_> {
 }
 
 fn format_commit_time(secs: &str, tz: &TimeZone) -> String {
+    const SECS_PER_400_YEARS: i128 = 146_097 * 86_400;
+    // 2200-01-01T00:00:00Z, safely after historical TZif transitions.
+    const FUTURE_BASE: i128 = 7_258_118_400;
+    const BASE_2000: i128 = 946_684_800;
+
     let secs = match parse_int(secs, 10, 64) {
         Ok(secs) => secs,
         Err(err) => return format!("parse error: {err}"),
     };
 
-    Timestamp::from_second(secs).map_or_else(
-        |err| format!("parse error: {err}"),
-        |t| {
-            t.to_zoned_datetime(tz.clone())
-                .strftime("%Y-%m-%d %H:%M:%S %z %Z")
-                .to_string()
-        },
-    )
+    let probe = match Timestamp::from_second(secs) {
+        Ok(ts) => ts,
+        Err(_) if secs > 0 => {
+            let shifted = (i128::from(secs) - FUTURE_BASE).rem_euclid(SECS_PER_400_YEARS) + FUTURE_BASE;
+            Timestamp::from_second(shifted as i64).unwrap_or(Timestamp::MAX)
+        }
+        Err(_) => Timestamp::MIN,
+    };
+
+    let info = tz.to_offset_info(probe);
+    let offset_secs = i64::from(info.offset().seconds());
+    let local = i128::from(secs.wrapping_add(offset_secs));
+    let cycles = (local - BASE_2000).div_euclid(SECS_PER_400_YEARS);
+    let rem = (local - BASE_2000).rem_euclid(SECS_PER_400_YEARS) + BASE_2000;
+    let dt = Timestamp::from_second(rem as i64)
+        .unwrap_or(Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(TimeZone::UTC);
+    let year = i128::from(dt.year()) + cycles * 400;
+
+    let zone_mins = offset_secs / 60;
+    let zone_sign = if zone_mins < 0 { '-' } else { '+' };
+    let abs_mins = zone_mins.unsigned_abs();
+    let abbr = info.abbreviation();
+
+    let mut out = String::with_capacity(32);
+    if year < 0 {
+        let _ = write!(out, "-{:04}", year.unsigned_abs());
+    } else {
+        let _ = write!(out, "{year:04}");
+    }
+    let _ = write!(
+        out,
+        "-{:02}-{:02} {:02}:{:02}:{:02} {zone_sign}{:02}{:02} ",
+        dt.month(),
+        dt.day(),
+        dt.hour(),
+        dt.minute(),
+        dt.second(),
+        abs_mins / 60,
+        abs_mins % 60,
+    );
+    if abbr.is_empty() {
+        let _ = write!(out, "{zone_sign}{:02}{:02}", abs_mins / 60, abs_mins % 60);
+    } else {
+        out.push_str(abbr);
+    }
+
+    out
 }
 
 #[cfg(test)]

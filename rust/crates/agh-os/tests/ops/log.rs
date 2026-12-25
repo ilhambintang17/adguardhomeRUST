@@ -1,12 +1,15 @@
 //! The logger.
 
 use std::io::{self, Write};
+use std::os::unix::net::UnixDatagram;
 use std::sync::{Arc, Mutex};
+use std::time::Duration as StdDuration;
 
 use agh_base::bytestring::lossy;
 use agh_base::duration::Duration;
 use agh_os::log::{
-    Attr, Config, Format, Level, Logger, Output, RotatingFile, RotationConfig, Timestamps, Value,
+    Attr, Config, Format, Level, Logger, Output, RotatingFile, RotationConfig, Syslog, Timestamps,
+    Value,
 };
 
 use super::{TempDir, fixed_only, int, ok, text};
@@ -43,7 +46,7 @@ pub fn ops() -> Vec<Op> {
             name: "log_lines",
             run: |a| {
                 let (l, buf) = new_logger(Level::Info, Format::AdGuard);
-                l.log_lines(Level::Info, &lossy(&a[0]), &lossy(&a[1]));
+                l.log_lines(Level::Info, &lossy(&a[0]), &a[1]);
                 drop(l);
 
                 ok(buf.text())
@@ -59,6 +62,16 @@ pub fn ops() -> Vec<Op> {
             name: "log_rotate",
             run: rotate,
             random: fixed_only,
+        },
+        Op {
+            name: "syslog",
+            run: syslog_op,
+            random: |rng| {
+                Some(vec![
+                    rng.pick(&["AdGuardHome", "agh", "my-tag"]).into(),
+                    rng.pick(TEXTS).into(),
+                ])
+            },
         },
     ]
 }
@@ -126,7 +139,7 @@ pub struct Buffer(Arc<Mutex<Vec<u8>>>);
 
 impl Buffer {
     pub fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        lossy(&self.0.lock().unwrap()).into_owned()
     }
 }
 
@@ -281,4 +294,53 @@ fn hide_time(name: &str) -> String {
         Some(rest) if rest.len() > LEN && rest > "2025" => format!("agh-NOW{}", &rest[LEN..]),
         _ => name.to_owned(),
     }
+}
+
+fn syslog_op(a: &[Vec<u8>]) -> Outcome {
+    let dir = TempDir::new();
+    let sock_path = dir.0.join("log.sock");
+    let sock = UnixDatagram::bind(&sock_path).unwrap();
+    sock.set_read_timeout(Some(StdDuration::from_secs(1))).unwrap();
+
+    let tag = text(&a[0]);
+    let sys = Syslog::connect_to(tag, [&sock_path]).unwrap();
+    let l = Logger::new(Config {
+        level: Level::Info,
+        format: Format::AdGuard,
+        timestamps: Timestamps::None,
+        output: Output::Syslog(sys),
+    })
+    .unwrap();
+    l.log(Level::Info, &lossy(&a[1]), &[]);
+    drop(l);
+
+    let mut buf = [0_u8; 4096];
+    let n = sock.recv(&mut buf).unwrap();
+    let pkt = lossy(&buf[..n]).into_owned();
+
+    ok(mask_syslog_header(&pkt, tag))
+}
+
+fn mask_syslog_header(pkt: &str, tag: &str) -> String {
+    // `<PRI>Mmm dd HH:MM:SS TAG[PID]: `
+    let Some(gt) = pkt.find('>') else {
+        return pkt.to_owned();
+    };
+    let rest = &pkt[gt + 1..];
+    // time.Stamp is always 15 bytes: "Jan  2 15:04:05"
+    let Some(after_stamp) = rest.get(15..).and_then(|s| s.strip_prefix(' ')) else {
+        return pkt.to_owned();
+    };
+    let Some(after_tag) = after_stamp.strip_prefix(tag) else {
+        return pkt.to_owned();
+    };
+    let Some(colon) = after_tag.find("]: ") else {
+        return pkt.to_owned();
+    };
+
+    format!(
+        "{}STAMP {tag}[PID]: {}",
+        &pkt[..=gt],
+        &after_tag[colon + 3..]
+    )
 }

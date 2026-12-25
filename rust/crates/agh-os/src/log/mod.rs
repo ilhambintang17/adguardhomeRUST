@@ -307,18 +307,18 @@ impl Logger {
     }
 
     /// Writes each line of `text` as a separate message, including empty ones.
-    pub fn log_lines(&self, level: Level, msg: &str, text: &str) {
+    pub fn log_lines(&self, level: Level, msg: &str, text: impl AsRef<[u8]>) {
         if !self.enabled(level) {
             return;
         }
 
-        for (i, line) in text.split('\n').enumerate() {
+        for (i, line) in text.as_ref().split(|&b| b == b'\n').enumerate() {
             self.log(
                 level,
                 msg,
                 &[
                     ("line_num", Value::from(i + 1)),
-                    ("line", Value::Str(line)),
+                    ("line", Value::ByteStr(line)),
                 ],
             );
         }

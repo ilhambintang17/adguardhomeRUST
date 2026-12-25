@@ -1,17 +1,22 @@
 //! Parsers and texts.
 
+use std::fmt::Write as _;
+use std::io::Read as _;
+
 use agh_base::bytestring::lossy;
-use agh_base::quote::quote_slice;
+use agh_base::quote::{quote, quote_slice};
 use agh_base::strconv::atoi;
 use agh_os::errno::ErrnoText;
 use agh_os::exec::{SystemRunner, exit_code, run_with_peek};
 use agh_os::glob::match_pattern;
-use agh_os::http::{JsonDuration, JsonTime};
-use agh_os::ioutil::{fields, scan_lines};
+use agh_os::http::{JsonDuration, JsonTime, RequestInfo, user_agent};
+use agh_os::ioutil::{LimitedReader, fields, scan_lines};
+use agh_os::log::{Format, Level};
 use agh_os::os::{find_group, find_user, parse_ps_output};
 use agh_os::version::BuildInfo;
 use jiff::tz::TimeZone;
 
+use super::log::new_logger;
 use super::{fixed_only, int, ok, text};
 use crate::common::{Op, Outcome, Rng};
 
@@ -40,6 +45,34 @@ pub fn ops() -> Vec<Op> {
             name: "lines",
             run: lines,
             random: |rng| Some(vec![random_lines(rng)]),
+        },
+        Op {
+            name: "limited_reader",
+            run: limited_reader,
+            random: |rng| {
+                let mut args = vec![num(rng.below(12) as i64), rng.text()];
+                for _ in 0..1 + rng.below(5) {
+                    args.push(num(1 + rng.below(10) as i64));
+                }
+
+                Some(args)
+            },
+        },
+        Op {
+            name: "http_log",
+            run: http_log,
+            random: |rng| {
+                let err = rng.pick(&["bad request", "a=b", "\"x\"", "", "é"]);
+                Some(vec![
+                    rng.pick(&["localhost:3000", "example.com", ""]).into(),
+                    rng.pick(&["GET", "POST"]).into(),
+                    rng.pick(&["127.0.0.1:1234", "[::1]:4321"]).into(),
+                    rng.pick(&["/control/status", "/a?b=c"]).into(),
+                    rng.pick(&["/control/status", "/a"]).into(),
+                    rng.pick(&["400", "404", "500"]).into(),
+                    err.into(),
+                ])
+            },
         },
         Op {
             name: "ps",
@@ -107,7 +140,8 @@ pub fn ops() -> Vec<Op> {
             run: version,
             random: |rng| {
                 let time = if rng.chance(4) {
-                    rng.mutate(&["1766679365", "", "abc"], &["1", "-", "+", "_", " ", "99999"])
+                    let raw = rng.mutate(&["1766679365", "", "abc"], &["1", "-", "+", "_", " ", "99999"]);
+                    lossy(&raw).into_owned().into_bytes()
                 } else {
                     num(rng.below(1 << 33) as i64)
                 };
@@ -276,4 +310,37 @@ fn version(a: &[Vec<u8>]) -> Outcome {
     let res = info.verbose(int(&a[0]) as u32, &zone);
 
     ok(res.replace("Rust version: rustc", "COMPILER"))
+}
+
+fn limited_reader(a: &[Vec<u8>]) -> Outcome {
+    let mut lr = LimitedReader::new(&*a[1], int(&a[0]) as u64);
+    let mut out = String::new();
+    for raw in &a[2..] {
+        let len = int(raw) as usize;
+        let mut buf = vec![0; len];
+        match lr.read(&mut buf) {
+            Ok(0) if len > 0 => writeln!(out, "0 \"\" EOF").unwrap(),
+            Ok(n) => writeln!(out, "{n} {} <nil>", quote(&buf[..n])).unwrap(),
+            Err(err) => writeln!(out, "0 \"\" {err}").unwrap(),
+        }
+    }
+
+    ok(out)
+}
+
+fn http_log(a: &[Vec<u8>]) -> Outcome {
+    let (l, buf) = new_logger(Level::Info, Format::AdGuard);
+    let info = RequestInfo {
+        host: text(&a[0]),
+        method: text(&a[1]),
+        remote_addr: text(&a[2]),
+        uri: text(&a[3]),
+        path: text(&a[4]),
+    };
+    let msg = text(&a[6]);
+    info.log_error(&l, int(&a[5]) as u16, msg);
+    info.log_json_error(&l, &agh_base::Error::msg(msg.to_owned()));
+    drop(l);
+
+    ok(format!("{}{}|{}\n", buf.text(), user_agent(), msg))
 }
