@@ -1,0 +1,202 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	stdlog "log"
+	"log/slog"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	aglog "github.com/AdguardTeam/golibs/log"
+	"github.com/AdguardTeam/golibs/logutil/slogutil"
+	"gopkg.in/natefinch/lumberjack.v2"
+)
+
+func init() {
+	register(map[string]func(a args) (res string, err error){
+		"log":        logAdGuard,
+		"log_go":     logGoDefault,
+		"log_lines":  logLines,
+		"log_rotate": logRotate,
+	})
+}
+
+// numbersRe matches the process and goroutine numbers.
+var numbersRe = regexp.MustCompile(`(?m)^[0-9]+#[0-9]+ `)
+
+var levels = []slog.Level{
+	slogutil.LevelTrace,
+	slog.LevelDebug,
+	slog.LevelInfo,
+	slog.LevelWarn,
+	slog.LevelError,
+}
+
+// errText is an error with any text.
+type errText string
+
+func (e errText) Error() (s string) { return string(e) }
+
+func parseValue(a args, i int) (v any) {
+	switch kind := a.str(i); kind {
+	case "str":
+		return a.str(i + 1)
+	case "bytes":
+		return a[i+1]
+	case "int":
+		return a.int(i + 1)
+	case "uint":
+		return uint64(a.int(i + 1))
+	case "float":
+		return math.Float64frombits(uint64(a.int(i + 1)))
+	case "bool":
+		return a.str(i+1) == "true"
+	case "dur":
+		return time.Duration(a.int(i + 1))
+	case "err":
+		return errText(a.str(i + 1))
+	case "nil":
+		return nil
+	default:
+		panic(kind)
+	}
+}
+
+// logAll creates derived loggers and logs a message.  The arguments are the
+// level, the message, and groups of four: what to do ("with" starts a new
+// logger, "and" adds to the last one, "log" adds to the message), the key, the
+// type of the value, and the value.
+func logAll(l *slog.Logger, a args) {
+	lvl := levels[a.int(0)]
+	msg := a.str(1)
+
+	var logger, record []any
+	for i := 2; i < len(a); i += 4 {
+		k, v := a.str(i+1), parseValue(a, i+2)
+		switch op := a.str(i); op {
+		case "with":
+			l = l.With(logger...)
+			logger = []any{k, v}
+		case "and":
+			logger = append(logger, k, v)
+		case "log":
+			record = append(record, k, v)
+		default:
+			panic(op)
+		}
+	}
+
+	l.With(logger...).Log(context.Background(), lvl, msg, record...)
+}
+
+// newLegacy returns a logger like the one of AdGuard Home but without the time.
+func newLegacy(buf *bytes.Buffer, lvl slog.Level) (l *slog.Logger) {
+	aglog.SetOutput(buf)
+	aglog.SetFlags(0)
+	aglog.SetLevel(aglog.INFO)
+	if lvl < slog.LevelInfo {
+		aglog.SetLevel(aglog.DEBUG)
+	}
+
+	return slogutil.New(&slogutil.Config{
+		Format:       slogutil.FormatAdGuardLegacy,
+		Level:        lvl,
+		AddTimestamp: true,
+	})
+}
+
+// logAdGuard is like logAll, but the first argument is the lowest level to log.
+func logAdGuard(a args) (res string, err error) {
+	buf := &bytes.Buffer{}
+	logAll(newLegacy(buf, levels[a.int(0)]), a[1:])
+
+	return numbersRe.ReplaceAllString(buf.String(), ""), nil
+}
+
+func logGoDefault(a args) (res string, err error) {
+	buf := &bytes.Buffer{}
+	stdlog.SetOutput(buf)
+	stdlog.SetFlags(0)
+	slog.SetLogLoggerLevel(slogutil.LevelTrace)
+	logAll(slog.Default(), a)
+
+	return buf.String(), nil
+}
+
+func logLines(a args) (res string, err error) {
+	buf := &bytes.Buffer{}
+	l := newLegacy(buf, slog.LevelInfo)
+	slogutil.PrintLines(context.Background(), l, slog.LevelInfo, a.str(0), a.str(1))
+
+	return buf.String(), nil
+}
+
+// timeRe matches the time in the names of old log files.
+var timeRe = regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}\.[0-9]{3}`)
+
+// logRotate writes to a log file and returns the resulting files.  The
+// arguments are the maximum size, the maximum age, the maximum number of old
+// files, whether to compress, the files that exist with a colon and the size
+// after each name, and then the lengths of the messages.
+func logRotate(a args) (res string, err error) {
+	dir := must(os.MkdirTemp(tempDir, ""))
+	for _, f := range strings.Fields(a.str(4)) {
+		name, size, _ := strings.Cut(f, ":")
+		n := int(args{[]byte(size)}.int(0))
+		err = os.WriteFile(filepath.Join(dir, name), make([]byte, n), 0o640)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	l := newLegacy(&bytes.Buffer{}, slog.LevelInfo)
+	out := &lumberjack.Logger{
+		Filename:   filepath.Join(dir, "sub.dir", "agh.log"),
+		MaxSize:    int(a.int(0)),
+		MaxAge:     int(a.int(1)),
+		MaxBackups: int(a.int(2)),
+		Compress:   a.str(3) == "true",
+	}
+	if a.str(4) != "" {
+		out.Filename = filepath.Join(dir, "agh.log")
+	}
+	aglog.SetOutput(out)
+
+	for i := 5; i < len(a); i++ {
+		l.Info(strings.Repeat("x", int(a.int(i))))
+
+		// The names of old files have milliseconds.
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	// The old files are cleaned up in the background.
+	time.Sleep(300 * time.Millisecond)
+	err = out.Close()
+	if err != nil {
+		return "", err
+	}
+
+	var lines []string
+	for _, e := range must(os.ReadDir(filepath.Dir(out.Filename))) {
+		info := must(e.Info())
+		size := info.Size()
+		if strings.HasSuffix(e.Name(), ".gz") {
+			// Another compressor makes files of another size.
+			size = 0
+		}
+
+		name := e.Name()
+		if t := timeRe.FindString(name); t > "2025" {
+			name = strings.Replace(name, t, "NOW", 1)
+		}
+		lines = append(lines, fmt.Sprintf("%s %s %d", name, info.Mode(), size))
+	}
+
+	return strings.Join(lines, "\n"), nil
+}
