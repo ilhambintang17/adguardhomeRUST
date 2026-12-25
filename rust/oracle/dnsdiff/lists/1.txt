@@ -1,0 +1,31 @@
+! Title: List one
+! Homepage: https://example.org
+||blocked.test^
+@@||ok.blocked.test^
+192.0.2.77 hosts.test h2.hosts.test
+0.0.0.0 blockedhost.test
+::1 six.test
+|exact.test|
+/^re[0-9]+\.test$/
+||rwa.test^$dnsrewrite=192.0.2.55
+||rwa.test^$dnsrewrite=NOERROR;A;192.0.2.56
+||rwaaaa.test^$dnsrewrite=2001:db8::55
+||rwcname.test^$dnsrewrite=target.example
+||rwmx.test^$dnsrewrite=NOERROR;MX;10 mail.example
+||rwnx.test^$dnsrewrite=NXDOMAIN;;
+||rwref.test^$dnsrewrite=REFUSED;;
+||rwptr.test^$dnsrewrite=NOERROR;PTR;ptr.example.
+||rwtxt.test^$dnsrewrite=NOERROR;TXT;hello world
+||rwhttps.test^$dnsrewrite=NOERROR;HTTPS;32 example.com alpn=h3 port=8443 ipv4hint=192.0.2.4
+||rwsrv.test^$dnsrewrite=NOERROR;SRV;10 60 8080 example.com
+||typea.test^$dnstype=A
+||nottype.test^$dnstype=~AAAA
+||cli.test^$client=127.0.0.1
+@@||imp.test^
+||imp.test^$important
+||deny.test^$denyallow=in.deny.test
+part-ad-
+*.w.test^
+||bf.test^
+||bf.test^$badfilter
+203.0.113.66
