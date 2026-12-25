@@ -5,8 +5,8 @@ Keputusan: `DECISIONS.md`. Istilah: `GLOSSARY.md`. Fitur: `FEATURES.md`. Posisi 
 
 | # | Scope | Crate | Status |
 |---|---|---|---|
-| 0 | Pembanding | `oracle/`, `app-inputs/`, `app-cases/` | selesai |
-| 1 | Dasar | `agh-base` | terbuka |
+| 0 | Pembanding | `oracle/`, `app-inputs/`, `app-cases/` | selesai, rencana sedang direview |
+| 1 | Dasar | `agh-base`, `agh-json`, `agh-os` | dikerjakan sejak 2026-12-25 23:20, branch `s1-base`, `s1-json`, `s1-os` |
 | 2 | Mesin filter | `agh-urlfilter` | terbuka |
 | 3 | Proxy DNS dasar | `agh-dnsmsg`, `agh-dnsproxy` | terbuka |
 | M1 | Irisan tipis dan benchmark | `agh-slice` | terbuka |
