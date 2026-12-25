@@ -30,7 +30,6 @@ Belum ada. Kode port belum masuk ke `rust-rewrite`.
 
 - Alur instalasi (`/control/install/*`) belum punya uji diferensial.
 - `pending_requests` dimatikan di semua skenario `dnsdiff`, jadi perlu tes sendiri.
-- Baseline DoT, DoH, dan daftar filter nyata belum diukur. Kerjakan bersama M1.
 - Uji DHCP butuh network namespace atau Docker. Daemon Docker mati, dan menyalakannya mungkin butuh `sudo`, jadi tanya pengguna dulu.
 
 ## Perintah
@@ -53,7 +52,7 @@ bin/dnsdiff -a bin/agh-go -b <binary> -s all
 rust-anything app replay . --build ./<binary>
 
 # Benchmark
-DUR=2s ../bench/run.sh ../Adguardhome <binary>
+python3 rust/bench/bench.py go=bin/agh-go rust=<binary> --lists both
 ```
 
 Jangan jalankan binary Go dengan `--update`, `POST /control/update`, `autofix`, atau `set_static_ip`. Semuanya mengubah mesin ini.
