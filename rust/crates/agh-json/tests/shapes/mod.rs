@@ -14,10 +14,10 @@ use agh_json::{
 
 mod dhcpd;
 mod dnsforward;
+mod extra;
 pub mod filtering;
 mod home;
 pub mod querylog;
-mod shapes;
 mod stats;
 
 /// Source of the decoded data.
@@ -102,22 +102,22 @@ constructors! {
     "home.tlsConfigSettingsExt": Option<home::TlsConfigSettingsExt>,
     "home.updateJSON": home::UpdateJson,
     "querylog.getConfigResp": querylog::GetConfigResp,
-    "shapes.addr": Addr,
-    "shapes.any": Value,
-    "shapes.containers": shapes::Containers,
-    "shapes.custom": shapes::Custom,
-    "shapes.embedding": shapes::Embedding,
-    "shapes.inners": GoSlice<shapes::Inner>,
-    "shapes.int": isize,
-    "shapes.map": GoMap<GoSlice<shapes::Inner>>,
-    "shapes.null_bool": NullBool,
-    "shapes.optional": shapes::Optional,
-    "shapes.ptr": Option<shapes::Inner>,
-    "shapes.scalars": shapes::Scalars,
-    "shapes.string": String,
-    "shapes.strings": GoSlice<String>,
-    "shapes.time": Time,
-    "shapes.weekly": Weekly,
+    "extra.addr": Addr,
+    "extra.any": Value,
+    "extra.containers": extra::Containers,
+    "extra.custom": extra::Custom,
+    "extra.embedding": extra::Embedding,
+    "extra.inners": GoSlice<extra::Inner>,
+    "extra.int": isize,
+    "extra.map": GoMap<GoSlice<extra::Inner>>,
+    "extra.null_bool": NullBool,
+    "extra.optional": extra::Optional,
+    "extra.ptr": Option<extra::Inner>,
+    "extra.scalars": extra::Scalars,
+    "extra.string": String,
+    "extra.strings": GoSlice<String>,
+    "extra.time": Time,
+    "extra.weekly": Weekly,
     "stats.getConfigResp": stats::GetConfigResp,
 }
 

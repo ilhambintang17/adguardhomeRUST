@@ -1,6 +1,6 @@
-// Package shapes has types that cover the parts of encoding/json that the other
+// Package extra has types that cover the parts of encoding/json that the other
 // packages use in few places.
-package shapes
+package extra
 
 import (
 	"net/netip"

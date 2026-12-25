@@ -18,7 +18,7 @@ pub struct Scalars {
 }
 
 json_struct! {
-    decode encode Scalars = "shapes"."scalars" {
+    decode encode Scalars = "extra"."scalars" {
         bool: "bool",
         int: "int",
         int8: "int8",
@@ -52,7 +52,7 @@ pub struct Optional {
 }
 
 json_struct! {
-    decode encode Optional = "shapes"."optional" {
+    decode encode Optional = "extra"."optional" {
         bool: "bool" omitempty,
         int: "int" omitempty,
         float64: "float64" omitempty,
@@ -78,7 +78,7 @@ pub struct Inner {
 }
 
 json_struct! {
-    decode encode Inner = "shapes"."inner" {
+    decode encode Inner = "extra"."inner" {
         a: "a",
         b: "b" omitempty,
         c: "c",
@@ -93,7 +93,7 @@ pub struct Inner2 {
 }
 
 json_struct! {
-    decode encode Inner2 = "shapes"."inner2" {
+    decode encode Inner2 = "extra"."inner2" {
         x: "x",
         y: "y",
     }
@@ -117,7 +117,7 @@ pub struct Containers {
 }
 
 json_struct! {
-    decode encode Containers = "shapes"."containers" {
+    decode encode Containers = "extra"."containers" {
         slice: "slice",
         slices: "slices",
         ptr_slice: "ptr_slice",
@@ -142,7 +142,7 @@ pub struct Base {
 }
 
 json_struct! {
-    decode encode Base = "shapes"."base" {
+    decode encode Base = "extra"."base" {
         name: "name",
         value: "value",
         upper: "UPPER",
@@ -157,7 +157,7 @@ pub struct Middle {
 }
 
 json_struct! {
-    decode encode Middle = "shapes"."middle" {
+    decode encode Middle = "extra"."middle" {
         embed base,
         middle: "middle",
         fold: "NAME",
@@ -171,7 +171,7 @@ pub struct Other {
 }
 
 json_struct! {
-    decode encode Other = "shapes"."other" {
+    decode encode Other = "extra"."other" {
         lower: "upper",
         kelvin: "kelvins",
     }
@@ -186,7 +186,7 @@ pub struct Embedding {
 }
 
 json_struct! {
-    decode encode Embedding = "shapes"."embedding" {
+    decode encode Embedding = "extra"."embedding" {
         embed middle,
         own: "own",
         embed other,
@@ -214,7 +214,7 @@ pub struct Custom {
 }
 
 json_struct! {
-    decode encode Custom = "shapes"."custom" {
+    decode encode Custom = "extra"."custom" {
         null: "null",
         addr: "addr",
         addr_ptr: "addr_ptr",

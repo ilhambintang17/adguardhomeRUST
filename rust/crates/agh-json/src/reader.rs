@@ -414,6 +414,28 @@ impl<'a> Reader<'a> {
         self.err = Some(Error::Type(msg.into()));
     }
 
+    /// Reads an array into the backing buffer of a [`crate::GoSlice`].  The
+    /// next value must be an array.
+    pub(crate) fn go_slice<T: Decode + Default>(
+        &mut self,
+        buf: &mut Option<Vec<T>>,
+        len: &mut usize,
+    ) {
+        let v = buf.get_or_insert_with(Vec::new);
+        let mut n = 0;
+        self.elements(|r, i| {
+            if i == v.len() {
+                v.push(T::default());
+            }
+            v[i].decode(r);
+            n = i + 1;
+        });
+        if n == 0 {
+            *v = Vec::new();
+        }
+        *len = n;
+    }
+
     /// Reads an array into `slice`.  The next value must be an array.
     pub(crate) fn slice<T: Decode + Default + 'static>(&mut self, slice: &mut Vec<T>) {
         let addr = std::ptr::from_ref(slice).addr();

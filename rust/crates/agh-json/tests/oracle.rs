@@ -57,8 +57,8 @@ impl Request {
     fn stream(shape: &str, calls: &str, data: &[u8]) -> Self {
         // With tokens, Go decodes numbers for `any` in another way.
         let shape = match shape {
-            "shapes.any" | "shapes.containers" | "shapes.optional" if calls.contains('t') => {
-                "shapes.scalars"
+            "extra.any" | "extra.containers" | "extra.optional" if calls.contains('t') => {
+                "extra.scalars"
             }
             _ => shape,
         };
@@ -365,10 +365,10 @@ fn fixed() {
 
     for doc in SYNTAX {
         for shape in [
-            "shapes.any",
-            "shapes.containers",
-            "shapes.int",
-            "shapes.strings",
+            "extra.any",
+            "extra.containers",
+            "extra.int",
+            "extra.strings",
         ] {
             requests.push(Request::decode(shape, doc));
             requests.push(Request::unmarshal(shape, doc));
@@ -410,9 +410,9 @@ fn fixed() {
     for n in [9_999, 10_000, 10_001] {
         for (open, close) in [("[", "]"), ("{\"zz\":", "}")] {
             let doc = open.repeat(n) + "1" + &close.repeat(n);
-            requests.push(Request::decode("shapes.int", doc.as_bytes()));
-            requests.push(Request::unmarshal("shapes.scalars", doc.as_bytes()));
-            requests.push(Request::stream("shapes.int", "tn", doc.as_bytes()));
+            requests.push(Request::decode("extra.int", doc.as_bytes()));
+            requests.push(Request::unmarshal("extra.scalars", doc.as_bytes()));
+            requests.push(Request::stream("extra.int", "tn", doc.as_bytes()));
         }
     }
 
@@ -422,10 +422,20 @@ fn fixed() {
         for calls in ["nn", "tnntttt"] {
             requests.push(Request {
                 reads: reads.clone(),
-                ..Request::stream("shapes.strings", calls, long.as_bytes())
+                ..Request::stream("extra.strings", calls, long.as_bytes())
             });
         }
     }
+
+    // Found by fuzzing: spare capacity of GoSlice survives across Decode calls.
+    requests.push(Request {
+        fail: true,
+        ..Request::stream(
+            "dnsforward.upstreamJSON",
+            "nddd",
+            b"{\"private_upstream\":[\"127.0.0.1:1\",\"2021-01-01T1:02:03,5-23:59\"],\"upstReam_Dns\":[],\"private_upstream\":{},\"privAte_upstream\":[\"~1/b\",0.1,[\"a\xe2\x82b\",1e309]]}{\n\"private_upstream\":[\"127.0.0.1:1\"],\"upstream_dns\":\t{\n\"upstream_dns\":[128 ,49980000]\t,\"privAte_upstream\":\r[\t-129\r],\"upstream_dns\"\t:42300000,\"A\" :\"2021-01-01T1:02:03,5-23:59\",\"priVAte_upstream\" :\t[-129]}\n,\"PRIVATE_UPSTREAM\":[\"127.0.0.1:1\"\r]}\t\t{\"private_upstream\":[1\n,15897679054,0\r],\"upstream_dns\":[\r],\n\"private_upstream\":\n[ [null ],\t{\n\"private_upstream\":\r65535,\"name\":9.3e12,\r\"Upstream_dns\"\r:-9223372036854775808 ,\"upstream_dns\" : -2839},\"Europe/Rome\",\r\"dark\"],\"private_upstream\" :\"2021-01-01T00:00:00Z\"} ",
+        )
+    });
 
     println!("{} fixed cases", requests.len());
     check(&mut oracle, &requests);
@@ -459,7 +469,7 @@ fn random_decode() {
     // Half of the inputs are for the types with the largest variety.
     let special: Vec<_> = seeds
         .iter()
-        .filter(|(shape, _)| shape.starts_with("shapes."))
+        .filter(|(shape, _)| shape.starts_with("extra."))
         .cloned()
         .collect();
 

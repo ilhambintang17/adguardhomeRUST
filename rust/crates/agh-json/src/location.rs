@@ -78,9 +78,27 @@ impl Location {
         }
 
         let env = std::env::var("ZONEINFO").unwrap_or_default();
-        let env = Some(env.as_str()).filter(|dir| !dir.is_empty());
+        let mut first_err = None;
+        if !env.is_empty() {
+            match std::fs::read(Path::new(&format!("{env}/{name}"))) {
+                Ok(data) => {
+                    if let Some(tz) = parse(name, &data) {
+                        return Ok(Self {
+                            name: name.into(),
+                            tz,
+                        });
+                    }
+                    // Go's time.LoadLocation shadows `err` inside the parse `if`
+                    // block, leaving `firstErr` nil on malformed ZONEINFO data.
+                }
+                Err(err) if err.kind() != io::ErrorKind::NotFound => {
+                    first_err = Some(Error::msg(errno_text(&err)));
+                }
+                Err(_) => {}
+            }
+        }
 
-        load_from(env.into_iter().chain(SOURCES), name)
+        load_from(SOURCES, name).map_err(|err| first_err.unwrap_or(err))
     }
 
     /// Returns the name.

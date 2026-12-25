@@ -22,7 +22,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/filtering"
 	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/home"
 	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/querylog"
-	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/shapes"
+	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/extra"
 	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/stats"
 )
 
@@ -66,7 +66,7 @@ func main() {
 		"filtering":  filtering.Shapes(),
 		"home":       home.Shapes(),
 		"querylog":   querylog.Shapes(),
-		"shapes":     shapes.Shapes(),
+		"extra":      extra.Shapes(),
 		"stats":      stats.Shapes(),
 	} {
 		for name, f := range maps.All(s) {

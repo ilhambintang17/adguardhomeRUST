@@ -1,37 +1,35 @@
 # Handoff: agh-json (branch s1-json)
 
-Not finished. s1-base is merged up to 2a7adb1a.
+Not finished. Paused before 10-minute fuzz completion.
 
-## State
-Compared with Go by `tests/oracle.rs` and `rust/oracle/json` (6,999 fixed cases, 0 differences; 106 recorded server errors match):
-- `scan`, `stream`, `reader`, `decode`, `structs`, `nilable`, `value`, `text`, `error`: fixed and random decode, `Token`, short reads, read errors.
-- `encode`, `time`: about 2.1 million random encode cases in 45 s, 0 differences.
-- `base_types`, `null_bool`, `msec`, and the JSON of `schedule`: only through the shapes in `tests/shapes`.
+## Completed
+- Resolved `random_decode` `nddd` slice spare-capacity difference: changed `GoSlice<T>` in `src/nilable.rs` from `Nilable<Vec<T>>` to a dedicated struct (`buf: Option<Vec<T>>`, `len: usize`) with `Reader::go_slice` in `src/reader.rs` so cut-off slice elements remain in spare capacity across multiple `Decode`/`unmarshal` calls and nested slices, and `[]` resets spare capacity (`0`-cap empty slice) matching Go 1.27 `makeSliceArshaler`.
+- Recorded the found `dnsforward.upstreamJSON` case in `tests/cases/found.tsv` and added the raw-byte `nddd` case (`fail: true`) to `tests/oracle.rs` (`fixed` now runs 7,003 cases).
+- Fixed `clippy::module_inception` by renaming `tests/shapes/shapes.rs` -> `tests/shapes/extra.rs` and `rust/oracle/json/shapes/shapes.go` -> `rust/oracle/json/extra/extra.go` (`package extra`), updating `oracle.rs`, `tests/shapes/mod.rs`, `tests/cases/seeds.tsv`, and `rust/oracle/json/main.go`.
+- Wrote `rust/oracle/schedule/main.go` and `tests/schedule.rs` differential oracle tests covering `Location::load` (names, `ZONEINFO`, errors, offsets, wall clock `at`), `Location::local` across `TZ` env values (via safe subprocesses), `Weekly::empty`/`full`/`from_config`/`contains` (including Rome DST), `NullBool`, `UniqChecker`, `coalesce_slice`, and `SortedMap`.
+- Fixed `Location::load` in `src/location.rs` for `ZONEINFO` malformed TZif files: Go's `time.LoadLocation` (`zoneinfo.go:687`) shadows `err`, leaving `firstErr` nil on malformed `ZONEINFO` data and returning `"unknown time zone <name>"` instead of `"malformed time zone information"`, while falling back to system `SOURCES` when valid.
+- Ported Go tests from `internal/aghalg` (`nullbool_test.go`, `sortedmap_test.go`) and `internal/schedule` (`schedule_internal_test.go` JSON, validation, `DayRange`, Rome DST `Contains`; YAML tests omitted as YAML is out of scope for `agh-json`) into `tests/schedule.rs`, and relevant `encoding/json` stdlib tests into `tests/stdlib.rs`.
 
-Written but never tested: `collections`, `location` (Local, `TZ`, `ZONEINFO`, error texts), `Weekly::contains`.
+## Verified (Last Observed)
+- `cargo fmt --check`: passed (exit 0).
+- `cargo clippy --workspace --all-targets -- -D warnings`: passed (exit 0, after final `cargo fmt -p agh-json`).
+- `cargo test -p agh-json --test stdlib --test schedule -- --nocapture`: 10/10 passed in `schedule`, 13/13 passed in `stdlib`.
+- `AGH_FUZZ_SECS=45 cargo test -p agh-json --test oracle -- --nocapture` (run after `nilable.rs`/`reader.rs`/`found.tsv`/`extra` edits, prior to adding `location.rs`/`schedule.rs`/`stdlib.rs`): 4/4 passed (`recorded_errors`, `fixed` 7,003 cases, `random_encode` 2,079,000 cases / 0 diffs, `random_decode` 626,000 cases / 0 diffs).
+- `cargo check -p agh-json --target aarch64-unknown-linux-gnu`: passed (run prior to final `cargo fmt -p agh-json` on test files; `src/` unchanged since).
+- `AGH_FUZZ_SECS=600 cargo test -p agh-json --test oracle -- --nocapture`: cancelled early on pause request after `recorded_errors` and `fixed` passed.
 
-## Red
-- `random_decode` passes in the default 3 s and fails with `AGH_FUZZ_SECS=45` (seed 1): one difference with calls `nddd` on `dnsforward.upstreamJSON`. Go keeps the elements that a shorter array cut off a slice in its spare capacity, and a later `Decode` into the same value merges into them. `Reader::leftovers` lives for one decode only. No handler in `internal/` was seen decoding twice into one value. Not decided: keep leftovers across calls, or stop generating repeated `d` calls and record the difference.
-- `cargo clippy --all-targets -- -D warnings`: `module_inception` for `tests/shapes/shapes.rs`; rename the module (and its Go package).
-
-## Next steps
-1. Settle the two red points. Put the found input in `tests/cases/found.tsv` (shape, tab, document), which is still empty.
-2. Write `rust/oracle/schedule/main.go`: LoadLocation names and errors, offsets, `contains`, Local with different `TZ`, UniqChecker, NullBool, `from_config`.
-3. Port the Go tests of `internal/aghalg` and `internal/schedule` (also DST in Rome, validation), and useful ones of `encoding/json`.
-4. Fuzz for 10 minutes. Add the imitated bugs to `rust/KNOWN_BUGS.md`; none of this crate are there yet.
-5. fmt, clippy and tests for the workspace, a final commit, delete this file, then the report.
+## Remaining / Next Steps
+1. Run full 10-minute fuzzing: `AGH_FUZZ_SECS=600 cargo test -p agh-json --test oracle -- --nocapture` (never pipe to `tail`/`head`). Fix any discrepancies and append any found inputs to `tests/cases/found.tsv`.
+2. Add imitated Go bugs from `agh-json` to `rust/KNOWN_BUGS.md` (slice spare capacity & `[]` reset, `ZONEINFO` `err` shadowing in `time.LoadLocation`, `TZif` v4 rejection, `JSONTime` zero-time `UnixNano` overflow & x86-64 `i64::MIN` float cast, `time.Parse` RFC3339 quirks, `netip` zero-on-error `UnmarshalText`, reader split-tail escape messages, etc.).
+3. Run final checks: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo check -p agh-json --target aarch64-unknown-linux-gnu`.
+4. Update this `HANDOFF.md` to completed status and commit locally on `s1-json`.
 
 ## Commands (in `rust/`)
     export RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=3
     cargo test -p agh-json
-    AGH_FUZZ_SECS=600 cargo test -p agh-json --test oracle -- --nocapture   # AGH_FUZZ_SEED changes the inputs
+    AGH_FUZZ_SECS=600 cargo test -p agh-json --test oracle -- --nocapture
 
 ## Findings
-- Go 1.27.5 here uses the v2 code (`v2_*.go`) with v1 options. Syntax is checked first; then only the first type error is returned while decoding goes on.
-- Error paths use the member name of the input (`request.Hosts.0`). "Go struct field" is missing when the last part is a number. `.port_https` has no name because the handler decodes into a pointer to a pointer.
-- Go's buffer sizes (64, then doubling) are imitated: a character split between reads changes messages.
-- `UnmarshalText` of netip types stores the zero value on an error. `[]NullBool` is like `[]byte` in Go, so it is not in the shapes.
-- `JSONTime` of the zero time overflows to -6795364578871.345. Shortest floats need the tie rule of `agh_base::strconv`.
-- `UseNumber` also changes `any`, so the oracle sets it only for requests with tokens.
-- `tests/cases/http.tsv` comes from `app-cases/http` without the 401, 404, 405, 415, 429 and `version.json` cases; the third column is the decode error at the end of the recorded body.
-- `Value` recurses, so deep nesting can exhaust the stack. f32, `[]byte` decoding, `More`, and `DisallowUnknownFields` are left out as unused.
+- `EST5EDT` is absent from `/usr/share/zoneinfo` on this host: Go falls back to `$GOROOT/lib/time/zoneinfo.zip` (historical LMT/1940 transitions) while Rust uses `jiff`'s bundled database; timestamps from 2007+ match Go, pre-2007 differ when `/usr/share/zoneinfo/EST5EDT` is missing.
+- Go `time.LoadLocation` (`zoneinfo.go:687`) shadows `err` inside `if z, err := LoadLocationFromTZData(...)`, unlike `loadLocation` (`zoneinfo_read.go:535`).
+- Go 1.27 `UnmarshalTypeError.Error()` prints `"Go struct field "` whenever the last segment of `Field` is non-numeric (`PP.Ts.2.Y` -> `"Go struct field PP.Ts.2.Y"`), and omits `"Go struct field "` when the last segment is numeric (`".2"` at top-level slice).
