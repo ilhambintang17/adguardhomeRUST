@@ -1,0 +1,63 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.108.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+agh-base = { path = "crates/agh-base" }
+agh-json = { path = "crates/agh-json" }
+agh-os = { path = "crates/agh-os" }
+
+# Versions were checked on crates.io on 2026-12-25.
+arc-swap = "=1.9.5"
+bcrypt = "=0.19.3"
+bytes = "=1.12.2"
+chrono-tz = "=0.10.4"
+flate2 = "=1.1.11"
+hyper = "=1.13.1"
+hyper-util = "=0.1.22"
+http = "=1.6.0"
+http-body-util = "=0.1.5"
+indexmap = "=2.15.0"
+jiff = "=1.1.1"
+libc = "=0.2.192"
+memchr = "=2.8.4"
+nix = "=0.32.0"
+notify = "=9.0.1"
+parking_lot = "=0.13.0"
+quinn = "=0.11.12"
+regex = "=1.13.2"
+rustls = "=0.23.49"
+socket2 = "=0.6.7"
+tokio = "=1.55.0"
+tokio-rustls = "=0.26.6"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+await_holding_lock = "deny"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+debug = "line-tables-only"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1

@@ -45,3 +45,7 @@ Keputusan: `aarch64-unknown-linux-gnu` hanya dicek kompilasinya. Windows, macOS,
 
 ## ADR-011: Error adalah teks berantai
 Keputusan: error Go menjadi enum atau struct bila ada kode yang memeriksa jenisnya, dan `agh_base::Error` berisi teks bila hanya ditampilkan.
+
+## ADR-012: Log ditulis sendiri dengan format AdGuard
+Konteks: format teks `2026/12/25 23:16:05.708013 [error] dnsproxy: pesan kunci=nilai` dibaca skrip pengguna.
+Keputusan: `agh_os::log::Logger` meniru `slogutil` (awalan, atribut, level), tanpa `tracing`.
