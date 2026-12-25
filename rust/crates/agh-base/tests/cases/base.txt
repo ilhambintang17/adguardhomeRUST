@@ -1,0 +1,10 @@
+# One call per line: the name of the operation and its arguments.  %XX is a byte.
+duration -9223372036854775808ns9223372036854775808ns
+duration %C2%B5s
+day_duration 9999999999999999d
+day_duration 1h%FF
+addr ::1.2.3.4x%25z
+addr 1:2:3:4:5:6:7::8
+addr fe80::1%25%FF
+addr_text 
+format_float 4801045870428092320 4
