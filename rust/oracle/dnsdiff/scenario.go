@@ -38,6 +38,13 @@ type options struct {
 
 	// Forwarded adds the headers of a reverse proxy to DoH requests.
 	Forwarded bool `yaml:"forwarded"`
+
+	// Timeout overrides the client exchange timeout for this scenario.
+	Timeout time.Duration `yaml:"timeout"`
+
+	// SilentUDP lists last IPv4 octets (e.g. 2 for 127.0.0.2) whose UDP packets
+	// are expected to be dropped silently, capping how many slow timeouts run.
+	SilentUDP []byte `yaml:"silent_udp"`
 }
 
 // portNames are the ports of one server under test, in order.

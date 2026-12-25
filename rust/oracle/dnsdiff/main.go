@@ -295,7 +295,11 @@ func (p *pair) ordered(n int, seed uint64, protos []string) {
 	for i, proto := range protos {
 		for src := range byte(4) {
 			ca, cb := newClient(proto, p.a, src+1), newClient(proto, p.b, src+1)
-			for j := range n / len(protos) / 4 {
+			limit := n / len(protos) / 4
+			if proto == "udp" && slices.Contains(p.a.opts.SilentUDP, src+1) {
+				limit = min(limit, 24)
+			}
+			for j := range limit {
 				raw := genQuery(r, *names, &p.a.opts)
 				a, b := p.ask(ca, cb, raw)
 				d := p.compare(raw, a, b, onWire(proto), false)
@@ -364,7 +368,11 @@ func (p *pair) parallel(n, workers int, seed uint64, protos []string) {
 			proto := protos[w%len(protos)]
 			src := byte(w/len(protos)%4 + 1)
 			ca, cb := newClient(proto, p.a, src), newClient(proto, p.b, src)
-			for i := range n / workers {
+			limit := n / workers
+			if proto == "udp" && slices.Contains(p.a.opts.SilentUDP, src) {
+				limit = min(limit, 24)
+			}
+			for i := range limit {
 				raw := genQuery(r, *names, &p.a.opts)
 				a, b := p.ask(ca, cb, raw)
 				d := p.compare(raw, a, b, onWire(proto), true)

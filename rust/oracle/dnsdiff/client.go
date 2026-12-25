@@ -29,10 +29,11 @@ type client interface {
 }
 
 type udpClient struct {
-	src  net.IP
-	addr string
-	conn net.Conn
-	buf  [65535]byte
+	src     net.IP
+	addr    string
+	timeout time.Duration
+	conn    net.Conn
+	buf     [65535]byte
 }
 
 func (c *udpClient) exchange(raw []byte) (resp []byte, err error) {
@@ -46,7 +47,11 @@ func (c *udpClient) exchange(raw []byte) (resp []byte, err error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = c.conn.SetReadDeadline(time.Now().Add(timeout))
+	to := c.timeout
+	if to <= 0 {
+		to = timeout
+	}
+	_ = c.conn.SetReadDeadline(time.Now().Add(to))
 	for {
 		n, rerr := c.conn.Read(c.buf[:])
 		if rerr != nil {
@@ -66,10 +71,18 @@ func (c *udpClient) exchange(raw []byte) (resp []byte, err error) {
 
 // streamClient is a TCP or TLS client that reuses its connection.
 type streamClient struct {
-	src  net.IP
-	addr string
-	tls  *tls.Config
-	conn net.Conn
+	src     net.IP
+	addr    string
+	timeout time.Duration
+	tls     *tls.Config
+	conn    net.Conn
+}
+
+func (c *streamClient) to() time.Duration {
+	if c.timeout > 0 {
+		return c.timeout
+	}
+	return timeout
 }
 
 func (c *streamClient) exchange(raw []byte) (resp []byte, err error) {
@@ -91,7 +104,7 @@ func (c *streamClient) try(raw []byte) (resp []byte, err error) {
 		}
 	}()
 	if c.conn == nil {
-		c.conn, err = (&net.Dialer{LocalAddr: &net.TCPAddr{IP: c.src}, Timeout: timeout}).Dial("tcp", c.addr)
+		c.conn, err = (&net.Dialer{LocalAddr: &net.TCPAddr{IP: c.src}, Timeout: c.to()}).Dial("tcp", c.addr)
 		if err != nil {
 			return nil, err
 		}
@@ -99,7 +112,7 @@ func (c *streamClient) try(raw []byte) (resp []byte, err error) {
 			c.conn = tls.Client(c.conn, c.tls)
 		}
 	}
-	_ = c.conn.SetDeadline(time.Now().Add(timeout))
+	_ = c.conn.SetDeadline(time.Now().Add(c.to()))
 	b := binary.BigEndian.AppendUint16(nil, uint16(len(raw)))
 	if _, err = c.conn.Write(append(b, raw...)); err != nil {
 		return nil, err
@@ -211,11 +224,11 @@ func newClient(proto string, s *server, src byte) (c client) {
 	}
 	switch proto {
 	case "udp":
-		return &udpClient{src: ip, addr: s.addr("DNS")}
+		return &udpClient{src: ip, addr: s.addr("DNS"), timeout: s.opts.Timeout}
 	case "tcp":
-		return &streamClient{src: ip, addr: s.addr("DNS")}
+		return &streamClient{src: ip, addr: s.addr("DNS"), timeout: s.opts.Timeout}
 	case "dot":
-		return &streamClient{src: ip, addr: s.addr("DOT"), tls: tc}
+		return &streamClient{src: ip, addr: s.addr("DOT"), timeout: s.opts.Timeout, tls: tc}
 	case "doh":
 		return &dohClient{forwarded: s.opts.Forwarded, url: "https://" + s.addr("HTTPS") + "/dns-query", http: &http.Client{
 			Timeout: timeout, Transport: &http.Transport{DialContext: dial, TLSClientConfig: tc, ForceAttemptHTTP2: true},

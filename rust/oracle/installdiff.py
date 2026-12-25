@@ -197,8 +197,10 @@ def inner(binary, scenario):
 
 
 def run(binary, scenario):
-    p = subprocess.run(["unshare", "-rnm", sys.executable, os.path.abspath(__file__), "--inner", os.path.abspath(binary), scenario],
-                       capture_output=True, text=True, timeout=110)
+    cmd = ["unshare", "-rnm", sys.executable, os.path.abspath(__file__), "--inner", os.path.abspath(binary), scenario]
+    if subprocess.run(["unshare", "-rnm", "true"], capture_output=True).returncode != 0:
+        cmd = ["rootlesskit", "unshare", "-nm", sys.executable, os.path.abspath(__file__), "--inner", os.path.abspath(binary), scenario]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=110)
     if p.returncode:
         raise SystemExit(f"{binary} {scenario}:\n{p.stderr}")
     return json.loads(p.stdout)

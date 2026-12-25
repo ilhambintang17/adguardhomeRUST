@@ -6,18 +6,18 @@ Seorang agen yang tidak menulis rencana memeriksa ADR dan harness. Ia membuat se
 |---|---|---|
 | 1 | Timeout sepihak dan beda sementara tidak dihitung | selesai: `lost` dan `transient` punya batas |
 | 2 | ID respons tidak dicek di luar UDP | selesai |
-| 3 | ADR-006 tidak menjamin urutan aturan yang cocok | **ADR belum diubah**; daftar 4 dan 5 yang tumpang tindih sudah ada |
-| 4 | Setelan bawaan mati di semua skenario | sebagian: `stock`, `access`, `denied`. Belum: `bind_hosts` 0.0.0.0 dan `::` di namespace, `ipset`, safebrowsing, parental, `fastest_addr` |
+| 3 | ADR-006 tidak menjamin urutan aturan yang cocok | selesai: `ADR-006` diperbarui (`DECISIONS.md`) meniru pemilihan jendela 5-byte Go (`shortcut.go:66-83`) & urutan `match.go:177-193` |
+| 4 | Setelan bawaan mati di semua skenario | sebagian besar selesai: `stock`, `access`, `denied` (diperbaiki `timeout` + `silent_udp`), `netnsdiff.py` (`0.0.0.0` & `::` di namespace lolos 7/7 Go vs Go). Belum: `ipset`, safebrowsing, parental, `fastest_addr` |
 | 5 | Stub terlalu baik dan tidak mencatat | selesai: catatan query, `flaky`, `encrypted`, tipe record baru |
-| 6 | Data lama, rotasi, dan rollback tidak diuji | sebagian: restart silang ada. Belum: `stats.db` dan `querylog.json` berumur beberapa hari |
-| 7 | Login berhasil dan sesi tidak pernah direkam | belum: buat `rust/oracle/authdiff.py` |
-| 8 | Regexp Go dan crate `regex` berbeda | **ADR belum diubah** |
-| 9 | Scope 2 butuh tipe DNS dari scope 3; `aghuser` butuh bbolt | **MAP belum diubah** |
+| 6 | Data lama, rotasi, dan rollback tidak diuji | sebagian besar selesai: restart silang ada, `rust/oracle/ageddata` (`bin/ageddata`) dibuat & teruji menghasilkan `stats.db` multi-hari + `querylog.json`/`.1` |
+| 7 | Login berhasil dan sesi tidak pernah direkam | selesai: `rust/oracle/authdiff.py` (16/16 langkah, 0 beda Go vs Go) |
+| 8 | Regexp Go dan crate `regex` berbeda | selesai: `ADR-013` ditulis (`DECISIONS.md`) |
+| 9 | Scope 2 butuh tipe DNS dari scope 3; `aghuser` butuh bbolt | selesai: `MAP.md` diperbarui (`1b agh-dnsmsg`, `3b agh-bbolt`) |
 | 10 | Beda palsu pada jawaban DDR | selesai |
 | 11 | Tidak ada uji ubah setelan lalu tanya DNS | selesai: `live.go`, 39 langkah |
-| 12 | M1 dibandingkan dengan Go penuh saja | belum: bangun irisan Go yang sama, tetapkan anggaran CPU per query |
+| 12 | M1 dibandingkan dengan Go penuh saja | sebagian selesai: `rust/oracle/goslice` (`bin/goslice`) & `ADR-019` dibuat; benchmark `goslice` vs `agh-go` belum dijalankan |
 | 13 | Koneksi ditutup dan menggantung dianggap sama | selesai, termasuk pipelining |
-| 14 | Belum ada keputusan untuk HTTP/3, X.509, YAML, kripto DNSCrypt, cipher CBC | **ADR belum ditulis** |
+| 14 | Belum ada keputusan untuk HTTP/3, X.509, YAML, kripto DNSCrypt, cipher CBC | selesai: `ADR-014`..`ADR-018` ditulis di `DECISIONS.md` (terverifikasi `rustls` `aws-lc-rs` mendukung ML-DSA, tanpa CBC/3DES) |
 
 ## Rincian yang mahal dicari ulang
 
