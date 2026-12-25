@@ -18,6 +18,7 @@ pub mod netutil;
 pub mod quote;
 pub mod strconv;
 mod tables;
+pub mod url;
 
 pub use bytestring::ByteString;
 pub use error::{Error, ResultExt, Sentinel};
