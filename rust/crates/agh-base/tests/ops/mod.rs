@@ -1,17 +1,32 @@
 //! The functions that are compared, by module.
 
+mod container;
+mod hostsfile;
+mod mathutil;
 mod netip;
 mod netutil;
+mod stringutil;
 mod text;
 mod url;
+mod validate;
 
 use crate::common::{Op, Outcome, Rng};
 
 pub fn all() -> Vec<Op> {
-    [text::ops(), netip::ops(), netutil::ops(), url::ops()]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        text::ops(),
+        netip::ops(),
+        netutil::ops(),
+        url::ops(),
+        mathutil::ops(),
+        stringutil::ops(),
+        validate::ops(),
+        container::ops(),
+        hostsfile::ops(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Joins values like the oracle does.

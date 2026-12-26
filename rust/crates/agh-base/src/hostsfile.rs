@@ -113,7 +113,14 @@ impl Record {
             return Err(ERR_NO_HOSTS.into());
         }
 
-        self.addr = Addr::from_text(field)?;
+        // Go zeroes the address of a reused record when parsing fails.
+        self.addr = match Addr::from_text(field) {
+            Ok(addr) => addr,
+            Err(e) => {
+                self.addr = Addr::default();
+                return Err(e);
+            }
+        };
 
         let mut n = 0;
         let mut err = None;
@@ -148,6 +155,13 @@ impl Record {
     /// Formats the record as a hosts file line, `Record.MarshalText`.
     pub fn to_text(&self) -> Vec<u8> {
         let mut out = self.addr.to_text().into_bytes();
+        // The text of the address replaces invalid bytes of a zone, Go does not.
+        if self.addr.has_zone()
+            && let Some(i) = out.iter().position(|&b| b == b'%')
+        {
+            out.truncate(i + 1);
+            out.extend_from_slice(self.addr.zone());
+        }
         for name in &self.names {
             out.push(b' ');
             out.extend_from_slice(name.as_bytes());
@@ -559,6 +573,67 @@ mod tests {
                 "input={input:?}"
             );
         }
+
+        // TestParse: two_records and a reused record.
+        let mut recs = Vec::new();
+        let err = parse_named(
+            &mut recs,
+            "named_hosts",
+            &b"\n1.2.3.4 host1 host2\n4.3.2.1 host3 host4"[..],
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "parsing: line 1: line is empty");
+        assert_eq!(recs.len(), 2);
+        assert_eq!(recs[0].source, "named_hosts");
+        assert_eq!(recs[1].names, ["host3", "host4"]);
+
+        let mut reused = recs.remove(0);
+        assert!(reused.unmarshal_text("256.1.2.3 host").is_err());
+        assert_eq!(reused.addr, Addr::default());
+
+        // TestParse_badReader and TestNewDefaultStorage_bad/reader.
+        struct BadReader;
+        impl Read for BadReader {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("reading error"))
+            }
+        }
+        let err = parse(&mut DiscardSet, BadReader).unwrap_err();
+        assert_eq!(err.to_string(), "scanning: reading error");
+        let err = DefaultStorage::from_readers([BadReader]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "reader at index 0: scanning: reading error"
+        );
+
+        // TestDefaultStorage_range and TestDefaultStorage_Equal.
+        let hosts = |a, b| format!("{a} host.example another.example\n{b} yet.another.example\n");
+        let storage = |s: String| DefaultStorage::from_readers([s.as_bytes()]).unwrap();
+        let first = storage(hosts("1.2.3.4", "4.3.2.1"));
+        let mut names = Vec::new();
+        first.range_addrs(|host, addrs| {
+            names.push(format!("{host}={}", addrs[0]));
+            true
+        });
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "another.example=1.2.3.4",
+                "host.example=1.2.3.4",
+                "yet.another.example=4.3.2.1"
+            ]
+        );
+        let mut count = 0;
+        first.range_names(|_, _| {
+            count += 1;
+            true
+        });
+        assert_eq!(count, 2);
+        assert_eq!(first, first.clone());
+        assert_ne!(first, storage(hosts("5.6.7.8", "8.7.6.5")));
+        assert_eq!(DefaultStorage::new(), DefaultStorage::new());
+        assert_ne!(DefaultStorage::new(), first);
 
         // Scanner 64 KiB limit: 65535-byte line + '\n' fits, 65536 bytes without '\n' fails.
         let mut ok_line = format!("1.2.3.4 h # {}", "a".repeat(MAX_SCAN_TOKEN_SIZE - 13));

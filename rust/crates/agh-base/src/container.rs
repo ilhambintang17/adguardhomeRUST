@@ -407,6 +407,32 @@ mod tests {
         b.clear();
         assert_eq!(b.len(), 0);
 
+        // TestRingBuffer_Range: the buffer is reused between the cases.
+        let mut r = RingBuffer::new(5);
+        for (count, want) in [
+            (3, &[0, 1, 2][..]),
+            (10, &[5, 6, 7, 8, 9]),
+            (100, &[95, 96, 97, 98, 99]),
+        ] {
+            for i in 0..count {
+                r.push(i);
+            }
+            assert_eq!(r.len(), want.len());
+            assert_eq!(collect(&r, r.len(), false), want);
+            let back: Vec<_> = want.iter().rev().copied().collect();
+            assert_eq!(collect(&r, r.len(), true), back);
+        }
+
+        // TestRingBuffer_Range_increment.
+        let mut inc = RingBuffer::new(5);
+        for i in 0..10_i32 {
+            inc.push(i);
+            let want: Vec<_> = ((i - 4).max(0)..=i).collect();
+            assert_eq!(collect(&inc, inc.len(), false), want);
+            let back: Vec<_> = want.iter().rev().copied().collect();
+            assert_eq!(collect(&inc, inc.len(), true), back);
+        }
+
         let mut z = RingBuffer::new(0);
         for i in 0..10 {
             z.push(i);

@@ -137,7 +137,8 @@ pub fn split_trimmed<'a>(s: &'a str, sep: &str) -> Vec<&'a str> {
     if sep.is_empty() {
         return s
             .char_indices()
-            .filter_map(|(i, c)| (!is_space(c)).then(|| &s[i..i + c.len_utf8()]))
+            .filter(|&(_, c)| !is_space(c))
+            .map(|(i, c)| &s[i..i + c.len_utf8()])
             .collect();
     }
 
@@ -159,12 +160,12 @@ pub fn split_trimmed_bytes(s: &[u8], sep: &[u8]) -> Vec<ByteString> {
         let mut out = Vec::new();
         let mut rest = s;
         while !rest.is_empty() {
+            // An invalid byte stays as it is, not as U+FFFD.
             let (c, width) = decode_rune(rest);
-            rest = &rest[width..];
             if !is_space(c) {
-                let mut buf = [0_u8; 4];
-                out.push(ByteString::from(c.encode_utf8(&mut buf).as_bytes()));
+                out.push(ByteString::from(&rest[..width]));
             }
+            rest = &rest[width..];
         }
 
         return out;
