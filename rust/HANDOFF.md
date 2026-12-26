@@ -1,7 +1,7 @@
 # Serah terima
 
 Diperbarui 2026-12-27 saat pengguna meminta stop. Semua subagen dan job tugas dihentikan. Snapshot WIP ada di commit lokal pada worktree masing-masing.
-Prompt penerus terbaru: [PROMPT-LANJUT.md](PROMPT-LANJUT.md). Gunakan maksimal tiga subagen. Aturan lengkap ada di `../../PROMPT.md` dan bukti terbaru di [REPORT.md](REPORT.md).
+Prompt penerus terbaru: [PROMPT-LANJUT.md](PROMPT-LANJUT.md). Gunakan maksimal lima subagen aktif sekaligus (batasi ≤3–4 build/fuzz Rust bersamaan dengan `CARGO_BUILD_JOBS=2`; slot lain untuk oracle Go, harness, atau reviewer read-only). Aturan lengkap ada di `../../PROMPT.md` dan bukti terbaru di [REPORT.md](REPORT.md).
 
 ## Posisi
 
