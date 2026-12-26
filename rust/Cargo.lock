@@ -13,10 +13,11 @@ name = "agh-base"
 version = "0.108.0"
 
 [[package]]
-name = "agh-dnsmsg"
+name = "agh-bbolt"
+version = "0.108.0"
 
 [[package]]
-name = "agh-bbolt"
+name = "agh-dnsmsg"
 version = "0.108.0"
 
 [[package]]

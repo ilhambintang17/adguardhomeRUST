@@ -78,13 +78,33 @@ TMPDIR="$PWD/rust/target" go test -count=1 ./rust/oracle/dhcp ./internal/dhcpd .
 
 | Worktree | Commit lokal | Pekerjaan utama yang masih tertunda |
 |---|---|---|
-| `s-bbolt` | `290a7cd1` + `c837be3` → merge `98137bf` | Fix P2 + targeted `real_stats_db` PASS; W2 independent re-review PASS; integrated; main workspace test pending. |
+| `s-bbolt` | `290a7cd1` + `c837be3` → merge `98137bf` | Fix P2 + targeted `real_stats_db` PASS; W2 independent re-review PASS; integrated fmt/clippy/aarch64 and workspace PASS via native namespace adapter. |
 | `s2-urlfilter` | `36f6c944` + `1e65f144` + `141ef665` + `03b80c71` | 96-row Go map, exact regressions and Go suites PASS; five exact DNS cases added after last fuzz, so final fuzz 600s pending. Prior review found no source mismatch; web/API exceptions and per-rule memory require review/measurement. |
-| `s3-dnsproxy` | `856af40f` | Fuzz/gate PASS except workspace uid_map; review P2 asks four DNS64 fixed cases + 600s rerun. |
-| `s5-dnscrypt` | `e03c399f` WIP | Certificate/framing/packet/client/server first pass; four Go↔Rust UDP/TCP interop combinations pass; parser fuzz 600,40s/29.148.428 cases/0 differences; aarch64 PASS. Workspace blocked at rootlesskit uid_map; review found TCP deadline and client timeout/address fallback issues, fixes/re-review pending. |
+| `s3-dnsproxy` | `856af40f` + `bfaa0c91` | DNS64 P2 fixed cases, 15,930-script 600s fuzz, fmt/clippy/aarch64 PASS; W1 review pending. |
+| `s5-dnscrypt` | `e03c399f` + uncommitted fixes | W1 review issues: TCP read deadlines, client timeout and candidate fallback. New local tests not yet run; final fuzz and re-review pending. |
 | `prep-config` | `63d3d6d6` + `caa086ca` | Seven Go packages + vet PASS; HANDOFF records test mappings/residual cases. Rust parity not implemented. |
 | `prep-runtime` | `a8d63bbf` + `4b92f01c` | Eleven Go packages + vet PASS; HANDOFF records oracle mappings/unrepresented cases. Rust parity not implemented. |
 | `prep-dhcp` | `9e36a917` | Go oracle matrix/route/config plus test mapping lulus (660 tests/3 packages, vet). Rust parity dan smoke test veth masih perlu. |
 | `harness` | `143119c0` | Go oracle package compiles (`go test` reports no tests). Upstream fastip Go tests pass on dynamic high ports; integration positive multi-candidate probe is BLOCKED because Go pins probes to 80/443 and those ports are prohibited. Existing Go-Go scenario remains single-candidate. |
+
+## Integrasi terbaru setelah merge bbolt
+
+- `rust-rewrite` merge commit `98137bf` added `agh-bbolt`. Root `rust/` fmt check passed: `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk cargo fmt --all -- --check`. Clippy passed: `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk cargo clippy --workspace --all-targets -- -D warnings`. Aarch64 passed: `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk cargo check --workspace --target aarch64-unknown-linux-gnu` (4.23s, 11 crates compiled).
+- Plain workspace test command `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR="$PWD/target/bbolt-integration-tmp" rtk cargo test --workspace` reached all crates and failed only at `agh-sys::services_same_as_go`: host RootlessKit could not write uid_map (`newuidmap ... Operation not permitted`). No skip flag was set.
+- The same test suite passed without skipping namespace coverage using a temporary PATH adapter. Adapter content:
+
+```sh
+#!/bin/sh
+if [ "$#" -lt 3 ] || [ "$1" != "unshare" ] || [ "$2" != "-nm" ]; then
+    echo "native namespace adapter: expected rootlesskit unshare -nm COMMAND" >&2
+    exit 125
+fi
+shift 2
+exec unshare -Urnm "$@"
+```
+
+  With the adapter at `target/native-rootlesskit/rootlesskit`, command `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR="$PWD/target/bbolt-integration-tmp" PATH="$PWD/target/native-rootlesskit:$PATH" rtk cargo test --workspace` passed: 197 passed, 1 ignored, 27 suites, 62.05s. No `AGH_SKIP_NAMESPACE_TESTS` was set. Adapter and temp directory were removed after the run. This used an ephemeral native user, mount, and network namespace; it did not create host interfaces.
+- DNSProxy P2 follow-up commit `bfaa0c91`: from `.worktrees/s3-dnsproxy/rust`, exact raw fuzz command `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s3-dnsproxy/rust/target/dnsproxy-p2-tmp AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 rtk proxy cargo test -p agh-dnsproxy --test oracle -- --nocapture` → PASS 601.64s, 15,930 scripts, 0 differences. W1 independent review is pending.
+- DNSCrypt commit `e03c399f` passed its 600.40s parser fuzz (29,148,428 generated, seed `1879181995`), interop, fmt/clippy and aarch64 before review changes. W1 then found P1 missing initial/idle TCP read deadlines and P2 host lookup outside client timeout plus first-address-only dialing. W3 added code and localhost tests; those changes still need focused tests, final fuzz, and independent re-review.
 
 Urutan pekerjaan berikutnya dan pembagian tiga subagen ada di [PROMPT-LANJUT.md](PROMPT-LANJUT.md).
