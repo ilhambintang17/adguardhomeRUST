@@ -39,7 +39,7 @@ Snapshot ini diverifikasi pada repo saat prompt dibuat. Periksa ulang sebelum be
 | Worktree | Branch / commit | Status dan langkah berikut |
 |---|---|---|
 | `.worktrees/s-bbolt` | `s-bbolt` / `c837be3` (after `290a7cd1`) | P2 fixed: `real_stats_db` keeps direct open of original fixture plus four repage sizes; targeted test PASS (5 original units + 5 each page size). Gob fuzz/gates on base commit PASS per worktree; reviewer recheck of fix and merge pending. |
-| `.worktrees/s2-urlfilter` | `s2-urlfilter` / `36f6c944` | Final fuzz/gates lulus kecuali workspace uid_map. Review tak menemukan source mismatch, tetapi test-by-test Go mapping dan per-rule memory measurement belum terbukti; mapping Go sedang ditulis, benchmark solo koordinator. |
+| `.worktrees/s2-urlfilter` | `s2-urlfilter` / `36f6c944` + map `1e65f144` | Final fuzz/crate gates lulus kecuali workspace uid_map. 96 test Go names dipetakan, Go suites lulus. Review tak menemukan source mismatch; partial/exceptions perlu ditinjau dan per-rule memory benchmark belum terbukti. |
 | `.worktrees/s3-dnsproxy` | `s3-dnsproxy` / `856af40f` | Fuzz/gates lulus kecuali workspace uid_map. Review P2 meminta fixed tests DNS64 SOA TTL/CNAME/excluded AAAA/PTR stripping dan fuzz ulang 600s; W2 sedang menutup temuan. |
 | `.worktrees/s5-dnscrypt` | `s5-dnscrypt` / `6a109702` + WIP | Certificate/framing/packet/client/server first pass; TXT escape regression fixed. Go↔Rust client/server interop passes 4 UDP/TCP combinations; short parser run 93.404/0. Go audit, 600s fuzz, gates/review pending. |
 | `.worktrees/prep-config` | `prep-config` / `63d3d6d6` | Persiapan Go disebut lolos untuk bootstrap, sessions.db, TLS reload, dan migrasi langsung v1..v34 → 35. Verifikasi ulang output sebelum merge. |
