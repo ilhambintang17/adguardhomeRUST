@@ -156,7 +156,8 @@ fn format_commit_time(secs: &str, tz: &TimeZone) -> String {
     let probe = match Timestamp::from_second(secs) {
         Ok(ts) => ts,
         Err(_) if secs > 0 => {
-            let shifted = (i128::from(secs) - FUTURE_BASE).rem_euclid(SECS_PER_400_YEARS) + FUTURE_BASE;
+            let shifted =
+                (i128::from(secs) - FUTURE_BASE).rem_euclid(SECS_PER_400_YEARS) + FUTURE_BASE;
             Timestamp::from_second(shifted as i64).unwrap_or(Timestamp::MAX)
         }
         Err(_) => Timestamp::MIN,
@@ -263,7 +264,12 @@ mod tests {
 
     #[test]
     fn dependencies_of_this_build() {
-        assert!(BUILD.dependencies.lines().any(|l| l.starts_with("\tnix@v0.32.0(sum: ")));
+        assert!(
+            BUILD
+                .dependencies
+                .lines()
+                .any(|l| l.starts_with("\tnix@v0.32.0(sum: "))
+        );
         assert!(!BUILD.dependencies.contains("agh-"));
     }
 }

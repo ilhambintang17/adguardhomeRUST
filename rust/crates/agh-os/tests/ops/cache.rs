@@ -60,7 +60,10 @@ fn push_script(rng: &mut Rng, args: &mut Args, names: &[&str]) {
         let value = (0..len).map(|_| b'a' + rng.below(26) as u8).collect();
 
         args.push(name.into());
-        args.push(rng.pick(&["", "a", "b", "cc", "dddd", "eeeeeeee", "f", "g"]).into());
+        args.push(
+            rng.pick(&["", "a", "b", "cc", "dddd", "eeeeeeee", "f", "g"])
+                .into(),
+        );
         args.push(value);
     }
 }

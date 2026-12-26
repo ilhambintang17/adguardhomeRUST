@@ -114,7 +114,10 @@ impl OsWatcher {
 
         watcher
             .map_err(Error::from)
-            .and_then(|w| w.watch(dir, RecursiveMode::NonRecursive).map_err(convert_error))
+            .and_then(|w| {
+                w.watch(dir, RecursiveMode::NonRecursive)
+                    .map_err(convert_error)
+            })
             .with_context(|| format!("adding {}", quote(dir.as_os_str().as_encoded_bytes())))
     }
 
@@ -210,9 +213,7 @@ fn parent(path: &Path) -> &Path {
 fn convert_error(err: notify::Error) -> Error {
     match err.kind {
         notify::ErrorKind::Io(err) => SystemError(err).into(),
-        notify::ErrorKind::MaxFilesWatch => {
-            SystemError::from(nix::errno::Errno::ENOSPC).into()
-        }
+        notify::ErrorKind::MaxFilesWatch => SystemError::from(nix::errno::Errno::ENOSPC).into(),
         _ => Error::msg(err.to_string()),
     }
 }

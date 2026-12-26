@@ -3,10 +3,10 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use agh_base::Error;
+use agh_base::quote::quote;
 use agh_os::arpdb::{Arp as _, SystemArp};
 use agh_os::exec::{Command, CommandRunner, ExitError, Finished, RunFuture};
-use agh_base::quote::quote;
-use agh_base::Error;
 use agh_os::log::{Format, Level};
 
 use super::log::{new_logger, without_numbers};
@@ -47,14 +47,40 @@ const IP: &[&str] = &[
 ];
 
 const TOKENS: &[&str] = &[
-    " ", "  ", "\n", "\t", "(", ")", "192.0.2.1", "0.0.0.0", "::", "::ffff:1.2.3.4", "fe80::1%eth0",
-    "ab:cd:ef:ab:cd:ef", "ab-cd-ef-ab-cd-ef", "abcd.efab.cdef", "0:1:2:3:4:5",
-    "02:00:5e:10:00:00:00:01", "host", "-", "_", "xn--", "é", ".", "\"", "=",
+    " ",
+    "  ",
+    "\n",
+    "\t",
+    "(",
+    ")",
+    "192.0.2.1",
+    "0.0.0.0",
+    "::",
+    "::ffff:1.2.3.4",
+    "fe80::1%eth0",
+    "ab:cd:ef:ab:cd:ef",
+    "ab-cd-ef-ab-cd-ef",
+    "abcd.efab.cdef",
+    "0:1:2:3:4:5",
+    "02:00:5e:10:00:00:00:01",
+    "host",
+    "-",
+    "_",
+    "xn--",
+    "é",
+    ".",
+    "\"",
+    "=",
 ];
 
 fn random_args(rng: &mut Rng) -> Args {
     let code = |rng: &mut Rng| -> Vec<u8> { rng.pick(&["0", "0", "0", "1", "127"]).into() };
-    let release = rng.pick(&["etc/os-release", "usr/lib/os-release", "etc/openwrt_release", "etc/"]);
+    let release = rng.pick(&[
+        "etc/os-release",
+        "usr/lib/os-release",
+        "etc/openwrt_release",
+        "etc/",
+    ]);
     let mut args: Args = vec![
         release.into(),
         rng.pick(&["NAME=\"OpenWrt\"", "ID=OPENWRT\n", "ID=debian", ""])

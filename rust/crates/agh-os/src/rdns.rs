@@ -13,8 +13,9 @@ use crate::log::{self, KEY_ERROR, Logger};
 /// Resolves addresses to names.
 pub trait Exchanger: Send + Sync {
     /// Asks the local or an external server for the name of `ip`.  Returns the
-    /// name, which is empty if there is none, and how long it is valid.
-    fn exchange(&self, ip: Addr) -> impl Future<Output = Result<(String, Duration), Error>> + Send;
+    /// name, which is empty if there is none, and how long it is valid.  Both
+    /// are used even if there is also an error.
+    fn exchange(&self, ip: Addr) -> impl Future<Output = (String, Duration, Option<Error>)> + Send;
 }
 
 /// The settings of an [`Rdns`].
@@ -70,12 +71,10 @@ impl<E: Exchanger> Rdns<E> {
         }
 
         let old_host = old.map(|item| item.host).unwrap_or_default();
-        let res = self.conf.exchanger.exchange(ip).await;
-        let (host, ttl) = res.unwrap_or_else(|err| {
+        let (host, ttl, err) = self.conf.exchanger.exchange(ip).await;
+        if let Some(err) = err {
             log::debug!(self.conf.logger, "resolving", "ip" => %ip, KEY_ERROR => %err);
-
-            (String::new(), Duration::ZERO)
-        });
+        }
 
         let item = CacheItem {
             host: host.clone(),

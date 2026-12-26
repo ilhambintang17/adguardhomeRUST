@@ -62,15 +62,12 @@ struct MockState {
 struct MockExchanger(Arc<MockState>);
 
 impl Exchanger for MockExchanger {
-    async fn exchange(&self, _ip: Addr) -> Result<(String, Duration), Error> {
+    async fn exchange(&self, _ip: Addr) -> (String, Duration, Option<Error>) {
         self.0.hits.fetch_add(1, Ordering::Relaxed);
         let host = self.0.host.lock().unwrap().clone();
         let ttl = *self.0.ttl.lock().unwrap();
         let err = self.0.err.lock().unwrap().clone();
-        match err {
-            Some(msg) => Err(Error::msg(msg)),
-            None => Ok((host, ttl)),
-        }
+        (host, ttl, err.map(Error::msg))
     }
 }
 

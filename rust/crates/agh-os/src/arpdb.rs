@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use agh_base::error::ERR_NO_VALUE;
 use agh_base::bytestring::lossy;
+use agh_base::error::ERR_NO_VALUE;
 use agh_base::netip::Addr;
 use agh_base::netutil::{Mac, validate_hostname};
 use agh_base::{Error, ResultExt as _};
@@ -64,8 +64,7 @@ impl Neighbor {
 }
 
 /// The future of [`Arp::table`].
-pub type TableFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<Vec<Neighbor>, Error>> + Send + 'a>>;
+pub type TableFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<Neighbor>, Error>> + Send + 'a>>;
 
 /// Something that knows the current neighbors.
 pub trait Arp: Send + Sync {
@@ -366,9 +365,7 @@ fn log_neighbor_error(l: &Logger, msg: &str, line: &[u8], err: NeighborError) {
     }
 }
 
-fn skip_header<'a>(
-    lines: &mut impl Iterator<Item = Result<&'a [u8], Error>>,
-) -> Result<(), Error> {
+fn skip_header<'a>(lines: &mut impl Iterator<Item = Result<&'a [u8], Error>>) -> Result<(), Error> {
     match lines.next() {
         Some(res) => res.map(|_| ()).context("reading header"),
         None => Err(ERR_NO_VALUE.into()),
@@ -408,4 +405,35 @@ fn mentions_openwrt(l: &Logger, path: &Path) -> bool {
     }
 
     contains_ignore_case(&data, b"openwrt")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `TestIsOpenWrt` of golibs `netutil/arp`.
+    #[test]
+    fn openwrt() {
+        for (i, (path, want)) in [
+            ("etc/os-release", true),
+            ("usr/lib/os-release", true),
+            ("etc/openwrt_release", true),
+            ("foo/bar", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let root = std::env::temp_dir().join(format!("agh-os-arp-{}-{i}", std::process::id()));
+            let file = root.join(path);
+            let made = file
+                .parent()
+                .map(std::fs::create_dir_all)
+                .map(|res| res.and_then(|()| std::fs::write(&file, "openwrt")));
+            assert!(matches!(made, Some(Ok(()))), "{made:?}");
+
+            let got = is_openwrt(&Logger::discard(), &root);
+            let _ = std::fs::remove_dir_all(&root);
+            assert_eq!(got, want, "{path}");
+        }
+    }
 }

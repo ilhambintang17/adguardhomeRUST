@@ -249,7 +249,9 @@ impl RotationConfig {
         };
 
         let (mut name, ext) = self.name_parts();
-        name.extend_from_slice(format_backup_time(zone.to_offset(time).to_datetime(time)).as_bytes());
+        name.extend_from_slice(
+            format_backup_time(zone.to_offset(time).to_datetime(time)).as_bytes(),
+        );
         name.extend_from_slice(ext);
 
         self.dir().join(OsString::from_vec(name))
@@ -314,7 +316,9 @@ impl RotationConfig {
 
         let mut res = Ok(());
         for file in remove {
-            res = res.and(fs::remove_file(self.dir().join(OsString::from_vec(file.name))));
+            res = res.and(fs::remove_file(
+                self.dir().join(OsString::from_vec(file.name)),
+            ));
         }
 
         if self.compress {
@@ -342,7 +346,10 @@ fn compress(path: &Path) -> io::Result<()> {
     create_with_owner(&dst_path, &meta)?;
 
     let mut write = || {
-        let dst = OpenOptions::new().write(true).truncate(true).open(&dst_path)?;
+        let dst = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&dst_path)?;
         let mut gz = GzEncoder::new(dst, Compression::default());
         io::copy(&mut src, &mut gz)?;
         gz.finish()?;

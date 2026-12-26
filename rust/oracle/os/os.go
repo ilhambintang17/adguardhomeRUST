@@ -139,6 +139,7 @@ func writeTree(dir string, a args) {
 // is the initial patterns, also one on each line.
 func walk(a args) (res string, err error) {
 	dir := must(os.MkdirTemp(tempDir, ""))
+	defer func() { _ = os.RemoveAll(dir) }()
 	writeTree(dir, a[1:])
 
 	var visited []string
@@ -214,6 +215,7 @@ func prepare() (dir string) {
 
 func maybeWrite(a args) (res string, err error) {
 	dir := prepare()
+	defer func() { _ = os.RemoveAll(dir) }()
 	p := filepath.Join(dir, a.str(0))
 	err = maybe.WriteFile(p, a[2], os.FileMode(a.int(1)))
 	err = hideTempName(err, dir, p)
@@ -223,6 +225,7 @@ func maybeWrite(a args) (res string, err error) {
 
 func pendingWrite(a args) (res string, err error) {
 	dir := prepare()
+	defer func() { _ = os.RemoveAll(dir) }()
 	p := filepath.Join(dir, a.str(0))
 	f, err := aghrenameio.NewPendingFile(p, os.FileMode(a.int(1)))
 	if err != nil {

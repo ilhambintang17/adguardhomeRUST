@@ -201,7 +201,9 @@ impl CommandRunner for SystemRunner {
 
 async fn run(cmd: &Command) -> Finished {
     if cmd.path.is_empty() {
-        return Finished::failed(Error::from(agh_base::error::ERR_EMPTY_VALUE).context("constructing: conf.Path"));
+        return Finished::failed(
+            Error::from(agh_base::error::ERR_EMPTY_VALUE).context("constructing: conf.Path"),
+        );
     }
 
     let mut child = match spawn(cmd).context("starting") {
@@ -349,7 +351,11 @@ impl FakeRunner {
 
 impl CommandRunner for FakeRunner {
     fn run<'a>(&'a self, cmd: &'a Command) -> RunFuture<'a> {
-        let words = || std::iter::once(&cmd.path).chain(&cmd.args).map(String::as_str);
+        let words = || {
+            std::iter::once(&cmd.path)
+                .chain(&cmd.args)
+                .map(String::as_str)
+        };
         let fake = self
             .commands
             .iter()
@@ -410,3 +416,17 @@ static SIGNALS: [&str; 32] = [
     "power failure",
     "bad system call",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The example of `ioutil.TruncatedWriter` in golibs.
+    #[tokio::test]
+    async fn truncated() {
+        for (max, want) in [(1, "h"), (2, "he"), (10, "hello")] {
+            let got = read_truncated(Some(&b"hello"[..]), Some(max)).await;
+            assert_eq!(got, want.as_bytes());
+        }
+    }
+}

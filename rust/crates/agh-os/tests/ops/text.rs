@@ -140,7 +140,10 @@ pub fn ops() -> Vec<Op> {
             run: version,
             random: |rng| {
                 let time = if rng.chance(4) {
-                    let raw = rng.mutate(&["1766679365", "", "abc"], &["1", "-", "+", "_", " ", "99999"]);
+                    let raw = rng.mutate(
+                        &["1766679365", "", "abc"],
+                        &["1", "-", "+", "_", " ", "99999"],
+                    );
                     lossy(&raw).into_owned().into_bytes()
                 } else {
                     num(rng.below(1 << 33) as i64)
@@ -164,7 +167,12 @@ fn num(n: i64) -> Vec<u8> {
     n.to_string().into()
 }
 
-const FIELDS: &[&str] = &["a b c", " a  b ", "\u{a0}x\u{3000}y\u{85}", "\t\n\x0b\x0c\r"];
+const FIELDS: &[&str] = &[
+    "a b c",
+    " a  b ",
+    "\u{a0}x\u{3000}y\u{85}",
+    "\t\n\x0b\x0c\r",
+];
 
 const FIELD_TOKENS: &[&str] = &[
     " ", "\t", "\u{85}", "\u{a0}", "\u{1680}", "\u{2000}", "\u{200b}", "\u{2028}", "\u{202f}",
@@ -180,8 +188,20 @@ const PS: &[&str] = &[
 ];
 
 const PS_TOKENS: &[&str] = &[
-    "cmd", "/", " ", "\n", "\r\n", "0", "1", "-", "+", "_", "9999999999", "99999999999999999999",
-    "a", ".",
+    "cmd",
+    "/",
+    " ",
+    "\n",
+    "\r\n",
+    "0",
+    "1",
+    "-",
+    "+",
+    "_",
+    "9999999999",
+    "99999999999999999999",
+    "a",
+    ".",
 ];
 
 const GROUPS: &[&str] = &[
@@ -201,8 +221,19 @@ const DB_TOKENS: &[&str] = &[
 ];
 
 const PATTERNS: &[&str] = &[
-    "*", "a*b", "[a-c]?", "[^a]*", "\\*", "etc/*release*", "a[", "[]a]", "[-]", "a?b*c", "*[a-",
-    "**/x", "[\\]a]",
+    "*",
+    "a*b",
+    "[a-c]?",
+    "[^a]*",
+    "\\*",
+    "etc/*release*",
+    "a[",
+    "[]a]",
+    "[-]",
+    "a?b*c",
+    "*[a-",
+    "**/x",
+    "[\\]a]",
 ];
 
 const PATTERN_TOKENS: &[&str] = &[
@@ -270,7 +301,10 @@ fn lines(a: &[Vec<u8>]) -> Outcome {
 }
 
 fn random_lines(rng: &mut Rng) -> Vec<u8> {
-    let mut data = rng.mutate(&["a\nb\r\n", "\n\n", "a\r\r\nb"], &["\n", "\r", "\r\n", "x"]);
+    let mut data = rng.mutate(
+        &["a\nb\r\n", "\n\n", "a\r\r\nb"],
+        &["\n", "\r", "\r\n", "x"],
+    );
     if rng.chance(50) {
         let len = 65_530 + rng.below(10);
         let at = rng.below(data.len() + 1);

@@ -7,3 +7,8 @@
 | `idna.ToASCII`, `idna.ToUnicode` | Nilai tetap dikembalikan walau ada error, dan label yang gagal di-encode menjadi teks kosong | `agh_base::idna` |
 | golibs `netutil.IsValidIPString` | Tujuh grup IPv6 yang diikuti alamat IPv4 dianggap sah (`1:2:3:4:5:6:7:1.2.3.4`), padahal `netip.ParseAddr` menolaknya | `agh_base::netutil::is_valid_ip_string` |
 | golibs `netutil.IsValidMACString` | Alamat 20 byte dengan pemisah titik dianggap sah, padahal `net.ParseMAC` menolaknya | `agh_base::netutil::is_valid_mac_string` |
+| lumberjack `timeFromName` | Waktu di nama cadangan log dibaca sebagai UTC walau ditulis dalam waktu lokal (`local_time`), sehingga umur cadangan bergeser sebesar offset zona | `agh_os::log::RotatingFile` |
+| golibs `netutil/arp`, `/proc/net/arp` | Baris beralamat `0.0.0.0` dicatat sebagai gagal dibaca dengan `err` bernilai nil | `agh_os::arpdb` |
+| `bluele/gcache` `Set` | Menimpa nilai tidak mengganti waktu kedaluwarsa entri lama | `agh_os::cache::LruCache` |
+| golibs `slogutil.AdGuardLegacyHandler` | Spasi tertinggal di akhir baris bila atribut yang dihitung tidak ditampilkan (kunci prefix ganda atau kunci yang dipakai `slog`) | `agh_os::log` |
+| `internal/home/log.go` | Komentar menyebut log bawaan ke stdout, padahal paket `log` menulis ke stderr | `agh_os::log` |

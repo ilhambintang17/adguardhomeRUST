@@ -111,3 +111,77 @@ fn packet(tag: &str, zone: &TimeZone, msg: &[u8]) -> Vec<u8> {
 
     [header.as_bytes(), msg, newline].concat()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read as _;
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+
+    /// A new path for a socket in the temporary directory.
+    fn socket_path(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("agh-os-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+
+        path
+    }
+
+    /// Checks `<13>Jan  2 15:04:05 tag[pid]: msg\n`.
+    fn check(packet: &[u8], msg: &str) {
+        let text = String::from_utf8_lossy(packet);
+        let want_end = format!(" agh[{}]: {msg}\n", std::process::id());
+        assert!(text.starts_with("<13>"), "{text:?}");
+        assert!(text.ends_with(&want_end), "{text:?}");
+        assert_eq!(
+            text.len(),
+            "<13>Jan  2 15:04:05".len() + want_end.len(),
+            "{text:?}"
+        );
+    }
+
+    #[test]
+    fn datagram_and_reconnect() -> io::Result<()> {
+        let path = socket_path("syslog-dgram");
+        let server = UnixDatagram::bind(&path)?;
+        let mut log = Syslog::connect_to("agh", [&path])?;
+
+        let mut buf = [0; 1024];
+        log.write_message(b"one")?;
+        let n = server.recv(&mut buf)?;
+        check(&buf[..n], "one");
+
+        // The daemon restarts.
+        drop(server);
+        std::fs::remove_file(&path)?;
+        let server = UnixDatagram::bind(&path)?;
+        log.write_message(b"two\n")?;
+        let n = server.recv(&mut buf)?;
+        check(&buf[..n], "two");
+
+        std::fs::remove_file(&path)
+    }
+
+    #[test]
+    fn stream() -> io::Result<()> {
+        let path = socket_path("syslog-stream");
+        let server = UnixListener::bind(&path)?;
+        let mut log = Syslog::connect_to("agh", [&path])?;
+        let (mut conn, _) = server.accept()?;
+
+        log.write_message(b"msg")?;
+        drop(log);
+        let mut data = Vec::new();
+        conn.read_to_end(&mut data)?;
+        check(&data, "msg");
+
+        std::fs::remove_file(&path)
+    }
+
+    #[test]
+    fn no_socket() {
+        let err = Syslog::connect_to("agh", [socket_path("syslog-none")]).err();
+        let text = err.map(|e| e.to_string());
+        assert_eq!(text.as_deref(), Some("Unix syslog delivery error"));
+    }
+}

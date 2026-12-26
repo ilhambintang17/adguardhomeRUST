@@ -135,3 +135,28 @@ fn add_matches(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `checkFile` of `internal/aghos`: a file that is gone and a directory are
+    /// skipped, other errors of opening are returned.
+    #[test]
+    fn check_file() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut visit = |_: &mut dyn Read| Ok(Walk::Stop);
+
+        for name in ["lol", "src"] {
+            let res = visit_file(root, name, &mut visit);
+            assert!(
+                matches!(res, Ok(Walk::Continue(p)) if p.is_empty()),
+                "{name}"
+            );
+        }
+
+        let res = visit_file(root, "Cargo.toml/x", &mut visit);
+        let err = res.err().map(|e| e.to_string());
+        assert_eq!(err.as_deref(), Some("open Cargo.toml/x: not a directory"));
+    }
+}

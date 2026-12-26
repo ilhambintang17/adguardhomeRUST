@@ -72,6 +72,9 @@ mod tests {
         assert!(utc("/nonexistent"));
 
         let zone = find_zone(Some(OsStr::new(":Asia/Jakarta"))).unwrap();
-        assert_eq!(zone.to_offset(jiff::Timestamp::UNIX_EPOCH).seconds(), 7 * 3600);
+        assert_eq!(
+            zone.to_offset(jiff::Timestamp::UNIX_EPOCH).seconds(),
+            7 * 3600
+        );
     }
 }

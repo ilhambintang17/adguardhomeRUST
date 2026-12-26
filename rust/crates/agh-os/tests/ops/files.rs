@@ -116,9 +116,18 @@ const RELEASE_TEXTS: &[&str] = &[
 ];
 
 fn random_openwrt(rng: &mut Rng) -> Option<Args> {
-    let mut args = Vec::new();
+    let mut args: Args = Vec::new();
+    // "etc/release" can't be both a file and a directory.
+    let mut is_dir = None;
     for _ in 0..rng.below(5) {
-        args.push(rng.pick(RELEASE_PATHS).into());
+        let path = rng.pick(RELEASE_PATHS);
+        if let Some(rest) = path.strip_prefix("etc/release")
+            && *is_dir.get_or_insert(!rest.is_empty()) == rest.is_empty()
+        {
+            continue;
+        }
+
+        args.push(path.into());
         args.push(rng.mutate(RELEASE_TEXTS, &["open", "wrt", "OpenWrt", "\n", " "]));
     }
 

@@ -149,6 +149,7 @@ var timeRe = regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0
 // after each name, and then the lengths of the messages.
 func logRotate(a args) (res string, err error) {
 	dir := must(os.MkdirTemp(tempDir, ""))
+	defer func() { _ = os.RemoveAll(dir) }()
 	for _, f := range strings.Fields(a.str(4)) {
 		name, size, _ := strings.Cut(f, ":")
 		n := int(args{[]byte(size)}.int(0))

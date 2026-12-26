@@ -85,8 +85,27 @@ const LEVELS: [Level; 5] = [
 ];
 
 const TEXTS: &[&str] = &[
-    "", "a", "a b", "a=b", "\"", "é", "\u{7f}", "\\", "\n", "a\nb", "\t", "\u{a0}", "\u{200b}",
-    "\u{fffd}", "\u{1f600}", "%", "[x]", "\u{ad}", "\u{0}", "::1", "x\n",
+    "",
+    "a",
+    "a b",
+    "a=b",
+    "\"",
+    "é",
+    "\u{7f}",
+    "\\",
+    "\n",
+    "a\nb",
+    "\t",
+    "\u{a0}",
+    "\u{200b}",
+    "\u{fffd}",
+    "\u{1f600}",
+    "%",
+    "[x]",
+    "\u{ad}",
+    "\u{0}",
+    "::1",
+    "x\n",
 ];
 
 const KEYS: &[&str] = &[
@@ -113,7 +132,14 @@ fn random_message(rng: &mut Rng) -> Args {
 fn random_value(rng: &mut Rng) -> (&'static str, Vec<u8>) {
     let num = |n: u64| n.to_string().into_bytes();
     match rng.below(9) {
-        0 | 1 => ("str", if rng.chance(2) { rng.pick(TEXTS).into() } else { rng.text() }),
+        0 | 1 => (
+            "str",
+            if rng.chance(2) {
+                rng.pick(TEXTS).into()
+            } else {
+                rng.text()
+            },
+        ),
         2 => ("bytes", rng.text()),
         3 => ("int", (rng.number() as i64).to_string().into()),
         4 => ("uint", num(rng.number() >> 1)),
@@ -279,7 +305,11 @@ fn rotate(a: &[Vec<u8>]) -> Outcome {
             // Another compressor makes files of another size.
             let size = if name.ends_with(".gz") { 0 } else { meta.len() };
 
-            format!("{} {} {size}", hide_time(&name), super::files::show_mode(meta.mode()))
+            format!(
+                "{} {} {size}",
+                hide_time(&name),
+                super::files::show_mode(meta.mode())
+            )
         })
         .collect();
 
@@ -300,7 +330,8 @@ fn syslog_op(a: &[Vec<u8>]) -> Outcome {
     let dir = TempDir::new();
     let sock_path = dir.0.join("log.sock");
     let sock = UnixDatagram::bind(&sock_path).unwrap();
-    sock.set_read_timeout(Some(StdDuration::from_secs(1))).unwrap();
+    sock.set_read_timeout(Some(StdDuration::from_secs(1)))
+        .unwrap();
 
     let tag = text(&a[0]);
     let sys = Syslog::connect_to(tag, [&sock_path]).unwrap();

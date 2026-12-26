@@ -180,8 +180,7 @@ pub fn set_user(name: &str) -> Result<(), Error> {
 
 /// Finds the ID of a group in the data of `/etc/group`.
 pub fn find_group(data: &[u8], name: &str) -> Result<i64, Error> {
-    find_id(data, name, 4, &[2])
-        .ok_or_else(|| Error::msg(format!("group: unknown group {name}")))
+    find_id(data, name, 4, &[2]).ok_or_else(|| Error::msg(format!("group: unknown group {name}")))
 }
 
 /// Finds the ID of a user in the data of `/etc/passwd`.

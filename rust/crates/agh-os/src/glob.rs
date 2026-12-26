@@ -10,10 +10,7 @@ pub const ERR_BAD_PATTERN: Sentinel = Sentinel::new("syntax error in pattern");
 
 /// Reports whether `name` as a whole matches the shell pattern.  `*` and `?`
 /// don't match a slash.
-pub fn match_pattern(
-    pattern: impl AsRef<[u8]>,
-    name: impl AsRef<[u8]>,
-) -> Result<bool, Sentinel> {
+pub fn match_pattern(pattern: impl AsRef<[u8]>, name: impl AsRef<[u8]>) -> Result<bool, Sentinel> {
     let mut pattern = pattern.as_ref();
     let mut name = name.as_ref();
 
