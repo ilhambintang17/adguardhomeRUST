@@ -265,7 +265,12 @@ func runTLSValidation(in tlsValidateIn) (any, error) {
 	return map[string]any{
 		"error": errText,
 		"status": map[string]any{
+			"dns_names":   status.DNSNames,
+			"issuer":      status.Issuer,
 			"key_type":    status.KeyType,
+			"not_after":   status.NotAfter,
+			"not_before":  status.NotBefore,
+			"subject":     status.Subject,
 			"valid_cert":  status.ValidCert,
 			"valid_chain": status.ValidChain,
 			"valid_key":   status.ValidKey,

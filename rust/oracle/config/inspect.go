@@ -102,6 +102,10 @@ func inspectValue(req request) (v any, err error) {
 		return runTLSValidation(*req.TLSValidate)
 	case "user_db":
 		return runUserDB()
+	case "aghnet_local":
+		return runAghnetLocalCases()
+	case "hosts_local":
+		return runHostsLocalCases()
 	default:
 		return nil, fmt.Errorf("unknown operation %q", req.Op)
 	}

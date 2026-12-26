@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -87,6 +88,138 @@ func TestMigrations(t *testing.T) {
 			default:
 				require.Equal(t, legacyFiles[:], res.OK.RemainingLegacyFiles)
 			}
+		})
+	}
+}
+
+func TestSchema5To6ClientCasesOracle(t *testing.T) {
+	testCases := []struct {
+		name    string
+		clients []any
+		want    []any
+	}{
+		{name: "no_clients", clients: []any{}, want: []any{}},
+		{
+			name:    "client_ip",
+			clients: []any{map[string]any{"ip": "127.0.0.1"}},
+			want:    []any{map[string]any{"ids": []any{"127.0.0.1"}, "ip": "127.0.0.1"}},
+		},
+		{
+			name:    "client_mac",
+			clients: []any{map[string]any{"mac": "mac"}},
+			want:    []any{map[string]any{"ids": []any{"mac"}, "mac": "mac"}},
+		},
+		{
+			name:    "client_ip_mac",
+			clients: []any{map[string]any{"ip": "127.0.0.1", "mac": "mac"}},
+			want: []any{map[string]any{
+				"ids": []any{"127.0.0.1", "mac"}, "ip": "127.0.0.1", "mac": "mac",
+			}},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := yaml.Marshal(map[string]any{
+				"schema_version": 5,
+				"clients":        tc.clients,
+			})
+			require.NoError(t, err)
+
+			res := ask[result](t, request{Body: body, Target: 6})
+			require.Empty(t, res.Err)
+			require.NotNil(t, res.OK)
+			require.True(t, res.OK.Upgraded)
+
+			var got map[string]any
+			require.NoError(t, yaml.Unmarshal(res.OK.Body, &got))
+			require.EqualValues(t, 6, got["schema_version"])
+			require.Equal(t, tc.want, got["clients"])
+		})
+	}
+}
+
+func TestSchema8To9TLDOracle(t *testing.T) {
+	const tld = "foo"
+	testCases := []struct {
+		name      string
+		dns       map[string]any
+		wantTLD   string
+		wantField bool
+	}{
+		{name: "with_autohost_tld", dns: map[string]any{"autohost_tld": tld}, wantTLD: tld, wantField: true},
+		{name: "without_autohost_tld", dns: map[string]any{}, wantField: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := yaml.Marshal(map[string]any{
+				"dns":            tc.dns,
+				"schema_version": 8,
+			})
+			require.NoError(t, err)
+
+			res := ask[result](t, request{Body: body, Target: 9})
+			require.Empty(t, res.Err)
+			require.NotNil(t, res.OK)
+			require.True(t, res.OK.Upgraded)
+
+			var got map[string]any
+			require.NoError(t, yaml.Unmarshal(res.OK.Body, &got))
+			require.EqualValues(t, 9, got["schema_version"])
+			gotDNS, ok := got["dns"].(map[string]any)
+			require.True(t, ok)
+			if tc.wantField {
+				require.Equal(t, tc.wantTLD, gotDNS["local_domain_name"])
+			} else {
+				require.NotContains(t, gotDNS, "local_domain_name")
+			}
+		})
+	}
+}
+
+func TestAddQUICPortOracle(t *testing.T) {
+	testCases := []struct {
+		name string
+		ups  string
+		want string
+	}{
+		{name: "simple_ip", ups: "8.8.8.8", want: "8.8.8.8"},
+		{name: "url_ipv4", ups: "quic://8.8.8.8", want: "quic://8.8.8.8:784"},
+		{name: "url_ipv4_with_port", ups: "quic://8.8.8.8:25565", want: "quic://8.8.8.8:25565"},
+		{name: "url_ipv6", ups: "quic://[::1]", want: "quic://[::1]:784"},
+		{name: "url_ipv6_invalid", ups: "quic://::1", want: "quic://::1"},
+		{name: "url_ipv6_with_port", ups: "quic://[::1]:25565", want: "quic://[::1]:25565"},
+		{name: "url_hostname", ups: "quic://example.com", want: "quic://example.com:784"},
+		{name: "url_hostname_with_port", ups: "quic://example.com:25565", want: "quic://example.com:25565"},
+		{name: "url_hostname_with_endpoint", ups: "quic://example.com/some-endpoint", want: "quic://example.com:784/some-endpoint"},
+		{name: "url_hostname_with_port_endpoint", ups: "quic://example.com:25565/some-endpoint", want: "quic://example.com:25565/some-endpoint"},
+		{name: "non-quic_proto", ups: "tls://example.com", want: "tls://example.com"},
+		{name: "comment", ups: "# comment", want: "# comment"},
+		{name: "blank", ups: "", want: ""},
+		{name: "with_domain_ip", ups: "[/example.domain/]8.8.8.8", want: "[/example.domain/]8.8.8.8"},
+		{name: "with_domain_url", ups: "[/example.domain/]quic://example.com", want: "[/example.domain/]quic://example.com:784"},
+		{name: "invalid_domain", ups: "[/exmaple.domain]quic://example.com", want: "[/exmaple.domain]quic://example.com"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := yaml.Marshal(map[string]any{
+				"dns":            map[string]any{"upstream_dns": []string{tc.ups}},
+				"schema_version": 9,
+			})
+			require.NoError(t, err)
+
+			res := ask[result](t, request{Body: body, Target: 10})
+			require.Empty(t, res.Err)
+			require.NotNil(t, res.OK)
+			require.True(t, res.OK.Upgraded)
+
+			var got map[string]any
+			require.NoError(t, yaml.Unmarshal(res.OK.Body, &got))
+			gotDNS, ok := got["dns"].(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, []any{tc.want}, gotDNS["upstream_dns"])
 		})
 	}
 }
@@ -453,6 +586,148 @@ func TestBootstrapSessionsAndTLSReload(t *testing.T) {
 	require.Equal(t, false, (*tlsRes.OK)["before_has_ip"])
 	require.Equal(t, "22", (*tlsRes.OK)["after_serial"])
 	require.Equal(t, true, (*tlsRes.OK)["after_has_ip"])
+
+	withIPCert, withIPKey := makeSelfSignedEC(t, 0x33, []net.IP{net.ParseIP("127.0.0.1")})
+	withoutIPCert, withoutIPKey := makeSelfSignedEC(t, 0x44, nil)
+	tlsRes = ask[map[string]any](t, request{
+		Op: "tls_reload",
+		TLSReload: &tlsReloadIn{
+			Cert1: withIPCert,
+			Key1:  withIPKey,
+			Cert2: withoutIPCert,
+			Key2:  withoutIPKey,
+		},
+	})
+	require.Empty(t, tlsRes.Err)
+	require.Equal(t, "33", (*tlsRes.OK)["before_serial"])
+	require.Equal(t, true, (*tlsRes.OK)["before_has_ip"])
+	require.Equal(t, "44", (*tlsRes.OK)["after_serial"])
+	require.Equal(t, false, (*tlsRes.OK)["after_has_ip"])
+}
+
+func TestAghnetLocalOracle(t *testing.T) {
+	res := ask[map[string]any](t, request{Op: "aghnet_local"})
+	require.Empty(t, res.Err)
+	require.NotNil(t, res.OK)
+
+	got := *res.OK
+	require.Equal(t, map[string]any{
+		"success_v4": "1.2.3.4",
+		"success_v6": "::ffff",
+		"bad_output": "invalid IP",
+		"err_runcmd": "invalid IP",
+		"bad_code":   "invalid IP",
+	}, got["gateway"])
+	require.Equal(t, []any{
+		"255.255.255.255",
+		"192.168.15.255",
+		"102:304:506:708:90a:b0c:d0e:f10",
+		"192.168.0.1",
+		"255.255.255.255",
+		"invalid IP",
+	}, got["broadcast"])
+	require.Equal(t, map[string]any{
+		"tcp_bound":   "listen",
+		"udp_bound":   "listen",
+		"bad_network": "",
+		"can_bind":    "",
+	}, got["check_port"])
+	require.Equal(t, map[string]any{
+		"invalid_panics": true,
+		"valid": []any{
+			"127-0-0-1",
+			"fe00-0000-0000-0000-0000-0000-0000-0001",
+			"1-2-3-4",
+		},
+	}, got["hostname"])
+	require.Equal(t, map[string]any{
+		"no_mutation":   []any{"127.0.0.1", "192.168.0.1", "8.8.8.8"},
+		"zero_mutation": []any{"0.0.0.0", "0.0.0.0", "0.0.0.0"},
+	}, got["ip_mut"])
+	require.Equal(t, map[string]any{
+		"ipv4_success":           map[string]any{"error": "", "ips": []any{"1.2.3.4"}},
+		"ipv4_success_with_ipv6": map[string]any{"error": "", "ips": []any{"1.2.3.4"}},
+		"ipv4_error":             map[string]any{"error": "test error", "ips": nil},
+		"ipv6_success":           map[string]any{"error": "", "ips": []any{"102:304:506:708:900:102:304:506"}},
+		"ipv6_success_with_ipv4": map[string]any{"error": "", "ips": []any{"102:304:506:708:900:102:304:506"}},
+		"ipv6_error":             map[string]any{"error": "test error", "ips": nil},
+		"bad_proto":              map[string]any{"error": "invalid ip version 10", "ips": nil},
+		"ipaddr_v4":              map[string]any{"error": "", "ips": []any{"1.2.3.4"}},
+		"ipaddr_v6":              map[string]any{"error": "", "ips": []any{"102:304:506:708:900:102:304:506"}},
+		"non_ipv4":               map[string]any{"error": "", "ips": nil},
+	}, got["iface_ip_addrs"])
+	require.Equal(t, map[string]any{
+		"ipv4_success":           map[string]any{"error": "", "ips": []any{"1.2.3.4", "1.2.3.4"}},
+		"ipv4_success_with_ipv6": map[string]any{"error": "", "ips": []any{"1.2.3.4", "1.2.3.4"}},
+		"ipv4_error":             map[string]any{"error": "getting ip addrs: test error", "ips": nil},
+		"ipv4_wait":              map[string]any{"error": "", "ips": []any{"1.2.3.4", "1.2.3.4"}},
+		"ipv6_success":           map[string]any{"error": "", "ips": []any{"102:304:506:708:900:102:304:506", "102:304:506:708:900:102:304:506"}},
+		"ipv6_success_with_ipv4": map[string]any{"error": "", "ips": []any{"102:304:506:708:900:102:304:506", "102:304:506:708:900:102:304:506"}},
+		"ipv6_error":             map[string]any{"error": "getting ip addrs: test error", "ips": nil},
+		"ipv6_wait":              map[string]any{"error": "", "ips": []any{"102:304:506:708:900:102:304:506", "102:304:506:708:900:102:304:506"}},
+		"empty":                  map[string]any{"error": "", "ips": nil},
+		"many":                   map[string]any{"error": "", "ips": []any{"1.2.3.4", "1.2.3.4"}},
+	}, got["iface_dns_ip_addrs"])
+	require.Equal(t, "{\"hardware_address\":\"aa:bb:cc:dd:ee:ff\",\"flags\":\"up|multicast\",\"ip_addresses\":[\"1.2.3.4\",\"aaaa::1\"],\"name\":\"iface0\",\"mtu\":1500}\n", got["net_interface_json"])
+	require.Equal(t, map[string]any{"addr_in_use": true, "another": false}, got["is_addr_in_use"])
+	require.Equal(t, []any{true, true, false}, got["is_comment_or_empty"])
+}
+
+func TestHostsLocalOracle(t *testing.T) {
+	res := ask[map[string]any](t, request{Op: "hosts_local"})
+	require.Empty(t, res.Err)
+	require.NotNil(t, res.OK)
+
+	got := *res.OK
+	newContainer := got["new_container"].(map[string]any)
+	oneFile := newContainer["one_file"].(map[string]any)
+	require.Empty(t, oneFile["error"])
+	require.Equal(t, true, oneFile["has_update"])
+	require.Equal(t, float64(1), oneFile["watch_count"])
+	require.Equal(t, []any{"127.0.0.1"}, oneFile["snapshot"].(map[string]any)["by_name"].(map[string]any)["localhost"])
+
+	for _, name := range []string{"no_files", "non_existent_file"} {
+		errText := newContainer[name].(map[string]any)["error"].(string)
+		require.Contains(t, errText, "no valid paths to hosts files provided")
+	}
+	require.Contains(t, newContainer["err_watcher"].(map[string]any)["error"], "adding path: error")
+	require.Equal(t, true, newContainer["nil_fs_panics"])
+	require.Equal(t, true, newContainer["nil_watcher_panics"])
+
+	pathPatterns := got["path_patterns"].(map[string]any)
+	require.Contains(t, pathPatterns["no_paths"].(map[string]any)["error"], "no valid paths to hosts files provided")
+	require.Contains(t, pathPatterns["non_existing"].(map[string]any)["error"], "no valid paths to hosts files provided")
+	require.Contains(t, pathPatterns["bad_file"].(map[string]any)["error"], "path at index 0: bad file")
+	for _, name := range []string{"single_file", "several_files", "whole_dir", "file_and_dir"} {
+		result := pathPatterns[name].(map[string]any)
+		require.Empty(t, result["error"])
+		require.Equal(t, true, result["has_update"])
+		byName := result["snapshot"].(map[string]any)["by_name"].(map[string]any)
+		want := map[string][]string{
+			"single_file":   {"file1.test"},
+			"several_files": {"file1.test", "file2.test"},
+			"whole_dir":     {"file1.test", "file2.test"},
+			"file_and_dir":  {"file1.test", "file3.test"},
+		}[name]
+		for _, host := range []string{"file1.test", "file2.test", "file3.test"} {
+			if slices.Contains(want, host) {
+				require.NotEmpty(t, byName[host])
+			} else {
+				require.Empty(t, byName[host])
+			}
+		}
+	}
+
+	refresh := got["refresh"].([]any)
+	require.Len(t, refresh, 4)
+	first := refresh[0].(map[string]any)
+	require.Equal(t, []any{"127.0.0.1"}, first["by_name"].(map[string]any)["hostname"])
+	second := refresh[1].(map[string]any)
+	require.Equal(t, []any{"1.2.3.4"}, second["by_name"].(map[string]any)["alias"])
+	third := refresh[2].(map[string]any)
+	require.Equal(t, []any{"1.2.3.4", "127.0.0.1"}, third["by_name"].(map[string]any)["alias"])
+	fourth := refresh[3].(map[string]any)
+	require.Equal(t, []any{"127.0.0.1"}, fourth["by_name"].(map[string]any)["hostname"])
 }
 
 func TestUserDBOracle(t *testing.T) {
@@ -469,6 +744,31 @@ func TestUserDBOracle(t *testing.T) {
 }
 
 func TestTLSValidationOracle(t *testing.T) {
+	cert, err := os.ReadFile("../../../internal/aghtls/testdata/cert.pem")
+	require.NoError(t, err)
+	key, err := os.ReadFile("../../../internal/aghtls/testdata/key.pem")
+	require.NoError(t, err)
+	ordinary := ask[map[string]any](t, request{
+		Op: "tls_validate",
+		TLSValidate: &tlsValidateIn{
+			Certificate: cert,
+			PrivateKey:  key,
+		},
+	})
+	require.Empty(t, ordinary.Err)
+	require.NotNil(t, ordinary.OK)
+	ordinaryStatus := (*ordinary.OK)["status"].(map[string]any)
+	require.Equal(t, "RSA", ordinaryStatus["key_type"])
+	require.Equal(t, "CN=AdGuard Home,O=AdGuard Ltd", ordinaryStatus["subject"])
+	require.Equal(t, "CN=AdGuard Home,O=AdGuard Ltd", ordinaryStatus["issuer"])
+	require.Equal(t, "2019-02-27T09:24:23Z", ordinaryStatus["not_before"])
+	require.Equal(t, "2046-07-14T09:24:23Z", ordinaryStatus["not_after"])
+	require.Equal(t, true, ordinaryStatus["valid_cert"])
+	require.Equal(t, false, ordinaryStatus["valid_chain"])
+	require.Equal(t, true, ordinaryStatus["valid_key"])
+	require.Equal(t, true, ordinaryStatus["valid_pair"])
+	require.Contains(t, ordinaryStatus["warning"], "x509: certificate signed by unknown authority")
+
 	badCert := ask[map[string]any](t, request{
 		Op: "tls_validate",
 		TLSValidate: &tlsValidateIn{

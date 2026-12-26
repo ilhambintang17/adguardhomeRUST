@@ -16,10 +16,10 @@ parity evidence.
 | `configmigrate.TestMigrateConfig_Migrate_v35NoChange` | `main_test.TestSchema35WithoutLegacyNoEtcHosts` | mapped: reads the Go v35 input fixture, uses `LegacyNoEtcHosts=false`, and compares the full YAML after only the schema version changes. |
 | `configmigrate.TestUpgradeSchema1to2` | `TestMigrations/2` | mapped by the transition fixture. |
 | `configmigrate.TestUpgradeSchema2to3` | `TestMigrations/3` | mapped by the transition fixture, including bootstrap DNS list conversion. |
-| `configmigrate.TestUpgradeSchema5to6` | `TestMigrations/6`, `TestMigrationErrorCases/schema_5_to_6_*` | partial: the fixture exercises one client with both IP and MAC, and fixed errors cover invalid IP/MAC types; the `no_clients`, IP-only, and MAC-only variants are absent. |
+| `configmigrate.TestUpgradeSchema5to6` | `TestMigrations/6`, `TestSchema5To6ClientCasesOracle` | mapped: retains the fixture case with IP+MAC and adds fixed no-client, IP-only, and MAC-only migrations with schema and client output assertions. Invalid client IP/MAC type errors remain covered by `TestMigrationErrorCases`. |
 | `configmigrate.TestUpgradeSchema7to8` | `TestMigrations/8` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema8to9` | `TestMigrations/9` | partial: the fixture covers `autohost_tld` being present; the absent-field case that leaves the value unset is not fixed in the oracle. |
-| `configmigrate.TestAddQUICPort` | `TestMigrations/10` | partial: the fixture exercises `quic://8.8.8.8`; the other inputs from the 16-case table (existing ports, IPv6 forms, hostnames/endpoints, comments, blank, domain tags, and non-QUIC) are not fixed. |
+| `configmigrate.TestUpgradeSchema8to9` | `TestMigrations/9`, `TestSchema8To9TLDOracle` | mapped: fixed cases assert both the TLD-present rename and the absent-field behavior. |
+| `configmigrate.TestAddQUICPort` | `TestMigrations/10`, `TestAddQUICPortOracle` | mapped: all 16 upstream inputs have fixed expected upstream strings, including IPv4/IPv6, existing ports, hostname endpoints, comments, blank values, domain tags, and non-QUIC. |
 | `configmigrate.TestUpgradeSchema9to10` | `TestMigrations/10` | mapped by the transition fixture. |
 | `configmigrate.TestUpgradeSchema10to11` | `TestMigrations/11` | mapped by the transition fixture. |
 | `configmigrate.TestUpgradeSchema11to12` | `TestMigrations/12` | mapped by the transition fixture. |
@@ -56,22 +56,22 @@ parity evidence.
 |---|---|---|
 | `TestParseAddrPort` | `TestConfigHelpers` / `addr_port` | partial: two valid inputs and one malformed URL; remaining upstream table cases are not fixed here. |
 | `TestIgnoreEngine_Has` | `TestConfigHelpers` / `ignore` | partial: one case-insensitive domain rule and two hosts; the full matcher table is not represented. |
-| `TestGatewayIP` | — | uncovered: interface gateway discovery has no oracle operation. |
-| `TestInterfaceByIP` | — | uncovered: interface lookup has no oracle operation. |
-| `TestBroadcastFromIPNet` | — | uncovered: broadcast calculation has no oracle operation. |
-| `TestCheckPort` | — | uncovered: local port availability has no oracle operation. |
-| `TestCollectAllIfacesAddrs` | — | uncovered: host interface enumeration has no deterministic stub operation. |
-| `TestIsAddrInUse` | — | uncovered: socket state depends on the local host and has no oracle case. |
-| `TestNetInterface_MarshalJSON` | — | uncovered: interface JSON representation has no oracle case. |
-| `TestIfaceIPAddrs` | — | uncovered: interface address enumeration has no oracle case. |
-| `TestIfaceDNSIPAddrs` | — | uncovered: DNS interface address enumeration has no oracle case. |
-| `TestNewHostsContainer` | — | uncovered: hosts container construction has no oracle operation. |
-| `TestHostsContainer_refresh` | — | uncovered: filesystem refresh/snapshot behavior has no oracle operation. |
-| `TestHostsContainer_PathsToPatterns` | — | uncovered: path-to-pattern conversion has no oracle case. |
-| `TestGenerateHostName` | — | uncovered: host-name generation has no oracle case. |
-| `TestIPMut` | — | uncovered: address mutation has no oracle case. |
-| `TestIsCommentOrEmpty` | — | uncovered: upstream-line comment handling has no oracle case. |
-| Linux `TestHasStaticIP` | — | uncovered: Linux interface status has no oracle case. |
+| `TestGatewayIP` | `TestAghnetLocalOracle` / `aghnet_local.gateway` | mapped: fixed command stubs cover v4/v6 success, invalid output, command error, and nonzero exit. |
+| `TestInterfaceByIP` | — | blocked: calls `net.Interfaces` and each host interface's `Addrs`; Go has no injectable interface-enumeration seam, so output depends on the current host and is not a stable oracle fixture. |
+| `TestBroadcastFromIPNet` | `TestAghnetLocalOracle` / `aghnet_local.broadcast` | mapped: all six upstream prefixes and resulting addresses are asserted. |
+| `TestCheckPort` | `TestAghnetLocalOracle` / `aghnet_local.check_port` | mapped: TCP and UDP sockets bind to loopback port 0; busy checks use those high ephemeral ports, plus invalid network and available port 0. |
+| `TestCollectAllIfacesAddrs` | — | blocked: the Go test replaces package-private `netInterfaceAddrs`; the external oracle cannot access that seam, and calling the public function against the real host would produce machine-specific addresses. |
+| `TestIsAddrInUse` | `TestAghnetLocalOracle` / `aghnet_local.is_addr_in_use` | mapped: a second TCP bind to a held loopback ephemeral port returns address-in-use; a fixed unrelated error returns false. |
+| `TestNetInterface_MarshalJSON` | `TestAghnetLocalOracle` / `aghnet_local.net_interface_json` | mapped: fixed interface values assert the full encoded JSON including hardware address, flags, IPs, name, and MTU. |
+| `TestIfaceIPAddrs` | `TestAghnetLocalOracle` / `aghnet_local.iface_ip_addrs` | mapped: all ten upstream fake-interface cases cover IPv4/IPv6, errors, bad protocol, IPAddr/IPNet, mixed families, and non-IP addresses. |
+| `TestIfaceDNSIPAddrs` | `TestAghnetLocalOracle` / `aghnet_local.iface_dns_ip_addrs` | mapped: all ten fake-interface cases cover IPv4/IPv6, delayed address availability, errors, empty results, and multiple results with zero backoff. |
+| `TestNewHostsContainer` | `TestHostsLocalOracle` / `hosts_local.new_container` | mapped: fixed MapFS cases cover one file, no paths, missing path, directory, watcher Add error, nil filesystem panic, and nil watcher panic. |
+| `TestHostsContainer_refresh` | `TestHostsLocalOracle` / `hosts_local.refresh` | mapped: MapFS plus an event-channel watcher asserts initial load and three changed snapshots. |
+| `TestHostsContainer_PathsToPatterns` | `TestHostsLocalOracle` / `hosts_local.path_patterns` | partial: six path cases plus the bad-stat case exercise observable file/directory selection through `NewHostsContainer`; the exact internal glob strings are not exposed because `pathsToPatterns` is unexported and outside the allowed edit boundary. |
+| `TestGenerateHostName` | `TestAghnetLocalOracle` / `aghnet_local.hostname` | mapped: fixed IPv4, expanded IPv6, mapped IPv4, and invalid-address panic cases. |
+| `TestIPMut` | `TestAghnetLocalOracle` / `aghnet_local.ip_mut` | mapped: nil mutation preserves all three inputs and a fixed mutator zeroes cloned addresses. |
+| `TestIsCommentOrEmpty` | `TestAghnetLocalOracle` / `aghnet_local.is_comment_or_empty` | mapped: empty, comment, and ordinary line cases. |
+| Linux `TestHasStaticIP` | — | blocked: test injects package-private `rootDirFS` to supply `/etc/dhcpcd.conf` and `/etc/network/interfaces`; the external oracle cannot replace it, and reading the host files is not deterministic. |
 | Darwin `TestIfaceHasStaticIP`, `TestIfaceSetStaticIP`; FreeBSD/OpenBSD `TestIfaceHasStaticIP` | — | not applicable to the first release: `PROMPT.md` excludes macOS and BSD builds. |
 
 ## `internal/aghtls`
@@ -79,9 +79,9 @@ parity evidence.
 | Go test | Oracle case | Status and note |
 |---|---|---|
 | `TestParseCiphers` | `TestConfigHelpers` / `ciphers` | mapped: nil, empty, one, several, and unknown cipher cases. |
-| `TestValidateCertificates` | `TestTLSValidationOracle` / `tls_validate` | partial: malformed certificate/key and a generated trusted no-IP chain are covered; the ordinary valid-but-untrusted fixture case and its key type, subject/issuer, validity dates, and `ValidChain=false` assertions are absent. |
+| `TestValidateCertificates` | `TestTLSValidationOracle` / `tls_validate` | mapped: malformed certificate/key, ordinary valid-but-untrusted fixture, and generated trusted no-IP chain are covered. The ordinary fixture asserts key type RSA, subject/issuer, validity dates, certificate/key/pair validity, and `ValidChain=false` plus the unknown-authority warning. |
 | `TestDefaultManager_reload` | `TestBootstrapSessionsAndTLSReload` / `tls_reload` | mapped: certificate reload changes serial number. |
-| `TestDefaultManager_HasIPAddrs` | `TestBootstrapSessionsAndTLSReload` / `tls_reload` | partial: the oracle covers a no-IP certificate reloaded to one with an IP SAN; it omits the initial IP-certificate case and the IP-to-no-IP update. |
+| `TestDefaultManager_HasIPAddrs` | `TestBootstrapSessionsAndTLSReload` / `tls_reload` | mapped: the two reload pairs assert both initial states (no IP and IP SAN) and both update directions (no-IP→IP and IP→no-IP). |
 
 ## `internal/aghuser`
 

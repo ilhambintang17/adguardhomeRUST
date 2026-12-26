@@ -28,7 +28,9 @@ Pemetaan test Go ke oracle per test ada di [GO-TEST-MAP.md](../oracle/config/GO-
 | `sessions` | `values` (daftar login valid), `db_file`, `session_steps` | Eksekusi `new`/`find`/`delete` pada `sessions.db` (`aghuser.DefaultSessionStorage`) dan kembalikan `db_file` base64. Kasus tetap mencakup buka ulang, hapus, dan sesi yang kedaluwarsa saat dicari. |
 | `user_db` | — | Kasus tetap `aghuser.DefaultDB`: login ganda, lookup UUID/login, password benar/salah, dan urutan `All`. |
 | `tls_reload` | `tls_reload` (`cert1`/`key1`/`cert2`/`key2`) | Uji `aghtls.DefaultManager` memuat awal & reload berkas sertifikat saat event watcher masuk. |
-| `tls_validate` | `cert`, `key`, `root`, `server_name` | Uji sertifikat rusak, private key rusak, dan pasangan valid tanpa IP SAN melalui API `aghtls.LoadTLSConfig`. |
+| `tls_validate` | `cert`, `key`, `root`, `server_name` | Uji sertifikat rusak, key rusak, fixture sertifikat RSA valid tetapi tidak dipercaya, dan pasangan trusted tanpa IP SAN melalui `aghtls.LoadTLSConfig`; hasil status mencakup subject/issuer, tanggal, chain, pasangan, dan warning. |
+| `aghnet_local` | — | Kasus tetap untuk gateway stub, broadcast, port TCP/UDP loopback, address-in-use, serialisasi interface, fake interface IPv4/IPv6, hostname, IPMut, dan filter comment. |
+| `hosts_local` | — | Kasus tetap `fstest.MapFS` untuk konstruksi, pola file/direktori yang terlihat lewat snapshot, watcher error, serta refresh dari event lokal. |
 
 `section` menerima `configmgr`, `clients`, `dhcp`, `dns`, `filtering`, `filter`, `http`, `doh`, `log`, `os`, `querylog`, `statistics`, `tls`, dan `users`. `TestDirectMigrationsTo35` memakai fixture `v1..v35`: `v1/input.yml` adalah schema 0, dan `v35/input.yml` adalah schema 34. Setiap migrasi langsung ke schema 35 dibandingkan dengan hasil migrasi bertahap dari input yang sama. Perbandingan YAML mengabaikan salt bcrypt acak hanya setelah memverifikasi kedua hash terhadap password fixture `testpassword`.
 
@@ -81,6 +83,7 @@ Bandingkan YAML hasil migrasi sebagai struktur, termasuk tipe, nilai, dan daftar
 ## Bukti yang belum tersedia
 
 - `home.configFilePath` bersifat unexported dan oracle tidak dapat memanggilnya melalui API `home` yang diekspor. Jangan menyalin implementasinya ke oracle; test path ini tetap belum punya kasus oracle.
-- Test interface, gateway/broadcast, hosts container, dan address mutation `aghnet` tercatat satu per satu di GO-TEST-MAP dan belum punya operasi oracle deterministik.
+- `TestInterfaceByIP` bergantung pada `net.Interfaces` dan `Interface.Addrs`, tanpa seam injeksi Go; `TestCollectAllIfacesAddrs` hanya bisa menyuntik `netInterfaceAddrs` dari package internal; dan Linux `TestHasStaticIP` hanya bisa mengganti `rootDirFS` dari package internal. Kasus tersebut tetap tidak punya oracle fixture deterministik pada batas edit ini.
+- `TestHostsContainer_PathsToPatterns` memakai `pathsToPatterns` yang unexported. `hosts_local` menguji dampak keenam pola pada data `MapFS` lewat API publik `NewHostsContainer`, tetapi tidak mengklaim keluaran string internal seperti `dir/*` sebagai nilai oracle langsung.
 - Test API HTTP di `internal/home` adalah scope 12; test package tetap dijalankan, tetapi tidak dihitung sebagai parity scope 4.
 - Bukti ini hanya Go oracle. Belum ada crate Rust config pada worktree ini, sehingga belum membuktikan Rust parity, cross-read/write config atau `sessions.db`, fuzz, atau cross-platform behavior.
