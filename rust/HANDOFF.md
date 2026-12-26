@@ -10,7 +10,7 @@ Pembaruan 2026-12-26 malam: Scope 1 selesai dan sudah di `rust-rewrite`. Berjala
 
 Catatan terbuka:
 - Satu kali `location_local_tz_env` gagal di run penuh; tidak muncul lagi dalam 23 run. Dugaan (belum terbukti): proses anak membangun oracle menimpa biner induk. Path sudah dibuat unik per proses.
-- **Butuh keputusan pengguna:** `agh-os` membuang baris log (dihitung dan dilaporkan) bila antrean 1 MiB penuh dan penulisnya task tokio; Go hanya menahan goroutine. Ini beda yang bisa terlihat pengguna (`PROMPT.md` bagian 11). Baris level Error tetap ditulis langsung.
+- Diputuskan 2026-12-26 (ADR-020): `agh-os` tidak membuang baris log; penulisnya menunggu lewat `block_in_place`. Jangan memanggil logger di dalam `LocalSet` tokio.
 - `agh-json` butuh Go atau `GOROOT` saat build (`build.rs` menanam zoneinfo Go).
 
 Pembaruan 2026-12-26: Tahap A lolos verifikasi penuh (Go lawan Go 0 beda di 12 skenario; `agh-mut` pada `default` gagal dengan 238 beda). Uji `agh-mut` butuh sekitar 60 detik, jadi jangan dibatasi 55 detik. Tiga agen sedang menyelesaikan Scope 1.
