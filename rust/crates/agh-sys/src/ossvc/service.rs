@@ -103,8 +103,12 @@ impl InitService {
         }
     }
 
+    /// Runs a command whose output isn't needed.
     async fn run(&self, path: &str, args: &[&str]) -> Result<(), Error> {
-        self.output(path, args).await.err.map_or(Ok(()), Err)
+        let cmd = Command::new(path, args.iter().copied());
+        let done = self.host.runner.run_to_exit(&cmd).await;
+
+        done.result.map_err(|err| command_error(path, err))
     }
 
     fn unit_name(&self) -> String {

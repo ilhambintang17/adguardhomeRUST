@@ -17,6 +17,7 @@ name = "agh-json"
 version = "0.108.0"
 dependencies = [
  "agh-base",
+ "jiff",
 ]
 
 [[package]]

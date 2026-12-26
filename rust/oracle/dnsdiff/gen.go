@@ -32,7 +32,27 @@ var qtypes = []uint16{
 	dns.TypeA, dns.TypeA, dns.TypeA, dns.TypeA, dns.TypeA, dns.TypeAAAA, dns.TypeAAAA, dns.TypeAAAA,
 	dns.TypeHTTPS, dns.TypeHTTPS, dns.TypeTXT, dns.TypeMX, dns.TypeCNAME, dns.TypeSVCB, dns.TypeSRV,
 	dns.TypePTR, dns.TypeNS, dns.TypeSOA, dns.TypeCAA, dns.TypeDS, dns.TypeNAPTR, 65280, dns.TypeANY,
-	dns.TypeAXFR, dns.TypeIXFR, dns.TypeOPT,
+	dns.TypeAXFR, dns.TypeIXFR, dns.TypeOPT, dns.TypeTLSA, dns.TypeSSHFP, dns.TypeDNSKEY, dns.TypeNSEC,
+	dns.TypeNSEC3PARAM, dns.TypeHINFO, dns.TypeLOC, dns.TypeURI, dns.TypeDNAME, dns.TypeCERT, dns.TypeRP,
+	dns.TypeSPF, dns.TypeEUI48, dns.TypeOPENPGPKEY,
+}
+
+// adverseKinds are the names that make the stub misbehave, see [misbehave].
+var adverseKinds = strings.Fields("drop slow slow slow close badid badq noq query garbage short tcponly tcponly")
+
+// overlapWords build the names that many rules of lists 4 and 5 match.
+var (
+	overlapWords = strings.Fields("ads track cdn img ad stat x pix ads.com ov metric")
+	overlapTails = strings.Fields("ov.test ads.ov.test cdn.ov.test")
+)
+
+// qtype returns a random type.  Address types are about half of all.
+func qtype(r *rand.Rand) uint16 {
+	if r.IntN(4) == 0 {
+		return dns.TypeA
+	}
+
+	return qtypes[r.IntN(len(qtypes))]
 }
 
 func randCase(r *rand.Rand, s string) string {
@@ -48,7 +68,7 @@ func randCase(r *rand.Rand, s string) string {
 
 // genQuery returns one random packet.  names is the size of the random name
 // pool, which controls the cache hit rate.
-func genQuery(r *rand.Rand, names int) (raw []byte) {
+func genQuery(r *rand.Rand, names int, opts *options) (raw []byte) {
 	m := new(dns.Msg)
 	m.Id = uint16(r.Uint32())
 	m.RecursionDesired = r.IntN(20) != 0
@@ -56,13 +76,24 @@ func genQuery(r *rand.Rand, names int) (raw []byte) {
 	m.AuthenticatedData = r.IntN(15) == 0
 
 	var name string
-	switch r.IntN(10) {
+	switch r.IntN(12) {
+	case 10, 11:
+		name = overlapTails[r.IntN(len(overlapTails))]
+		for range r.IntN(3) {
+			name = overlapWords[r.IntN(len(overlapWords))] + "." + name
+		}
 	case 0, 1, 2, 3:
 		name = fixed[r.IntN(len(fixed))]
 	case 4:
 		name = fmt.Sprintf("ad%d.list.test", r.IntN(names))
 	default:
 		name = fmt.Sprintf("%s%d.example", kinds[r.IntN(len(kinds))], r.IntN(names))
+	}
+	if l := opts.Suffixes; len(l) > 0 && r.IntN(2) == 0 {
+		name = fmt.Sprintf("%s%d.%s", kinds[r.IntN(len(kinds))], r.IntN(names), l[r.IntN(len(l))])
+	}
+	if opts.Adverse && r.IntN(12) == 0 {
+		name = fmt.Sprintf("%s%d.example", adverseKinds[r.IntN(len(adverseKinds))], r.IntN(names))
 	}
 	if r.IntN(300) == 0 {
 		name = dropped[r.IntN(len(dropped))]
@@ -72,7 +103,7 @@ func genQuery(r *rand.Rand, names int) (raw []byte) {
 		name = randCase(r, name)
 	}
 
-	q := dns.Question{Name: name, Qtype: qtypes[r.IntN(len(qtypes))], Qclass: dns.ClassINET}
+	q := dns.Question{Name: name, Qtype: qtype(r), Qclass: dns.ClassINET}
 	if strings.HasSuffix(strings.ToLower(name), ".arpa.") && r.IntN(4) != 0 {
 		q.Qtype = dns.TypePTR
 	}
@@ -151,4 +182,13 @@ func mutate(r *rand.Rand, raw []byte) (res []byte) {
 	}
 
 	return res
+}
+
+// question packs a plain query.
+func question(r *rand.Rand, host string, typ uint16) (raw []byte) {
+	m := new(dns.Msg)
+	m.SetQuestion(dns.Fqdn(host), typ)
+	m.Id = uint16(r.Uint32())
+
+	return must(m.Pack())
 }

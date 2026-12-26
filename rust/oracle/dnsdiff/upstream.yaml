@@ -1,0 +1,10 @@
+# The Go server that plays the encrypted upstream in the encrypted scenario.
+schema_version: 35
+http: {address: "127.0.0.1:{{WEB}}", session_ttl: 720h}
+users: []
+querylog: {enabled: false}
+statistics: {enabled: false, interval: 24h}
+clients: {runtime_sources: {whois: false, arp: false, rdns: false, dhcp: false, hosts: false}, persistent: []}
+dns: {bind_hosts: ["127.0.0.1"], port: {{DNS}}, bootstrap_dns: ["127.0.0.1:{{STUB2}}"], ratelimit: 0, cache_enabled: false, serve_plain_dns: true, serve_http3: true, pending_requests: {enabled: false}, use_private_ptr_resolvers: false, upstream_dns: ["127.0.0.1:{{STUB2}}"], refuse_any: false}
+filtering: {protection_enabled: false, filtering_enabled: false}
+tls: {enabled: true, server_name: dns.example.com, port_https: {{HTTPS}}, port_dns_over_tls: {{DOT}}, port_dns_over_quic: {{DOT}}, port_dnscrypt: {{DC}}, dnscrypt_config_file: "{{HERE}}/dnscrypt.yaml", certificate_path: "{{HERE}}/../../app-inputs/cert.pem", private_key_path: "{{HERE}}/../../app-inputs/key.pem"}

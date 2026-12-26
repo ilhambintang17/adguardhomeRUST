@@ -1,8 +1,9 @@
 use agh_base::Error;
 use agh_base::idna::{self, Converted};
+use agh_base::netip::Addr;
 use agh_base::netutil::{self, AddrFamily, HostPort, Mac};
 
-use super::netip::{addr, limit_long_zones, random_text, random_valid};
+use super::netip::{addr, random_text, random_valid};
 use super::{arg, int, join, outcome};
 use crate::common::{Args, Op, Outcome, Rng};
 
@@ -306,7 +307,6 @@ pub fn ops() -> Vec<Op> {
                     }
                     _ => {}
                 }
-                limit_long_zones(&mut s);
 
                 vec![s]
             },
@@ -388,7 +388,7 @@ pub fn ops() -> Vec<Op> {
                     String::into_bytes,
                 )
             },
-            random: |r| vec![arg(random_valid(r).without_zone())],
+            random: |r| vec![random_valid(r).without_zone().to_bytes().to_vec()],
         },
         Op {
             name: "networks",
@@ -396,23 +396,63 @@ pub fn ops() -> Vec<Op> {
                 let ip = addr(&a[0]);
 
                 Ok(join!(
-                    netutil::is_locally_served(ip),
+                    netutil::is_locally_served(ip.clone()),
                     netutil::is_special_purpose(ip)
                 ))
             },
-            random: |r| vec![arg(random_valid(r))],
+            random: |r| vec![random_valid(r).to_bytes().to_vec()],
         },
         Op {
             name: "prefer",
             run: |a| {
-                let (a, b) = (addr(&a[0]), addr(&a[1]));
+                let parse = |s: &[u8]| Addr::from_text(s).unwrap();
+                let (a, b) = (parse(&a[0]), parse(&a[1]));
 
                 Ok(join!(
                     netutil::prefer_ipv4(&a, &b) as i32,
                     netutil::prefer_ipv6(&a, &b) as i32
                 ))
             },
-            random: |r| vec![arg(random_valid(r)), arg(random_valid(r))],
+            random: |r| {
+                let mut one = || {
+                    if r.chance(4) {
+                        vec![]
+                    } else {
+                        random_valid(r).to_bytes().to_vec()
+                    }
+                };
+
+                vec![one(), one()]
+            },
+        },
+        Op {
+            name: "sort_prefer",
+            run: |a| {
+                let mut v4: Vec<_> = a.iter().map(|s| Addr::from_text(s).unwrap()).collect();
+                let mut v6 = v4.clone();
+                netutil::sort_prefer_ipv4(&mut v4);
+                netutil::sort_prefer_ipv6(&mut v6);
+
+                let show = |addrs: &[Addr]| {
+                    let text: Vec<_> = addrs.iter().map(|a| a.to_bytes().to_vec()).collect();
+
+                    [b"[".as_slice(), &text.join(&b' '), b"]"].concat()
+                };
+
+                Ok([show(&v4), show(&v6)].join(&b'|'))
+            },
+            // Long enough for more than the insertion sort of both sides.
+            random: |r| {
+                (0..r.below(64))
+                    .map(|_| {
+                        if r.chance(2) {
+                            vec![]
+                        } else {
+                            random_valid(r).to_bytes().to_vec()
+                        }
+                    })
+                    .collect()
+            },
         },
         Op {
             name: "mac",

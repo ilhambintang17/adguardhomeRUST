@@ -70,7 +70,7 @@ impl Line<'_> {
             Format::GoDefault => self.append_go_default(&mut out, level, msg, attrs),
         }
 
-        self.shared.queue.push(&out);
+        self.shared.queue.push(&out, level >= Level::Error);
 
         if out.capacity() <= MAX_KEPT_BUFFER {
             BUFFER.set(out);
@@ -97,7 +97,7 @@ impl Line<'_> {
             );
 
             // The original writes this as a message of its own.
-            self.shared.queue.push(out);
+            self.shared.queue.push(out, false);
             out.clear();
         }
 

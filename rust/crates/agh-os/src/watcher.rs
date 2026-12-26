@@ -1,7 +1,9 @@
 //! Notifications about changed files.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::path::Path;
 use std::sync::Arc;
 
 use agh_base::quote::quote;
@@ -12,6 +14,7 @@ use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 use crate::errno::{SystemError, path_error};
+use crate::fs;
 use crate::log::{self, KEY_ERROR, Logger};
 
 /// The prefix of the errors of the [`OsWatcher`].
@@ -41,11 +44,14 @@ pub trait FsWatcher: Send + Sync {
 }
 
 /// The tracked files by the directory that contains them.  A tracked directory
-/// contains itself.  All paths are absolute.
-type Files = HashMap<PathBuf, HashSet<PathBuf>>;
+/// contains itself.  As in the original, the names are the strings that were
+/// added, and the names of events have to be equal to them byte by byte.
+type Files = HashMap<OsString, HashSet<OsString>>;
 
 /// The watcher that uses the operating system.
 pub struct OsWatcher {
+    /// Its lock is held during a whole change, so that the list of files and the
+    /// watches agree.  The handler of events must never take it.
     watcher: Mutex<Option<RecommendedWatcher>>,
     files: Arc<Mutex<Files>>,
     events: Mutex<Option<mpsc::Receiver<()>>>,
@@ -98,68 +104,77 @@ impl OsWatcher {
 
         // Watch the directory and not the file, since many programs replace
         // files instead of writing to them.
-        let path = absolute(path);
-        let dir = if meta.is_dir() { &path } else { parent(&path) };
-
-        // Don't hold the lock of the files while the watcher works: it may wait
-        // for the thread that runs the handler.
-        self.files
-            .lock()
-            .entry(dir.to_owned())
-            .or_default()
-            .insert(path.clone());
+        let name = path.as_os_str().to_owned();
+        let dir = if meta.is_dir() {
+            name.clone()
+        } else {
+            go_dir(&name)
+        };
 
         let mut watcher = self.watcher.lock();
+
+        // The handler of events takes this lock too, and the watcher may wait
+        // for its thread, so don't hold it any longer.
+        self.files
+            .lock()
+            .entry(dir.clone())
+            .or_default()
+            .insert(name);
+
         let watcher = watcher.as_mut().ok_or(ERR_CLOSED);
 
         watcher
             .map_err(Error::from)
             .and_then(|w| {
-                w.watch(dir, RecursiveMode::NonRecursive)
+                w.watch(Path::new(&go_clean(&dir)), RecursiveMode::NonRecursive)
                     .map_err(convert_error)
             })
-            .with_context(|| format!("adding {}", quote(dir.as_os_str().as_encoded_bytes())))
+            .with_context(|| format!("adding {}", quote(dir.as_encoded_bytes())))
     }
 
     fn remove_path(&self, path: &Path) -> Result<(), Error> {
-        let path = absolute(path);
+        let name = path.as_os_str();
+        let mut watcher = self.watcher.lock();
         let dir = {
             let mut files = self.files.lock();
-            let dir = if files.contains_key(&path) {
-                path.as_path()
+            let dir = if files.contains_key(name) {
+                name.to_owned()
             } else {
-                parent(&path)
+                go_dir(name)
             };
 
-            let Some(names) = files.get_mut(dir) else {
+            let Some(names) = files.get_mut(&dir) else {
                 return Ok(());
             };
 
-            if !names.remove(&path) || !names.is_empty() {
+            if !names.remove(name) || !names.is_empty() {
                 return Ok(());
             }
 
-            files.remove(dir);
+            files.remove(&dir);
 
             dir
         };
 
-        let mut watcher = self.watcher.lock();
         let Some(watcher) = watcher.as_mut() else {
             return Ok(());
         };
 
+        let watched = go_clean(&dir);
         watcher
-            .unwatch(dir)
+            .unwatch(Path::new(&watched))
             .map_err(|err| match err.kind {
                 notify::ErrorKind::WatchNotFound => {
-                    let text = format!("{ERR_NON_EXISTENT_WATCH}: {}", dir.display());
+                    let text = format!(
+                        "{ERR_NON_EXISTENT_WATCH}: {}",
+                        Path::new(&watched).display()
+                    );
 
                     Error::wrap(text, ERR_NON_EXISTENT_WATCH)
                 }
                 _ => convert_error(err),
             })
-            .with_context(|| format!("removing {}", quote(dir.as_os_str().as_encoded_bytes())))
+            .with_context(|| format!("removing {}", quote(dir.as_encoded_bytes())))
     }
 }
 
@@ -195,19 +210,35 @@ fn is_tracked(files: &Files, event: &Event) -> bool {
 
     is_change
         && event.paths.iter().any(|path| {
+            let name = event_name(path);
+
             files
-                .get(path)
-                .or_else(|| files.get(parent(path)))
-                .is_some_and(|names| names.contains(path))
+                .get(&name)
+                .or_else(|| files.get(&go_dir(&name)))
+                .is_some_and(|names| names.contains(&name))
         })
 }
 
-fn absolute(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
+/// Returns the name that the original has for the path of an event: the watched
+/// directory, a slash, and the name of the file, also if the directory is `/`.
+fn event_name(path: &Path) -> OsString {
+    match (path.parent(), path.file_name()) {
+        (Some(dir), Some(file)) if dir == Path::new("/") => {
+            let mut name = OsString::from("//");
+            name.push(file);
+
+            name
+        }
+        _ => path.as_os_str().to_owned(),
+    }
 }
 
-fn parent(path: &Path) -> &Path {
-    path.parent().unwrap_or(path)
+fn go_clean(path: &OsStr) -> OsString {
+    OsString::from_vec(fs::clean(path.as_bytes()))
+}
+
+fn go_dir(path: &OsStr) -> OsString {
+    OsString::from_vec(fs::dir(path.as_bytes()))
 }
 
 fn convert_error(err: notify::Error) -> Error {

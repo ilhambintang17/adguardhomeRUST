@@ -11,6 +11,9 @@ use agh_os::log::{
     Attr, Config, Format, Level, Logger, Output, RotatingFile, RotationConfig, Syslog, Timestamps,
     Value,
 };
+use flate2::Crc;
+use flate2::read::GzDecoder;
+use std::io::Read as _;
 
 use super::{TempDir, fixed_only, int, ok, text};
 use crate::common::{Args, Op, Outcome, Rng};
@@ -302,11 +305,10 @@ fn rotate(a: &[Vec<u8>]) -> Outcome {
         .map(|e| {
             let meta = e.metadata().unwrap();
             let name = e.file_name().into_string().unwrap();
-            // Another compressor makes files of another size.
-            let size = if name.ends_with(".gz") { 0 } else { meta.len() };
+            let content = content_sum(&e.path());
 
             format!(
-                "{} {} {size}",
+                "{} {} {content}",
                 hide_time(&name),
                 super::files::show_mode(meta.mode())
             )
@@ -314,6 +316,26 @@ fn rotate(a: &[Vec<u8>]) -> Outcome {
         .collect();
 
     ok(lines.join("\n"))
+}
+
+/// Returns the length and the checksum of the data in a file, after
+/// decompression.  Compressed files of another compressor differ, their data
+/// must not.
+fn content_sum(path: &std::path::Path) -> String {
+    let mut data = std::fs::read(path).unwrap();
+    if path.extension().is_some_and(|ext| ext == "gz") {
+        let mut plain = Vec::new();
+        if GzDecoder::new(&*data).read_to_end(&mut plain).is_err() {
+            return "not gzip".to_owned();
+        }
+
+        data = plain;
+    }
+
+    let mut crc = Crc::new();
+    crc.update(&data);
+
+    format!("{} {:08x}", data.len(), crc.sum())
 }
 
 /// Replaces the time in the name of a file from this run.
@@ -327,7 +349,7 @@ fn hide_time(name: &str) -> String {
 }
 
 fn syslog_op(a: &[Vec<u8>]) -> Outcome {
-    let dir = TempDir::new();
+    let dir = TempDir::short();
     let sock_path = dir.0.join("log.sock");
     let sock = UnixDatagram::bind(&sock_path).unwrap();
     sock.set_read_timeout(Some(StdDuration::from_secs(1)))

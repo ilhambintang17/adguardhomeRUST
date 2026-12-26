@@ -74,13 +74,14 @@ impl Manager<LinuxSystem> {
         .await
         .context("getting pid from file")?;
 
-        send_hup(pid).context(format_args!("sending sighup to process with pid {pid}"))
+        send_hup(&*self.system.host().send_hup, pid)
+            .context(format_args!("sending sighup to process with pid {pid}"))
     }
 }
 
 /// Sends `SIGHUP` like Go's `os.Process.Signal`, also with its handling of
 /// numbers that are no process.
-fn send_hup(pid: i64) -> Result<(), Error> {
+fn send_hup(send: &(dyn Fn(i32) -> io::Result<()> + Send + Sync), pid: i64) -> Result<(), Error> {
     match pid {
         -1 => return Err(Error::msg("os: process already released")),
         0 => return Err(Error::msg("os: process not initialized")),
@@ -88,12 +89,11 @@ fn send_hup(pid: i64) -> Result<(), Error> {
     }
 
     // The kernel takes the low 32 bits.
-    let target = nix::unistd::Pid::from_raw(pid as i32);
-    nix::sys::signal::kill(target, nix::sys::signal::Signal::SIGHUP).map_err(|err| {
-        if err == nix::errno::Errno::ESRCH {
+    send(pid as i32).map_err(|err| {
+        if err.raw_os_error() == Some(nix::libc::ESRCH) {
             Error::msg("os: process already finished")
         } else {
-            Error::msg(format!("{}", ErrnoText(&io::Error::from(err))))
+            Error::msg(format!("{}", ErrnoText(&err)))
         }
     })
 }

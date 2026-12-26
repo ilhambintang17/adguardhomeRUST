@@ -29,10 +29,23 @@
 //! # Writing
 //!
 //! A separate thread writes the lines, so a slow disk or terminal doesn't stop
-//! the async runtime.  No line is dropped for being late: when
-//! [`MAX_QUEUED`] bytes are waiting, logging waits for the thread.  Dropping the
-//! last clone of a logger writes everything out.  [`std::process::exit`] drops
-//! nothing, so call [`Logger::exit`] instead.
+//! the async runtime.  The original writes each line before it goes on, and only
+//! the goroutine that logs waits for a blocked output.  No line is dropped here
+//! either:
+//!
+//! - A message of [`Level::Error`] is written before the call returns.  In a
+//!   runtime the call waits for at most 100 ms.
+//! - When [`MAX_QUEUED`] bytes are waiting, logging waits.  In a multi-thread
+//!   runtime the other tasks of the worker move to another thread.  A
+//!   current-thread runtime doesn't wait, and the queue grows.
+//! - Don't log inside a `LocalSet` of tokio, which can't move its tasks and
+//!   panics when it has to wait.
+//! - Messages below [`Level::Error`] that are still queued are lost if the
+//!   process is killed, aborts, or runs out of memory.
+//!
+//! The program must hold a [`FlushGuard`], which writes the queue out at the end
+//! of `main` and on a panic, even if some task still has a clone of the logger.
+//! [`std::process::exit`] runs no destructors, so call [`Logger::exit`] instead.
 
 mod format;
 mod rotate;
@@ -42,7 +55,7 @@ mod writer;
 mod zone;
 
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 pub use rotate::{RotatingFile, RotationConfig};
 pub use syslog::Syslog;
@@ -56,7 +69,7 @@ pub use crate::{
 };
 
 use format::{Line, LoggerAttrs};
-use writer::Queue;
+use writer::{EXIT_WAIT, Queue};
 
 /// The key of the attribute with an error.
 pub const KEY_ERROR: &str = "err";
@@ -327,16 +340,58 @@ impl Logger {
     /// Waits until everything that has been logged is written.
     pub fn flush(&self) {
         if let Some(inner) = &self.inner {
-            inner.shared.queue.flush();
+            inner.shared.queue.flush(None);
         }
     }
 
-    /// Writes out the log and exits the process.
+    /// Returns a guard that writes the queue out when it is dropped, and also
+    /// installs a panic hook that does the same.  `main` should hold it.
+    pub fn flush_guard(&self) -> FlushGuard {
+        let shared = self.inner.as_ref().map(|inner| Arc::clone(&inner.shared));
+        if let Some(shared) = &shared {
+            flush_on_panic(Arc::downgrade(shared));
+        }
+
+        FlushGuard(shared)
+    }
+
+    /// Writes out the log and exits the process.  Doesn't wait for an output
+    /// that is blocked for more than five seconds.
     pub fn exit(&self, code: crate::exec::ExitCode) -> ! {
-        self.flush();
+        if let Some(inner) = &self.inner {
+            inner.shared.queue.flush(Some(EXIT_WAIT));
+        }
 
         std::process::exit(code)
     }
+}
+
+/// Writes the queue of a logger out when it is dropped, see
+/// [`Logger::flush_guard`].
+#[must_use]
+pub struct FlushGuard(Option<Arc<Shared>>);
+
+impl Drop for FlushGuard {
+    fn drop(&mut self) {
+        if let Some(shared) = &self.0 {
+            shared.queue.flush(Some(EXIT_WAIT));
+        }
+    }
+}
+
+/// Writes the queue out before the panic is reported.
+fn flush_on_panic(shared: Weak<Shared>) {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // The writing thread can't wait for itself.
+        if std::thread::current().name() != Some(writer::THREAD_NAME)
+            && let Some(shared) = shared.upgrade()
+        {
+            shared.queue.flush(Some(EXIT_WAIT));
+        }
+
+        previous(info);
+    }));
 }
 
 /// Writes a message with the given level.  See the [module](self)

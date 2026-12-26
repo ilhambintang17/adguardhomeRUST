@@ -119,9 +119,9 @@ mod tests {
 
     use super::*;
 
-    /// A new path for a socket in the temporary directory.
+    /// A new path for a socket.  Its length is limited, so `TMPDIR` is not used.
     fn socket_path(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("agh-os-{name}-{}", std::process::id()));
+        let path = PathBuf::from(format!("/tmp/agh-os-{name}-{}", std::process::id()));
         let _ = std::fs::remove_file(&path);
 
         path

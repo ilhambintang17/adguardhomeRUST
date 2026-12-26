@@ -71,7 +71,7 @@ impl<E: Exchanger> Rdns<E> {
         }
 
         let old_host = old.map(|item| item.host).unwrap_or_default();
-        let (host, ttl, err) = self.conf.exchanger.exchange(ip).await;
+        let (host, ttl, err) = self.conf.exchanger.exchange(ip.clone()).await;
         if let Some(err) = err {
             log::debug!(self.conf.logger, "resolving", "ip" => %ip, KEY_ERROR => %err);
         }

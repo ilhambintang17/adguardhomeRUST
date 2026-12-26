@@ -27,7 +27,7 @@ use agh_base::{Error, ResultExt as _, Sentinel};
 use agh_os::errno::PathError;
 use agh_os::exec::{Command, CommandRunner, Finished, RunFuture, SystemRunner};
 use agh_os::log::{Config, Level, Logger, Output, Timestamps};
-use agh_sys::ossvc::{Action, Host, Manager, ServiceConfig};
+use agh_sys::ossvc::{Action, Host, HostRunner, Manager, ServiceConfig};
 use common::{Args, Op, Oracle, Outcome, Rng};
 
 #[derive(Clone, Default)]
@@ -52,6 +52,18 @@ struct FakeSystem {
 
 impl CommandRunner for FakeSystem {
     fn run<'a>(&'a self, cmd: &'a Command) -> RunFuture<'a> {
+        self.start(cmd, false)
+    }
+}
+
+impl HostRunner for FakeSystem {
+    fn run_to_exit<'a>(&'a self, cmd: &'a Command) -> RunFuture<'a> {
+        self.start(cmd, true)
+    }
+}
+
+impl FakeSystem {
+    fn start<'a>(&'a self, cmd: &'a Command, to_exit: bool) -> RunFuture<'a> {
         let file = if cmd.path.starts_with('/') {
             self.root.join(&cmd.path[1..])
         } else {
@@ -89,7 +101,11 @@ impl CommandRunner for FakeSystem {
         real.path = file.into_os_string().into_string().unwrap();
 
         Box::pin(async move {
-            let done = SystemRunner.run(&real).await;
+            let done = if to_exit {
+                SystemRunner.run_to_exit(&real).await
+            } else {
+                SystemRunner.run(&real).await
+            };
             // `$0` of a script has the root in it.
             let unroot = |out: Vec<u8>| {
                 String::from_utf8_lossy(&out)
@@ -226,6 +242,8 @@ fn svc(a: &[Vec<u8>], oracle: &Path) -> Outcome {
         root: root.clone(),
         search_path: root.join("run/fakebin").into_os_string(),
         runner: Arc::new(FakeSystem { root: root.clone() }),
+        // No scenario reloads.
+        send_hup: Arc::new(|pid| panic!("SIGHUP to {pid}")),
     };
 
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -570,15 +588,25 @@ fn random_svc(rng: &mut Rng) -> Option<Args> {
 
 #[test]
 fn services_same_as_go() {
+    if std::env::var_os("AGH_SKIP_NAMESPACE_TESTS").is_some() {
+        // Printed past the capture of the test output.
+        writeln!(
+            io::stderr(),
+            "SKIPPED services_same_as_go: AGH_SKIP_NAMESPACE_TESTS is set"
+        )
+        .unwrap();
+
+        return;
+    }
+
     let isolated = Process::new("rootlesskit")
         .args(["unshare", "-nm", "true"])
         .status()
         .is_ok_and(|s| s.success());
-    if !isolated {
-        println!("SKIPPED: rootlesskit unshare -nm does not work here");
-
-        return;
-    }
+    assert!(
+        isolated,
+        "rootlesskit unshare -nm does not work here; set AGH_SKIP_NAMESPACE_TESTS=1 to skip"
+    );
 
     let ops = [Op {
         name: "svc",

@@ -53,6 +53,38 @@ pub fn write_file(path: impl AsRef<Path>, data: &[u8], perm: u32) -> Result<(), 
     file.write_all(data).map_err(path_error("write", path))
 }
 
+/// Returns the shortest path that means the same, `filepath.Clean`.
+pub fn clean(path: &[u8]) -> Vec<u8> {
+    let is_rooted = path.first() == Some(&b'/');
+    let mut parts: Vec<&[u8]> = Vec::new();
+    for part in path.split(|&b| b == b'/') {
+        match part {
+            b"" | b"." => {}
+            b".." if parts.last().is_some_and(|&p| p != b"..") => {
+                parts.pop();
+            }
+            // Nothing is above the root.
+            b".." if is_rooted => {}
+            _ => parts.push(part),
+        }
+    }
+
+    let mut res = if is_rooted { vec![b'/'] } else { Vec::new() };
+    res.extend(parts.join(&b'/'));
+    if res.is_empty() {
+        res.push(b'.');
+    }
+
+    res
+}
+
+/// Returns all but the last element of the path, cleaned, `filepath.Dir`.
+pub fn dir(path: &[u8]) -> Vec<u8> {
+    let end = path.iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1);
+
+    clean(&path[..end])
+}
+
 /// What [`walk_files`] does after a file.
 pub enum Walk {
     /// Go on, also with the files that match these patterns.

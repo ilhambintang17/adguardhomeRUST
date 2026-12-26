@@ -7,7 +7,7 @@ mod service;
 mod system;
 mod templates;
 
-pub use host::Host;
+pub use host::{Host, HostRunner, SendHup};
 pub use manager::{Action, Manager, reload_pid};
 pub use service::{
     ERR_NOT_INSTALLED, InitService, LinuxService, Service, ServiceConfig, SystemdService,

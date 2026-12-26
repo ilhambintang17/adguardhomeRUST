@@ -156,7 +156,7 @@ fn temp_dir(path: &Path) -> PathBuf {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
     };
-    let system = std::env::temp_dir();
+    let system = or_tmp(std::env::temp_dir());
 
     let Ok((_, src)) = create_temp(&system, path, 0o600) else {
         return fallback.to_owned();
@@ -178,6 +178,15 @@ fn temp_dir(path: &Path) -> PathBuf {
         let _ = fs::remove_file(&src);
 
         fallback.to_owned()
+    }
+}
+
+/// Returns `/tmp` for an empty directory, which is what an empty `TMPDIR` gives.
+fn or_tmp(dir: PathBuf) -> PathBuf {
+    if dir.as_os_str().is_empty() {
+        PathBuf::from("/tmp")
+    } else {
+        dir
     }
 }
 
@@ -205,5 +214,17 @@ fn create_temp(dir: &Path, path: &Path, perm: u32) -> Result<(File, PathBuf), Er
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists && attempt <= MAX_ATTEMPTS => {}
             Err(err) => return Err(PathError::new("open", temp_path, err).into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `os.TempDir` of Go doesn't take an empty `TMPDIR` as a directory.
+    #[test]
+    fn empty_tmpdir() {
+        assert_eq!(or_tmp(PathBuf::new()), Path::new("/tmp"));
+        assert_eq!(or_tmp(PathBuf::from("/var/tmp")), Path::new("/var/tmp"));
     }
 }
