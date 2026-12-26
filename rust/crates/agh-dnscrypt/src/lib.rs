@@ -8,7 +8,7 @@ mod server;
 mod stamp;
 
 pub use agh_base::Error;
-pub use certificate::{Certificate, Construction, ResolverConfig};
+pub use certificate::{Certificate, Construction, ResolverConfig, hex_decode_key, hex_encode_key};
 pub use client::Client;
 pub use server::{Resolver, RunningServer};
 pub use stamp::{Stamp, StampProtocol};

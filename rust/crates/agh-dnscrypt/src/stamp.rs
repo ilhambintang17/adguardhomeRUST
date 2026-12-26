@@ -2,7 +2,9 @@ use std::{borrow::Cow, net::IpAddr};
 
 use base64::{
     Engine as _, alphabet,
-    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::URL_SAFE_NO_PAD},
+    engine::{
+        DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::URL_SAFE_NO_PAD,
+    },
 };
 
 use crate::Error;
@@ -53,9 +55,9 @@ impl Stamp {
     /// Parses an `sdns://` address and applies its protocol's default port.
     pub fn decode(stamp: &str) -> Result<Self, Error> {
         use StampProtocol::{DnsCrypt, Doh, Doq, Dot, Plain};
-        let input = stamp.strip_prefix(PREFIX).ok_or_else(|| {
-            Error::msg("stamps are expected to start with sdns://")
-        })?;
+        let input = stamp
+            .strip_prefix(PREFIX)
+            .ok_or_else(|| Error::msg("stamps are expected to start with sdns://"))?;
         let wire = decode_base64(input)?;
         let (protocol, minimum) = match wire.first() {
             None => return Err(Error::msg("stamp is too short")),
@@ -77,11 +79,16 @@ impl Stamp {
         let mut body = &wire[9..];
         let mut address = field(&mut body, 0xff)?.to_vec();
         let mut stamp = Self {
-            protocol, properties, address: Vec::new(), provider: Vec::new(),
-            public_key: Vec::new(), hashes: Vec::new(), path: Vec::new(),
+            protocol,
+            properties,
+            address: Vec::new(),
+            provider: Vec::new(),
+            public_key: Vec::new(),
+            hashes: Vec::new(),
+            path: Vec::new(),
         };
         match protocol {
-            Plain => {},
+            Plain => {}
             DnsCrypt => {
                 stamp.public_key = field(&mut body, 0xff)?.to_vec();
                 stamp.provider = field(&mut body, 0xff)?.to_vec();
@@ -107,7 +114,10 @@ impl Stamp {
             return Err(Error::msg("invalid stamp (garbage after end)"));
         }
         if std::str::from_utf8(&address).is_ok_and(|s| {
-            s.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().is_ok()
+            s.trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<IpAddr>()
+                .is_ok()
         }) {
             address.extend_from_slice(protocol.port_suffix().as_bytes());
         }
@@ -121,10 +131,13 @@ impl Stamp {
         use StampProtocol::{DnsCrypt, Doh, Doq, Dot, Plain};
         let mut wire = vec![self.protocol as u8];
         wire.extend_from_slice(&self.properties.to_le_bytes());
-        let address = self.address.strip_suffix(self.protocol.port_suffix().as_bytes()).unwrap_or(&self.address);
+        let address = self
+            .address
+            .strip_suffix(self.protocol.port_suffix().as_bytes())
+            .unwrap_or(&self.address);
         put_field(&mut wire, address, 0);
         match self.protocol {
-            Plain => {},
+            Plain => {}
             DnsCrypt => {
                 put_field(&mut wire, &self.public_key, 0);
                 put_field(&mut wire, &self.provider, 0);
@@ -157,7 +170,9 @@ fn invalid() -> Error {
 
 fn field<'a>(body: &mut &'a [u8], mask: u8) -> Result<&'a [u8], Error> {
     let (&size, rest) = body.split_first().ok_or_else(invalid)?;
-    let (value, tail) = rest.split_at_checked(usize::from(size & mask)).ok_or_else(invalid)?;
+    let (value, tail) = rest
+        .split_at_checked(usize::from(size & mask))
+        .ok_or_else(invalid)?;
     *body = tail;
     Ok(value)
 }
@@ -175,7 +190,7 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, Error> {
     for (i, b) in input.bytes().enumerate() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' => valid += 1,
-            b'\r' | b'\n' => {},
+            b'\r' | b'\n' => {}
             _ => return Err(corrupt(i)),
         }
     }
@@ -187,5 +202,7 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, Error> {
     } else {
         Cow::Owned(input.replace(['\r', '\n'], ""))
     };
-    DECODER.decode(input.as_bytes()).map_err(|_| corrupt(input.len()))
+    DECODER
+        .decode(input.as_bytes())
+        .map_err(|_| corrupt(input.len()))
 }
