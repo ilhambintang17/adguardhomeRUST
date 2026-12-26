@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AdguardTeam/AdGuardHome/internal/dhcpd"
 	"github.com/AdguardTeam/AdGuardHome/internal/dhcpsvc"
 	"github.com/AdguardTeam/golibs/testutil/faketime"
 	"github.com/gopacket/gopacket"
@@ -23,6 +24,43 @@ const (
 	frameServerMAC = "00:00:5e:00:53:ff"
 	frameReadWait  = 100 * time.Millisecond
 )
+
+type frameV4Option struct {
+	Code   layers.DHCPOpt `json:"code"`
+	Data   []byte         `json:"data"`
+	Length *uint8         `json:"length,omitempty"`
+}
+
+type frameV6Option struct {
+	Code   layers.DHCPv6Opt `json:"code"`
+	Data   []byte           `json:"data"`
+	Length *uint16          `json:"length,omitempty"`
+}
+
+type frameValidationConfig struct {
+	Enabled                 bool                 `json:"enabled"`
+	Clock                   bool                 `json:"clock"`
+	GatewayIP               string               `json:"gateway_ip"`
+	SubnetMask              string               `json:"subnet_mask"`
+	RangeStart              string               `json:"range_start"`
+	RangeEnd                string               `json:"range_end"`
+	SubnetPrefix            string               `json:"subnet_prefix"`
+	LeaseDurationSeconds    int64                `json:"lease_duration_seconds"`
+	ReadTimeoutMilliseconds int64                `json:"read_timeout_milliseconds"`
+	Options4                []frameV4Option      `json:"options4"`
+	Options6                []frameV6Option      `json:"options6"`
+	LocalDomainName         string               `json:"local_domain_name"`
+	InterfaceName           string               `json:"interface_name"`
+	Interfaces              []frameValidateIface `json:"interfaces"`
+	Missing                 []string             `json:"missing"`
+}
+
+type frameValidateIface struct {
+	Name    string                 `json:"name"`
+	Present bool                   `json:"present"`
+	V4      *frameValidationConfig `json:"v4"`
+	V6      *frameValidationConfig `json:"v6"`
+}
 
 type frameResult struct {
 	Responses [][]byte         `json:"responses"`
@@ -137,6 +175,7 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 				RangeEnd:      netip.MustParseAddr("192.0.2.200"),
 				LeaseDuration: 24 * time.Hour,
 				ReadTimeout:   frameReadWait,
+				Options:       frameOptions4(req.V4Options),
 			},
 			IPv6: &dhcpsvc.IPv6Config{Enabled: false},
 		}
@@ -152,6 +191,7 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 				RangeEnd:      netip.MustParseAddr("2001:db8::1ff"),
 				LeaseDuration: 24 * time.Hour,
 				ReadTimeout:   frameReadWait,
+				Options:       frameOptions6(req.V6Options),
 			},
 		}
 	default:
@@ -176,6 +216,11 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	if len(req.InitialLeases) > 0 {
+		if err = db.Store(ctx, req.InitialLeases); err != nil {
+			return result, fmt.Errorf("storing initial leases: %w", err)
+		}
+	}
 	srv, err := dhcpsvc.New(ctx, &dhcpsvc.Config{
 		Logger:               logger,
 		Enabled:              true,
@@ -200,6 +245,15 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 	result.Responses = make([][]byte, 0, len(frames))
 	for i, frame := range frames {
 		manager.dev.in <- frame
+		if i < len(req.NoResponse) && req.NoResponse[i] {
+			select {
+			case response := <-manager.dev.out:
+				result.Responses = append(result.Responses, response)
+			case <-time.After(frameReadWait * 2):
+				result.Responses = append(result.Responses, nil)
+			}
+			continue
+		}
 		select {
 		case response := <-manager.dev.out:
 			result.Responses = append(result.Responses, response)
@@ -219,6 +273,169 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 	}
 
 	return result, err
+}
+
+func frameOptions4(options []frameV4Option) (result layers.DHCPOptions) {
+	for _, option := range options {
+		opt := layers.NewDHCPOption(option.Code, option.Data)
+		if option.Length != nil {
+			opt.Length = *option.Length
+		}
+		result = append(result, opt)
+	}
+
+	return result
+}
+
+func frameOptions6(options []frameV6Option) (result layers.DHCPv6Options) {
+	for _, option := range options {
+		opt := layers.NewDHCPv6Option(option.Code, option.Data)
+		if option.Length != nil {
+			opt.Length = *option.Length
+		}
+		result = append(result, opt)
+	}
+
+	return result
+}
+
+func validateFrameConfig(op string, input *frameValidationConfig) (any, error) {
+	switch op {
+	case "validate_v4":
+		var conf *dhcpsvc.IPv4Config
+		if input != nil {
+			conf = input.ipv4Config()
+		}
+
+		return nil, conf.Validate()
+	case "validate_v6":
+		var conf *dhcpsvc.IPv6Config
+		if input != nil {
+			conf = input.ipv6Config()
+		}
+
+		return nil, conf.Validate()
+	case "validate_service":
+		var conf *dhcpsvc.Config
+		if input != nil {
+			conf = input.serviceConfig()
+		}
+
+		return nil, conf.Validate()
+	case "validate_legacy_v4":
+		if input == nil {
+			var conf *dhcpd.V4ServerConf
+			return nil, conf.Validate()
+		}
+		conf := &dhcpd.V4ServerConf{
+			GatewayIP:  parseAddrOrZero(input.GatewayIP),
+			SubnetMask: parseAddrOrZero(input.SubnetMask),
+			RangeStart: parseAddrOrZero(input.RangeStart),
+			RangeEnd:   parseAddrOrZero(input.RangeEnd),
+		}
+
+		return nil, conf.Validate()
+	default:
+		return nil, fmt.Errorf("unknown validation operation %q", op)
+	}
+}
+
+func (c *frameValidationConfig) ipv4Config() (conf *dhcpsvc.IPv4Config) {
+	conf = &dhcpsvc.IPv4Config{
+		Enabled:       c.Enabled,
+		GatewayIP:     parseAddrOrZero(c.GatewayIP),
+		SubnetMask:    parseAddrOrZero(c.SubnetMask),
+		RangeStart:    parseAddrOrZero(c.RangeStart),
+		RangeEnd:      parseAddrOrZero(c.RangeEnd),
+		LeaseDuration: time.Duration(c.LeaseDurationSeconds) * time.Second,
+		ReadTimeout:   time.Duration(c.ReadTimeoutMilliseconds) * time.Millisecond,
+		Options:       frameOptions4(c.Options4),
+	}
+	if c.Clock {
+		conf.Clock = &faketime.Clock{OnNow: func() time.Time {
+			return time.Date(2025, 1, 1, 1, 1, 1, 0, time.UTC)
+		}}
+	}
+
+	return conf
+}
+
+func (c *frameValidationConfig) ipv6Config() (conf *dhcpsvc.IPv6Config) {
+	conf = &dhcpsvc.IPv6Config{
+		Enabled:       c.Enabled,
+		RangeStart:    parseAddrOrZero(c.RangeStart),
+		RangeEnd:      parseAddrOrZero(c.RangeEnd),
+		SubnetPrefix:  parsePrefixOrZero(c.SubnetPrefix),
+		LeaseDuration: time.Duration(c.LeaseDurationSeconds) * time.Second,
+		ReadTimeout:   time.Duration(c.ReadTimeoutMilliseconds) * time.Millisecond,
+		Options:       frameOptions6(c.Options6),
+	}
+	if c.Clock {
+		conf.Clock = &faketime.Clock{OnNow: func() time.Time {
+			return time.Date(2025, 1, 1, 1, 1, 1, 0, time.UTC)
+		}}
+	}
+
+	return conf
+}
+
+func (c *frameValidationConfig) serviceConfig() (conf *dhcpsvc.Config) {
+	conf = &dhcpsvc.Config{
+		Enabled:              c.Enabled,
+		AddressChecker:       dhcpsvc.EmptyAddressChecker{},
+		Database:             dhcpsvc.EmptyDatabase{},
+		Interfaces:           make(map[string]*dhcpsvc.InterfaceConfig, len(c.Interfaces)),
+		Logger:               logger,
+		LocalDomainName:      c.LocalDomainName,
+		NetworkDeviceManager: dhcpsvc.EmptyNetworkDeviceManager{},
+	}
+	for _, missing := range c.Missing {
+		switch missing {
+		case "address_checker":
+			conf.AddressChecker = nil
+		case "database":
+			conf.Database = nil
+		case "logger":
+			conf.Logger = nil
+		case "network_device_manager":
+			conf.NetworkDeviceManager = nil
+		}
+	}
+	for _, iface := range c.Interfaces {
+		var ifaceConf *dhcpsvc.InterfaceConfig
+		if iface.Present || iface.V4 != nil || iface.V6 != nil {
+			ifaceConf = &dhcpsvc.InterfaceConfig{}
+			if iface.V4 != nil {
+				ifaceConf.IPv4 = iface.V4.ipv4Config()
+			}
+			if iface.V6 != nil {
+				ifaceConf.IPv6 = iface.V6.ipv6Config()
+			}
+		}
+		conf.Interfaces[iface.Name] = ifaceConf
+	}
+
+	return conf
+}
+
+func parseAddrOrZero(s string) (addr netip.Addr) {
+	if s == "" {
+		return netip.Addr{}
+	}
+
+	addr, _ = netip.ParseAddr(s)
+
+	return addr
+}
+
+func parsePrefixOrZero(s string) (prefix netip.Prefix) {
+	if s == "" {
+		return netip.Prefix{}
+	}
+
+	prefix, _ = netip.ParsePrefix(s)
+
+	return prefix
 }
 
 func shutdownFrameServer(srv *dhcpsvc.DHCPServer) (err error) {

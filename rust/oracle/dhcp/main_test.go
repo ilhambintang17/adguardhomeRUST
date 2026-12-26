@@ -157,3 +157,59 @@ func TestHTTPRouteCalls(t *testing.T) {
 	require.Contains(t, got.Calls[3].Body, "client-updated")
 	require.Contains(t, got.Calls[3].Body, "192.0.2.102")
 }
+
+func TestHTTPRouteValidationCalls(t *testing.T) {
+	res := ask(t, request{
+		Op: "http",
+		Calls: []httpCall{
+			{Method: "POST", Path: "/control/dhcp/find_active_dhcp", Body: "{"},
+			{Method: "POST", Path: "/control/dhcp/find_active_dhcp", Body: `{}`},
+			{Method: "POST", Path: "/control/dhcp/add_static_lease", Body: `{"mac":"02:00:00:00:00:01","ip":"","hostname":"client"}`},
+			{Method: "POST", Path: "/control/dhcp/add_static_lease", Body: `{"mac":"bad-mac","ip":"192.0.2.101","hostname":"client"}`},
+			{Method: "POST", Path: "/control/dhcp/remove_static_lease", Body: `{"mac":"02:00:00:00:00:01","ip":"192.0.2.101","hostname":"missing"}`},
+			{Method: "POST", Path: "/control/dhcp/update_static_lease", Body: `{"mac":"02:00:00:00:00:01","ip":"192.0.2.101","hostname":"missing"}`},
+			{Method: "POST", Path: "/control/dhcp/set_config", Body: `{"enabled":true,"interface_name":"oracle0","v4":{"gateway_ip":"192.0.2.150","range_start":"192.0.2.100","range_end":"192.0.2.200","subnet_mask":"255.255.255.0","lease_duration":86400}}`},
+			{Method: "POST", Path: "/control/dhcp/set_config", Body: `{"enabled":true,"interface_name":"oracle0","v6":{"range_start":"192.0.2.100","lease_duration":0}}`},
+			{Method: "POST", Path: "/control/dhcp/set_config", Body: `{"enabled":true,"interface_name":"oracle0"}`},
+		},
+	})
+	require.Empty(t, res.Err)
+	var got httpResult
+	require.NoError(t, json.Unmarshal(res.OK, &got))
+	require.Len(t, got.Calls, 9)
+	for i, want := range []int{400, 400, 400, 400, 200, 400, 400, 400, 400} {
+		require.Equal(t, want, got.Calls[i].Status, "call %d: %s", i, got.Calls[i].Body)
+	}
+	require.Contains(t, got.Calls[6].Body, "bad dhcpv4 configuration")
+	require.Contains(t, got.Calls[7].Body, "configuration must be complete")
+	require.Contains(t, got.Calls[8].Body, "configuration must be complete")
+}
+
+func TestHTTPStaticLeaseRoutes(t *testing.T) {
+	res := ask(t, request{
+		Op: "http",
+		Calls: []httpCall{
+			{Method: "POST", Path: "/control/dhcp/add_static_lease", Body: `{"mac":"02:00:00:00:00:01","ip":"192.0.2.101","hostname":"first"}`},
+			{Method: "POST", Path: "/control/dhcp/add_static_lease", Body: `{"mac":"02:00:00:00:00:01","ip":"192.0.2.101","hostname":"first"}`},
+			{Method: "POST", Path: "/control/dhcp/add_static_lease", Body: `{"mac":"02:00:00:00:00:02","ip":"192.0.2.102","hostname":"second"}`},
+			{Method: "POST", Path: "/control/dhcp/update_static_lease", Body: `{"mac":"02:00:00:00:00:ff","ip":"192.0.2.101","hostname":"first"}`},
+			{Method: "POST", Path: "/control/dhcp/update_static_lease", Body: `{"mac":"02:00:00:00:00:01","ip":"192.0.2.102","hostname":"first"}`},
+			{Method: "POST", Path: "/control/dhcp/update_static_lease", Body: `{"mac":"02:00:00:00:00:01","ip":"192.0.2.101","hostname":"second"}`},
+			{Method: "POST", Path: "/control/dhcp/update_static_lease", Body: `{"mac":"02:00:00:00:00:01","ip":"192.0.2.103","hostname":"first-updated"}`},
+			{Method: "POST", Path: "/control/dhcp/add_static_lease", Body: `{"mac":"02:00:00:00:00:03","ip":"2001:db8::101","hostname":"v6-client"}`},
+			{Method: "POST", Path: "/control/dhcp/update_static_lease", Body: `{"mac":"02:00:00:00:00:03","ip":"2001:db8::102","hostname":"v6-updated"}`},
+			{Method: "POST", Path: "/control/dhcp/add_static_lease", Body: `{"mac":"02:00:00:00:00:04","ip":"192.0.2.104","hostname":""}`},
+		},
+	})
+	require.Empty(t, res.Err)
+	var got httpResult
+	require.NoError(t, json.Unmarshal(res.OK, &got))
+	require.Len(t, got.Calls, 10)
+	wantStatus := []int{200, 400, 200, 400, 400, 400, 200, 200, 200, 200}
+	for i, want := range wantStatus {
+		require.Equal(t, want, got.Calls[i].Status, "call %d: %s", i, got.Calls[i].Body)
+	}
+	require.Contains(t, got.Calls[3].Body, "can't find lease")
+	require.Contains(t, got.Calls[4].Body, "ip address: duplicated value")
+	require.Contains(t, got.Calls[5].Body, "hostname: duplicated value")
+}

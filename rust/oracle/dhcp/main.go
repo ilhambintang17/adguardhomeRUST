@@ -20,13 +20,18 @@ import (
 )
 
 type request struct {
-	Op     string         `json:"op"`
-	Lease  *dhcpsvc.Lease `json:"lease"`
-	File   []byte         `json:"file"`
-	Steps  []step         `json:"steps"`
-	Calls  []httpCall     `json:"calls"`
-	Frame  []byte         `json:"frame"`
-	Frames [][]byte       `json:"frames"`
+	Op            string                 `json:"op"`
+	Lease         *dhcpsvc.Lease         `json:"lease"`
+	File          []byte                 `json:"file"`
+	Steps         []step                 `json:"steps"`
+	Calls         []httpCall             `json:"calls"`
+	Frame         []byte                 `json:"frame"`
+	Frames        [][]byte               `json:"frames"`
+	NoResponse    []bool                 `json:"no_response"`
+	InitialLeases []*dhcpsvc.Lease       `json:"initial_leases"`
+	V4Options     []frameV4Option        `json:"v4_options"`
+	V6Options     []frameV6Option        `json:"v6_options"`
+	Validation    *frameValidationConfig `json:"validation"`
 }
 
 type answer struct {
@@ -100,6 +105,8 @@ func execute(ctx context.Context, req request) (v any, err error) {
 		}
 
 		return req.Lease.IsBlocked(), nil
+	case "validate_v4", "validate_v6", "validate_service", "validate_legacy_v4":
+		return validateFrameConfig(req.Op, req.Validation)
 	case "legacy_db", "service_db", "script":
 		dir, dirErr := os.MkdirTemp("", "agh-dhcp-oracle-")
 		if dirErr != nil {

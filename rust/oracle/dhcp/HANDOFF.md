@@ -1,24 +1,44 @@
-# DHCP Go oracle preparation
+# DHCP Go oracle preparation handoff
 
-## Current state
+## Position
 
-Branch `prep-dhcp` is an unmerged, local WIP. Go oracle now has:
+Branch `prep-dhcp` remains a local, unmerged preparation branch. The added
+oracle cases cover DHCPv4 and DHCPv6 common request/response transitions,
+service and legacy-v4 config validation, route errors, and v4/v6 static lease
+updates. The function-by-function Go test inventory is in
+[`GO-TEST-MAP.md`](GO-TEST-MAP.md); entries marked `Partial` and `Exception`
+remain open. This is Go oracle evidence only. No Rust DHCP implementation or
+Rust parity test has been written or claimed.
 
-- `http_routes`: method/path registry from `dhcpd.Create`.
-- `http`: sequence of HTTP calls through the registered Go handlers, returning status and body.
-- `v4_frame` / `v6_frame`: supplied Ethernet frame(s) processed through a fake `dhcpsvc.NetworkDeviceManager`, returning response frame bytes, sorted lease state, and persisted JSON bytes.
-- Cases: v4 DISCOVER → OFFER → REQUEST → ACK; v6 SOLICIT with rapid commit → REPLY; static lease add/update/remove, reset leases, disabled `set_config`, reset, invalid JSON and wrong HTTP method.
+## Oracle surface
 
-## Verified
+- `v4_frame` / `v6_frame`: raw frame sequences, optional `initial_leases`,
+  per-frame `no_response`, server `v4_options` / `v6_options`, response bytes,
+  active leases, and persisted lease file.
+- `validate_v4`, `validate_v6`, `validate_service`, `validate_legacy_v4`:
+  config values and exact Go validation errors.
+- `http_routes` / `http`: registered paths and HTTP status/body sequences.
+- `legacy_db`, `service_db`, `script`, and `validate_lease` retain their
+  existing operations.
 
-- `go test -count=1 ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc`: all packages passed.
-- `go vet ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc`: passed.
-- `go test ./rust/oracle/dhcp -run 'TestHTTP(RouteCalls|Routes)$|TestDHCPv[46]FrameOracle' -count=1`: 4 tests passed.
-- Temporary directory was under this worktree's `rust/target/dhcp-tmp` and removed after the run.
+## Verified in this worktree
 
-## Still open
+- `TMPDIR="$PWD/rust/target/dhcp-tmp-final2" go test -count=1 ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc`: passed, 660 tests across all three packages.
+- `TMPDIR="$PWD/rust/target/dhcp-tmp-final2" go vet ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc`: passed.
+- Focused frame, config, static lease route, and route validation tests passed; `git diff --check` passed.
+- No Rust build, veth namespace test, or live interface/low-port test was run.
 
-- Port the full relevant DHCPv4/v6 handler matrices from Go tests (NAK, release, decline, renew/rebind, relay and custom options), plus `set_config` validation/error cases and reset persistence cases.
-- Add the Rust differential tests that feed these same JSON inputs to Go and Rust.
-- Test DHCPv4/v6 on a veth pair in a network namespace. The current host run of `rootlesskit unshare -nm` fails before the test with `newuidmap ... write to uid_map failed: Operation not permitted` (the process has `NoNewPrivs: 1`). No namespace test was skipped or counted as passing.
-- Run independent review, then merge only after those gaps are closed.
+## Remaining work
+
+- Clean the unique temporary directories, then commit local `wip:` and hand
+  this branch to an independent reviewer.
+- `GO-TEST-MAP.md` explicitly lists the remaining DHCP handler subcases,
+  platform raw-socket behavior, legacy option parser/priority, full database
+  fault matrix, and ICMP checker cases.
+- Go `dhcpsvc` has no DHCPv6 relay handler (source has a TODO); this is an
+  upstream implementation limit. DHCPv4 relay-agent handling is tested.
+- Rootless namespace setup was previously blocked by `newuidmap`/`uid_map`
+  `Operation not permitted` with `NoNewPrivs: 1`; do not report DHCP veth
+  coverage as passing.
+- The 600-second Go-vs-Rust differential fuzz step and Rust parity gates are
+  blocked until a Rust DHCP implementation and comparable runner exist.
