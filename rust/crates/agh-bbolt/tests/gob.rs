@@ -289,6 +289,28 @@ fn real_stats_db() {
     let from = std::env::var("AGH_STATS_DB").unwrap();
     let dir = TempDir::new("real");
     let mut go = Oracle::start();
+
+    // Open the untouched Go fixture first.  The repage cases below verify
+    // multiple page sizes, but they must not be the only input Rust reads.
+    let original = std::path::Path::new(&from);
+    let mut db = common::open(original).unwrap();
+    let tx = db.begin().unwrap();
+    let names = tx.buckets().unwrap();
+    assert!(!names.is_empty(), "original stats.db has no unit buckets");
+    for name in &names {
+        let data = tx.get(name, &[0]).unwrap().unwrap();
+        let unit = UnitDb::decode(&data).unwrap();
+        assert_eq!(
+            go.call("dec", &[&data]).unwrap(),
+            common::canon(&unit).as_bytes(),
+            "direct-open Go fixture bucket {:?}",
+            String::from_utf8_lossy(name)
+        );
+    }
+    println!("direct-open original stats.db: {} units", names.len());
+    drop(tx);
+    drop(db);
+
     for page_size in [4096, 8192, 16384, 65536] {
         let path = dir.file(&format!("stats-{page_size}.db"));
         let page_size_arg = page_size.to_string();
