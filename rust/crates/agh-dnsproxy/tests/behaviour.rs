@@ -5,10 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use agh_dnsmsg::{Msg, RData, Record, TYPE_A, TYPE_AAAA, TYPE_DS, TYPE_TXT};
+use agh_base::netutil::is_locally_served;
+use agh_dnsmsg::{Msg, RData, Record, TYPE_A, TYPE_DS, TYPE_TXT};
 use agh_dnsproxy::{
-    Config, Error, Exchange, OptimisticCache, PlainUpstream, Protocol, Proxy, Request, Routes,
-    Upstream, UpstreamMode,
+    Config, CustomUpstreamConfig, Error, Exchange, OptimisticCache, PlainUpstream, Protocol, Proxy,
+    Request, Routes, Upstream, UpstreamMode,
 };
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::time::{sleep, timeout};
@@ -114,6 +115,90 @@ async fn uses_parallel_winner_and_fallback() {
 }
 
 #[tokio::test]
+async fn custom_upstream_overrides_global_routes_and_has_its_own_cache() {
+    let global = Scripted::new("global", Some(BLACKHOLE), 0);
+    let custom = Scripted::new("custom", Some(TEST_IP), 0);
+    let (routes, errors) = Routes::parse(&["custom"], |_| Ok(custom.clone()));
+    assert!(errors.is_empty());
+    let custom_config = Arc::new(CustomUpstreamConfig::new(routes, true, 0));
+    let proxy = Arc::new(
+        Proxy::new(Config {
+            upstreams: vec![global.clone()],
+            cache_size: 65536,
+            ..Config::default()
+        })
+        .unwrap(),
+    );
+
+    let mut req = request(104, b"custom.test.", TYPE_A);
+    req.custom_upstream = Some(custom_config.clone());
+    let first = proxy.resolve(req).await;
+    assert_eq!(first.upstream.unwrap().address(), "custom");
+    assert!(!first.cached);
+
+    let mut req = request(105, b"custom.test.", TYPE_A);
+    req.custom_upstream = Some(custom_config.clone());
+    let second = proxy.resolve(req).await;
+    assert!(second.cached);
+    assert_eq!(custom.count(), 1);
+    assert_eq!(global.count(), 0);
+
+    custom_config.clear_cache();
+    let mut req = request(109, b"custom.test.", TYPE_A);
+    req.custom_upstream = Some(custom_config);
+    assert!(!proxy.resolve(req).await.cached);
+    assert_eq!(custom.count(), 2);
+}
+
+#[tokio::test]
+async fn custom_upstream_without_cache_does_not_use_global_cache() {
+    let global = Scripted::new("global", Some(BLACKHOLE), 0);
+    let custom = Scripted::new("custom", Some(TEST_IP), 0);
+    let (routes, errors) = Routes::parse(&["custom"], |_| Ok(custom.clone()));
+    assert!(errors.is_empty());
+    let custom_config = Arc::new(CustomUpstreamConfig::new(routes, false, 0));
+    let proxy = Arc::new(
+        Proxy::new(Config {
+            upstreams: vec![global.clone()],
+            cache_size: 65536,
+            ..Config::default()
+        })
+        .unwrap(),
+    );
+
+    for id in [106, 107] {
+        let mut req = request(id, b"custom.test.", TYPE_A);
+        req.custom_upstream = Some(custom_config.clone());
+        assert!(!proxy.resolve(req).await.cached);
+    }
+    assert_eq!(custom.count(), 2);
+    assert_eq!(global.count(), 0);
+}
+
+#[tokio::test]
+async fn custom_upstream_falls_back_to_global_routes_when_unmatched() {
+    let global = Scripted::new("global", Some(TEST_IP), 0);
+    let custom = Scripted::new("custom", Some(BLACKHOLE), 0);
+    let (routes, errors) = Routes::parse(&["[/only-custom.test/]custom"], |_| Ok(custom.clone()));
+    assert!(errors.is_empty());
+    let custom_config = Arc::new(CustomUpstreamConfig::new(routes, false, 0));
+    let proxy = Arc::new(
+        Proxy::new(Config {
+            upstreams: vec![global.clone()],
+            ..Config::default()
+        })
+        .unwrap(),
+    );
+
+    let mut req = request(108, b"other.test.", TYPE_A);
+    req.custom_upstream = Some(custom_config);
+    let result = proxy.resolve(req).await;
+    assert_eq!(result.upstream.unwrap().address(), "global");
+    assert_eq!(global.count(), 1);
+    assert_eq!(custom.count(), 0);
+}
+
+#[tokio::test]
 async fn fastest_checks_all_replies_and_removes_other_addresses() {
     let early = Scripted::new("unspecified", Some(BLACKHOLE), 0);
     let usable = Scripted::new("usable", Some(TEST_IP), 15);
@@ -132,30 +217,34 @@ async fn fastest_checks_all_replies_and_removes_other_addresses() {
 
     let listener = TcpListener::bind(LOOPBACK).await.unwrap();
     let high_port = listener.local_addr().unwrap().port();
-    // Both address families target the same loopback listener.  Verify a
-    // real probe on a high port and only the winning family in the answer.
-    struct Mixed;
-    impl Upstream for Mixed {
+    // The response has two loopback candidates. Only the first address has a
+    // listener on this high port, so a TCP probe must choose it and discard
+    // the unreachable answer.
+    struct TwoCandidates;
+    impl Upstream for TwoCandidates {
         fn address(&self) -> &str {
-            "mixed"
+            "two-candidates"
         }
 
         fn exchange<'a>(&'a self, request: &'a Msg) -> Exchange<'a> {
             Box::pin(async {
-                let mut reply = answer(request, TEST_IP);
-                reply.answer.push(Record::new(
-                    request.question[0].name.clone(),
-                    TYPE_AAAA,
-                    1,
-                    RData::Aaaa(Some(TEST_IP.to_ipv6_mapped())),
-                ));
+                let mut reply = Msg::default();
+                reply.set_reply(request);
+                for ip in [TEST_IP, Ipv4Addr::new(127, 0, 0, 2)] {
+                    reply.answer.push(Record::new(
+                        request.question[0].name.clone(),
+                        TYPE_A,
+                        1,
+                        RData::A(Some(ip)),
+                    ));
+                }
                 Ok(reply)
             })
         }
     }
     let p = Arc::new(
         Proxy::new(Config {
-            upstreams: vec![Arc::new(Mixed), usable.clone()],
+            upstreams: vec![Arc::new(TwoCandidates)],
             mode: UpstreamMode::FastestAddr,
             fastest_probe_ports: Some([high_port, high_port]),
             ..Config::default()
@@ -164,6 +253,7 @@ async fn fastest_checks_all_replies_and_removes_other_addresses() {
     );
     let response = p.resolve(request(103, b"example.test.", TYPE_A)).await;
     assert_eq!(response.message.answer.len(), 1);
+    assert_eq!(response.message.answer[0].data, RData::A(Some(TEST_IP)));
     assert!(
         timeout(Duration::from_secs(1), listener.accept())
             .await
@@ -304,6 +394,61 @@ fn upstream_rules_choose_wildcards_exclusions_ds_and_unqualified() {
             routes.select(domain.as_bytes(), qtype == TYPE_DS)[0].address(),
             destination
         );
+    }
+}
+
+#[test]
+fn private_route_validation_matches_go() {
+    let private = |addr| is_locally_served(addr);
+    let cases = [
+        ("success_address", "[/1.0.0.127.in-addr.arpa/]#", None),
+        ("success_subnet", "[/127.in-addr.arpa/]#", None),
+        ("success_v4_family", "[/in-addr.arpa/]#", None),
+        ("success_v6_family", "[/ip6.arpa/]#", None),
+        (
+            "bad_arpa_domain",
+            "[/arpa/]#",
+            Some(r#"bad arpa domain name "arpa": not a reversed ip network"#),
+        ),
+        (
+            "not_arpa_subnet",
+            "[/hello.world/]#",
+            Some(r#"bad arpa domain name "hello.world": not a reversed ip network"#),
+        ),
+        (
+            "non_private_arpa_address",
+            "[/1.2.3.4.in-addr.arpa/]#",
+            Some(r#"reversed subnet in "1.2.3.4.in-addr.arpa." is not private"#),
+        ),
+        (
+            "non_private_arpa_subnet",
+            "[/128.in-addr.arpa/]#",
+            Some(r#"reversed subnet in "128.in-addr.arpa." is not private"#),
+        ),
+        (
+            "several_bad",
+            "[/non.arpa/1.2.3.4.in-addr.arpa/127.in-addr.arpa/]#",
+            Some(
+                r#"reversed subnet in "1.2.3.4.in-addr.arpa." is not private
+bad arpa domain name "non.arpa": not a reversed ip network"#,
+            ),
+        ),
+        (
+            "partial_good",
+            "[/a.1.2.3.10.in-addr.arpa/a.10.in-addr.arpa/]#",
+            None,
+        ),
+    ];
+    for (name, line, expected) in cases {
+        let (routes, errors) = Routes::parse(&["192.168.0.1", line], |endpoint| {
+            Ok(Scripted::new(endpoint, Some(TEST_IP), 0))
+        });
+        assert!(errors.is_empty(), "{name}: {errors:?}");
+        let actual = routes
+            .validate_private(&private)
+            .err()
+            .map(|error| error.to_string());
+        assert_eq!(actual.as_deref(), expected, "{name}");
     }
 }
 

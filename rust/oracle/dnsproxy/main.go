@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/AdguardTeam/dnsproxy/proxy"
@@ -112,15 +114,29 @@ func upstreamReply(req *dns.Msg, network string, behavior upstreamBehavior) *dns
 }
 
 func startUpstream(behavior upstreamBehavior) (addr string, udpCount, tcpCount *atomic.Uint64, cleanup func(), err error) {
-	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return "", nil, nil, nil, err
+	var tcp net.Listener
+	var udp net.PacketConn
+	for range 32 {
+		// Reserve a free UDP port first, then bind TCP to the same port.  A
+		// TCP-first ephemeral port can collide with an unrelated UDP socket
+		// still closing after the previous differential script.
+		udp, err = net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			return "", nil, nil, nil, err
+		}
+		addr = udp.LocalAddr().String()
+		tcp, err = net.Listen("tcp4", addr)
+		if err == nil {
+			break
+		}
+		_ = udp.Close()
+		udp = nil
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			return "", nil, nil, nil, err
+		}
 	}
-	addr = tcp.Addr().String()
-	udp, err := net.ListenPacket("udp4", addr)
-	if err != nil {
-		_ = tcp.Close()
-		return "", nil, nil, nil, err
+	if tcp == nil || udp == nil {
+		return "", nil, nil, nil, fmt.Errorf("reserving localhost UDP/TCP port: %w", err)
 	}
 	serve := func(srv *dns.Server, network string, count *atomic.Uint64) {
 		started := make(chan struct{})

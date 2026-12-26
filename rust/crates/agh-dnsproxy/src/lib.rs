@@ -22,7 +22,7 @@ use agh_dnsmsg::{
     RCODE_NOT_IMPLEMENTED, RCODE_SERVER_FAILURE, RCODE_SUCCESS, RData, TYPE_A, TYPE_AAAA, TYPE_ANY,
     TYPE_DS, TYPE_NS, TYPE_PTR, TYPE_SOA,
 };
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
 use cache::{Cache, ClientFlags};
@@ -72,6 +72,39 @@ pub struct Request {
     pub protocol: Protocol,
     pub peer: SocketAddr,
     pub local: SocketAddr,
+    /// Client-specific routes and cache for this request, when configured.
+    pub custom_upstream: Option<Arc<CustomUpstreamConfig>>,
+}
+
+/// Request-scoped upstream routes and an optional isolated response cache.
+pub struct CustomUpstreamConfig {
+    routes: Routes,
+    cache: Option<Cache>,
+}
+
+impl CustomUpstreamConfig {
+    /// Creates a custom upstream configuration. A zero cache size uses the
+    /// 64 KiB default from dnsproxy v0.87.1.
+    pub fn new(routes: Routes, cache_enabled: bool, cache_size: usize) -> Self {
+        let cache = cache_enabled.then(|| {
+            Cache::new(
+                if cache_size == 0 {
+                    64 * 1024
+                } else {
+                    cache_size
+                },
+                None,
+            )
+        });
+        Self { routes, cache }
+    }
+
+    /// Clears entries from the request-scoped cache, if it is enabled.
+    pub fn clear_cache(&self) {
+        if let Some(cache) = &self.cache {
+            cache.clear();
+        }
+    }
 }
 
 /// A reply and the upstream that provided it, if it was fetched for this request.
@@ -212,6 +245,7 @@ impl Proxy {
             mut message,
             protocol,
             peer,
+            custom_upstream,
             ..
         } = request;
         if message.question.len() != 1 {
@@ -230,14 +264,14 @@ impl Proxy {
             None
         };
         let flags = ClientFlags::new(&message);
-        let cache = if subnet.is_some() {
-            &self.subnet_cache
+        let cache = if let Some(custom) = custom_upstream.as_ref() {
+            custom.cache.as_ref()
+        } else if subnet.is_some() {
+            self.subnet_cache.as_ref()
         } else {
-            &self.cache
+            self.cache.as_ref()
         };
-        let cache = cache
-            .as_ref()
-            .filter(|_| !private && !message.checking_disabled);
+        let cache = cache.filter(|_| !private && !message.checking_disabled);
         if cache.is_some() && self.config.dnssec {
             if let Some(opt) = message.edns0_mut() {
                 opt.set_do(true);
@@ -246,9 +280,14 @@ impl Proxy {
             }
         }
         let key = cache.map(|_| cache::key(&message));
-        let pending_key = key
+        let mut pending_key = key
             .as_ref()
             .map(|key| subnet.map_or_else(|| key.clone(), |prefix| ecs::subnet_key(key, prefix)));
+        if let (Some(custom), Some(key)) = (custom_upstream.as_ref(), pending_key.as_mut()) {
+            let mut scoped = (Arc::as_ptr(custom) as usize).to_be_bytes().to_vec();
+            scoped.extend_from_slice(key);
+            *key = scoped;
+        }
         let mut pending = None;
         if self.config.pending_requests
             && let Some(key) = pending_key.as_deref()
@@ -313,7 +352,12 @@ impl Proxy {
         }
 
         let (mut response, upstream, edns) = match self
-            .query_upstreams(&message, private, client_private)
+            .query_upstreams(
+                &message,
+                private,
+                client_private,
+                custom_upstream.as_deref(),
+            )
             .await
         {
             Ok((mut response, upstream)) if response.question.len() == 1 => {
@@ -387,7 +431,7 @@ impl Proxy {
         tokio::spawn(async move {
             let Some(proxy) = proxy.upgrade() else { return };
             if let Ok((mut response, upstream)) =
-                proxy.query_upstreams(&request, false, false).await
+                proxy.query_upstreams(&request, false, false, None).await
             {
                 response.authoritative = false;
                 override_ttl(
@@ -447,6 +491,7 @@ impl Proxy {
         request: &Msg,
         private: bool,
         client_private: bool,
+        custom_upstream: Option<&CustomUpstreamConfig>,
     ) -> Result<(Msg, Arc<dyn Upstream>), Error> {
         let q = &request.question[0];
         let upstreams = if private {
@@ -456,14 +501,25 @@ impl Proxy {
                 .filter(|_| client_private)
                 .map_or(&[][..], |routes| routes.select(&q.name, false))
         } else {
-            let defaults = if self.config.routes.default.is_empty() {
-                &self.config.upstreams
-            } else {
-                &self.config.routes.default
-            };
-            self.config
-                .routes
-                .select_with_default(&q.name, q.qtype == TYPE_DS, defaults)
+            custom_upstream
+                .map(|custom| {
+                    custom.routes.select_with_default(
+                        &q.name,
+                        q.qtype == TYPE_DS,
+                        &custom.routes.default,
+                    )
+                })
+                .filter(|selected| !selected.is_empty())
+                .unwrap_or_else(|| {
+                    let defaults = if self.config.routes.default.is_empty() {
+                        &self.config.upstreams
+                    } else {
+                        &self.config.routes.default
+                    };
+                    self.config
+                        .routes
+                        .select_with_default(&q.name, q.qtype == TYPE_DS, defaults)
+                })
         };
         if upstreams.is_empty() {
             return Err(Error::new("selecting upstream: no upstreams specified"));
@@ -685,6 +741,46 @@ async fn parallel(
             upstreams[0].clone(),
         )]);
     }
+    if !all {
+        let (sender, mut results) = mpsc::channel(upstreams.len());
+        let request = Arc::new(request.clone());
+        for upstream in upstreams.iter().cloned() {
+            let sender = sender.clone();
+            let request = request.clone();
+            tokio::spawn(async move {
+                let result = upstream
+                    .exchange(&request)
+                    .await
+                    .map(|response| (response, upstream));
+                let _ = sender.send(result).await;
+            });
+        }
+        drop(sender);
+
+        let mut errors = Vec::new();
+        let mut first_server_failure = None;
+        while let Some(result) = results.recv().await {
+            match result {
+                Ok((response, upstream)) if response.rcode != agh_dnsmsg::RCODE_SERVER_FAILURE => {
+                    return Ok(vec![(response, upstream)]);
+                }
+                Ok(result) => {
+                    if first_server_failure.is_none() {
+                        first_server_failure = Some(result);
+                    }
+                }
+                Err(error) => errors.push(error.to_string()),
+            }
+        }
+        if let Some(result) = first_server_failure {
+            return Ok(vec![result]);
+        }
+        if errors.is_empty() {
+            return Err(Error::new("none of upstream servers responded"));
+        }
+        return Err(Error::new(errors.join("\n")));
+    }
+
     let mut tasks = JoinSet::new();
     let request = Arc::new(request.clone());
     for upstream in upstreams.iter().cloned() {
@@ -697,9 +793,6 @@ async fn parallel(
         match value {
             Ok(Ok(resp)) => {
                 replies.push(resp);
-                if !all {
-                    return Ok(replies);
-                }
             }
             Ok(Err(err)) => errors.push(err.to_string()),
             Err(err) => errors.push(err.to_string()),

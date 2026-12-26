@@ -165,9 +165,21 @@ struct Stub {
 
 impl Stub {
     async fn start(behavior: StubBehavior) -> Self {
-        let listener = TcpListener::bind(LOOPBACK).await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let udp_socket = UdpSocket::bind(address).await.unwrap();
+        let mut pair = None;
+        for _ in 0..32 {
+            let udp_socket = UdpSocket::bind(LOOPBACK).await.unwrap();
+            let address = udp_socket.local_addr().unwrap();
+            match TcpListener::bind(address).await {
+                Ok(listener) => {
+                    pair = Some((listener, udp_socket, address));
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {}
+                Err(error) => panic!("binding TCP side of localhost stub: {error}"),
+            }
+        }
+        let (listener, udp_socket, address) =
+            pair.expect("could not reserve a free localhost UDP/TCP port pair");
         let udp = Arc::new(AtomicU64::new(0));
         let tcp = Arc::new(AtomicU64::new(0));
         let mut tasks = JoinSet::new();
@@ -209,6 +221,10 @@ impl Stub {
             tcp,
             _tasks: tasks,
         }
+    }
+
+    async fn shutdown(mut self) {
+        self._tasks.shutdown().await;
     }
 }
 
@@ -330,6 +346,8 @@ async fn run_script(
     let mut replies = Vec::new();
     let mut args = Vec::new();
     let mut parallel = JoinSet::new();
+    let expected_parallel_requests =
+        (options.upstream_case == "parallel").then_some(queries.len() as u64);
     for (i, (udp, request)) in queries.into_iter().enumerate() {
         let wire = request.pack().unwrap();
         let protocol = if udp { "udp" } else { "tcp" };
@@ -349,6 +367,35 @@ async fn run_script(
         let (i, reply) = reply.unwrap();
         replies[i] = format!("\"{reply}\"");
     }
+    if let (Some(expected), Some(other)) = (expected_parallel_requests, other.as_ref()) {
+        timeout(Duration::from_secs(2), async {
+            while stub.udp.load(Ordering::Relaxed) < expected
+                || other.udp.load(Ordering::Relaxed) < expected
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("parallel upstream requests did not reach both stubs");
+    }
+    let counts = (
+        stub.udp.load(Ordering::Relaxed),
+        stub.tcp.load(Ordering::Relaxed),
+        other
+            .as_ref()
+            .map_or(0, |stub| stub.udp.load(Ordering::Relaxed)),
+        other
+            .as_ref()
+            .map_or(0, |stub| stub.tcp.load(Ordering::Relaxed)),
+    );
+    running.shutdown().await;
+    stub.shutdown().await;
+    if let Some(other) = other {
+        other.shutdown().await;
+    }
+    // Stop Rust's sockets before asking the Go oracle to bind its own
+    // ephemeral localhost ports. Otherwise the two sides can race while
+    // reusing the same TCP port for a UDP socket.
     writeln!(
         oracle,
         "{{\"cache_size\":{},\"use_tcp_upstream\":{},\"refuse_any\":{},\"dns64\":{},\"max_ttl\":{},\"rate_limit\":{},\"allowlisted\":{},\"ecs\":{},\"dnssec\":{},\"upstream_case\":\"{}\",\"concurrent\":{},\"queries\":[{}]}}",
@@ -369,14 +416,10 @@ async fn run_script(
     format!(
         "{{\"ok\":{{\"replies\":[{}],\"udp\":{},\"tcp\":{},\"other_udp\":{},\"other_tcp\":{}}}}}",
         replies.join(","),
-        stub.udp.load(Ordering::Relaxed),
-        stub.tcp.load(Ordering::Relaxed),
-        other
-            .as_ref()
-            .map_or(0, |stub| stub.udp.load(Ordering::Relaxed)),
-        other
-            .as_ref()
-            .map_or(0, |stub| stub.tcp.load(Ordering::Relaxed))
+        counts.0,
+        counts.1,
+        counts.2,
+        counts.3,
     )
 }
 
@@ -412,6 +455,17 @@ impl Oracle {
     }
 }
 
+struct OracleChild(std::process::Child);
+
+impl Drop for OracleChild {
+    fn drop(&mut self) {
+        if self.0.try_wait().ok().flatten().is_none() {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
 impl Drop for Oracle {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
@@ -421,9 +475,9 @@ impl Drop for Oracle {
 #[tokio::test]
 async fn plain_proxy_go() {
     let oracle = Oracle::build();
-    let mut oracle = oracle.spawn();
-    let mut oracle_input = oracle.stdin.take().unwrap();
-    let mut oracle_output = std::io::BufReader::new(oracle.stdout.take().unwrap());
+    let mut oracle = OracleChild(oracle.spawn());
+    let mut oracle_input = oracle.0.stdin.take().unwrap();
+    let mut oracle_output = std::io::BufReader::new(oracle.0.stdout.take().unwrap());
     let ecs_query = |id, ip| {
         let mut query = question(id, b"ecs.example.test.", TYPE_A, 1232);
         if let Some(opt) = query.edns0_mut()
@@ -586,7 +640,10 @@ async fn plain_proxy_go() {
         .map(|n| n.parse().unwrap())
         .unwrap_or(3);
     let deadline = Instant::now() + Duration::from_secs(fuzz_secs);
-    let mut seed = 0x1829_3644_194b_715bu64;
+    let seed_start = std::env::var("AGH_FUZZ_SEED")
+        .map(|seed| seed.parse().unwrap())
+        .unwrap_or(0x1829_3644_194b_715bu64);
+    let mut seed = seed_start;
     while Instant::now() < deadline {
         let mut queries = Vec::with_capacity(24);
         let opts = Options {
@@ -609,6 +666,8 @@ async fn plain_proxy_go() {
         exact += 1;
     }
     drop(oracle_input);
-    assert!(oracle.wait().unwrap().success());
-    eprintln!("{exact} scripts, 0 differences, random phase {fuzz_secs}s");
+    assert!(oracle.0.wait().unwrap().success());
+    eprintln!(
+        "{exact} scripts, 0 differences, seed {seed_start} ({seed_start:#x}), random phase {fuzz_secs}s"
+    );
 }
