@@ -26,7 +26,7 @@ macro_rules! text_types {
 
         impl Encode for $t {
             fn encode(&self, out: &mut Vec<u8>) -> Result<(), Error> {
-                encode::string(out, &self.to_text());
+                encode::byte_string(out, self.to_text().as_ref());
 
                 Ok(())
             }

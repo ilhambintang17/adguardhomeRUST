@@ -237,6 +237,17 @@ pub fn ops() -> Vec<Op> {
                 })
             },
             random: |r| {
+                // Go stops counting an exponent at 10000, which shows with a
+                // mantissa that is long enough to make up for it.
+                if r.chance(3000) {
+                    let zeros = [9_990, 70_000, 100_000][r.below(3)];
+                    let exp = [zeros + 1, 10_000, 99_999, 100_000, 1_000_000][r.below(5)];
+                    let sign = if r.chance(2) { "-" } else { "" };
+                    let text = format!("{sign}0.{}1e{exp}", "0".repeat(zeros));
+
+                    return vec![arg(text), arg(r.pick(&["32", "64"]))];
+                }
+
                 let s = match r.below(4) {
                     0 => arg(f64::from_bits(r.u64())),
                     1 => arg(format!("{:e}", f64::from_bits(r.u64()))),

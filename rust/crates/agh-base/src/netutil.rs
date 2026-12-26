@@ -377,7 +377,7 @@ pub fn subdomains(domain: &str) -> impl Iterator<Item = &str> {
 pub fn parse_net_ip(s: impl AsRef<[u8]>) -> Option<Addr> {
     Addr::try_parse(s)
         .filter(|a| !a.has_zone())
-        .map(Addr::unmap)
+        .map(|a| a.unmap())
 }
 
 /// Like [`parse_net_ip`], but with an error, golibs `netutil.ParseIP`.
@@ -418,7 +418,7 @@ fn is_long_ip(s: &[u8]) -> bool {
     let is_group = |g: &[u8]| (1..=4).contains(&g.len()) && g.iter().all(u8::is_ascii_hexdigit);
 
     zone != Some(b"")
-        && Addr::try_parse(v4).is_some_and(Addr::is_4)
+        && Addr::try_parse(v4).is_some_and(|a| a.is_4())
         && groups.split(|&b| b == b':').count() == 7
         && groups.split(|&b| b == b':').all(is_group)
 }
@@ -499,7 +499,7 @@ pub fn ip_to_addr(ip: &[u8], family: AddrFamily) -> Result<Addr, Error> {
     let addr = Addr::from_slice(ip);
     match family {
         AddrFamily::V4 => addr
-            .map(Addr::unmap)
+            .map(|a| a.unmap())
             .filter(|a| a.is_4())
             .ok_or_else(|| Error::msg(format!("bad ipv4 net.IP {}", ip_bytes_text(ip)))),
         // The original shows the address after a failed conversion.
@@ -513,7 +513,7 @@ pub fn ip_to_addr(ip: &[u8], family: AddrFamily) -> Result<Addr, Error> {
 /// Like [`ip_to_addr`], but an IPv4 address in IPv6 form is an IPv4 address and
 /// all others are IPv6 addresses, `netutil.IPToAddrNoMapped`.
 pub fn ip_to_addr_no_mapped(ip: &[u8]) -> Result<Addr, Error> {
-    match Addr::from_slice(ip).map(Addr::unmap) {
+    match Addr::from_slice(ip).map(|a| a.unmap()) {
         Some(a) if a.is_4() => Ok(a),
         _ => ip_to_addr(ip, AddrFamily::V6),
     }
@@ -553,19 +553,30 @@ impl Display for AddrFamily {
 }
 
 /// Orders IPv4 addresses before IPv6 ones, and invalid addresses last.
+///
+/// This is not a total order if both addresses are invalid, so
+/// [`slice::sort_by`] may panic on a list with several of them.
 pub fn prefer_ipv4(a: &Addr, b: &Addr) -> Ordering {
     prefer(a, b, Addr::is_4)
 }
 
 /// Orders IPv6 addresses before IPv4 ones, and invalid addresses last.
+///
+/// This is not a total order if both addresses are invalid, so
+/// [`slice::sort_by`] may panic on a list with several of them.
 pub fn prefer_ipv6(a: &Addr, b: &Addr) -> Ordering {
     prefer(a, b, Addr::is_6)
 }
 
-fn prefer(a: &Addr, b: &Addr, first: fn(Addr) -> bool) -> Ordering {
-    // Go calls each of two invalid addresses the greater one.  Rust's sort needs
-    // a total order, and the sorted result is the same.
-    (!a.is_valid(), !first(*a), a).cmp(&(!b.is_valid(), !first(*b), b))
+fn prefer(a: &Addr, b: &Addr, first: fn(&Addr) -> bool) -> Ordering {
+    // Like Go, call each of two invalid addresses the greater one.
+    if !a.is_valid() {
+        return Ordering::Greater;
+    } else if !b.is_valid() {
+        return Ordering::Less;
+    }
+
+    (!first(a), a).cmp(&(!first(b), b))
 }
 
 /// A prefix whose text may be an address without the number of bits,
@@ -583,7 +594,9 @@ impl Prefix {
 
         let addr = Addr::from_text(s)?;
 
-        Ok(Self(netip::Prefix::from_addr(addr, addr.bit_len())))
+        let bits = addr.bit_len();
+
+        Ok(Self(netip::Prefix::from_addr(addr, bits)))
     }
 }
 

@@ -16,3 +16,7 @@
 | `aghhttp.JSONTime`, `Time.UnixNano` | Di luar tahun 1678 sampai 2262, termasuk waktu nol, hasilnya melimpah | `agh_json::Time::unix_nanos` |
 | `time.LoadLocation` | Berkas rusak di `ZONEINFO` tidak dilaporkan (`err` tertutup variabel dalam): hasilnya database sistem atau `unknown time zone` | `agh_json::Location::load` |
 | `time`, pembaca TZif | Berkas versi 4 ditolak | `agh_json::Location` |
+| golibs `stringutil.ContainsFold` | Lipatan huruf rune pertama hanya dicoba sekali: huruf ketiga dalam satu lipatan (K, k, tanda Kelvin; S, s, `ſ`) tidak dicari sebagai awal kecocokan. Potongan yang dibandingkan sepanjang byte `substr`, jadi huruf yang lipatannya beda panjang tidak cocok di tengah teks | `agh_base::stringutil::contains_fold` |
+| golibs `hostsfile.DefaultStorage.Add` | Record tanpa nama tetap membuat entri kosong untuk alamatnya, sehingga ikut terlihat di `RangeNames` dan `Equal` | `agh_base::hostsfile::DefaultStorage::add` |
+| golibs `netutil.PreferIPv4`, `PreferIPv6` | Dari dua alamat tidak sah, yang pertama selalu dianggap lebih besar, jadi ini bukan urutan total | `agh_base::netutil::prefer_ipv4` |
+| `strconv.ParseFloat` | Eksponen desimal berhenti dihitung di 10000, sehingga angka dengan mantisa sangat panjang bernilai salah (`0.` + 100000 nol + `1e100001` menjadi 0) | `agh_base::strconv::parse_float` |
