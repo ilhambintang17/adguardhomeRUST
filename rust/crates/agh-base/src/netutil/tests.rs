@@ -271,10 +271,13 @@ fn ips() {
     assert!(!is_valid_ip_prefix_string("::1%lo/64"));
 
     let v6 = Addr::V6_LOCALHOST;
-    let mut addrs = [Addr::INVALID, v6, Addr::INVALID, v4];
-    addrs.sort_by(prefer_ipv4);
-    assert_eq!(addrs, [v4, v6, Addr::INVALID, Addr::INVALID]);
-    addrs.sort_by(prefer_ipv6);
+    let mut addrs = [Addr::INVALID, v6.clone(), Addr::INVALID, v4.clone()];
+    sort_prefer_ipv4(&mut addrs);
+    assert_eq!(
+        addrs,
+        [v4.clone(), v6.clone(), Addr::INVALID, Addr::INVALID]
+    );
+    sort_prefer_ipv6(&mut addrs);
     assert_eq!(addrs, [v6, v4, Addr::INVALID, Addr::INVALID]);
 
     assert_eq!(AddrFamily::from_rr_type(1).to_string(), "ipv4");
@@ -439,8 +442,12 @@ fn check_networks(networks: &[&str], f: fn(Addr) -> bool) {
             *b |= (0xff_u32 >> (8 - host_bits)) as u8;
         }
         let last = Addr::from_slice(&last).unwrap();
-        for addr in [first, last, first.prev(), last.next()] {
-            assert_eq!(f(addr), set.contains(addr), "{addr} near {p}");
+        for addr in [first.clone(), last.clone(), first.prev(), last.next()] {
+            assert_eq!(
+                f(addr.clone()),
+                set.contains(addr.clone()),
+                "{addr} near {p}"
+            );
         }
     }
     assert!(!f(Addr::INVALID));
@@ -485,4 +492,28 @@ fn known_networks() {
     ];
     special.extend(LOCALLY_SERVED);
     check_networks(&special, is_special_purpose);
+}
+
+#[test]
+fn sorting_many_invalid_addresses() {
+    let v4 = Addr::V4_LOCALHOST;
+    let v6 = Addr::V6_LOCALHOST;
+    let mut addrs: Vec<_> = (0..3000)
+        .map(|i| match i * 7 % 5 {
+            0 => v4.clone(),
+            1 => v6.clone(),
+            _ => Addr::INVALID,
+        })
+        .collect();
+    let want = |first: &Addr, second: &Addr| {
+        [(first, 600), (second, 600), (&Addr::INVALID, 1800)]
+            .into_iter()
+            .flat_map(|(a, n)| std::iter::repeat_n(a.clone(), n))
+            .collect::<Vec<_>>()
+    };
+
+    sort_prefer_ipv4(&mut addrs);
+    assert_eq!(addrs, want(&v4, &v6));
+    sort_prefer_ipv6(&mut addrs);
+    assert_eq!(addrs, want(&v6, &v4));
 }

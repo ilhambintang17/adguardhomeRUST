@@ -52,8 +52,7 @@ func must[T any](v T, err error) (res T) {
 	return v
 }
 
-// join makes one result from several values.  Bytes that are not UTF-8 become
-// U+FFFD, since the port shows values as text.
+// join makes one result from several values.  Bytes are kept as they are.
 func join(vals ...any) (s string) {
 	sb := &strings.Builder{}
 	for i, v := range vals {
@@ -63,7 +62,7 @@ func join(vals ...any) (s string) {
 		_, _ = fmt.Fprint(sb, v)
 	}
 
-	return string([]rune(sb.String()))
+	return sb.String()
 }
 
 func main() {

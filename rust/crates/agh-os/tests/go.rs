@@ -406,7 +406,11 @@ async fn rdns_process() {
         );
         let ip = Addr::parse(addr).unwrap();
 
-        assert_eq!(r.process(ip).await, (want.to_owned(), true), "{addr}");
+        assert_eq!(
+            r.process(ip.clone()).await,
+            (want.to_owned(), true),
+            "{addr}"
+        );
         assert_eq!(hits.load(Ordering::Relaxed), 1);
 
         assert_eq!(r.process(ip).await, (want.to_owned(), false), "{addr}");
@@ -427,18 +431,18 @@ async fn rdns_zero_ttl() {
         },
     );
     let ip = Addr::parse("1.2.3.4").unwrap();
-    assert_eq!(r.process(ip).await, ("first".to_owned(), true));
+    assert_eq!(r.process(ip.clone()).await, ("first".to_owned(), true));
 
     *answer.lock().unwrap() = Some(("second".to_owned(), Duration::from_secs(3600)));
     let start = Instant::now();
-    while r.process(ip).await != ("second".to_owned(), true) {
+    while r.process(ip.clone()).await != ("second".to_owned(), true) {
         assert!(start.elapsed() < 2 * cache_ttl);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
     let start = Instant::now();
     while start.elapsed() < 2 * cache_ttl {
-        assert!(!r.process(ip).await.1);
+        assert!(!r.process(ip.clone()).await.1);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

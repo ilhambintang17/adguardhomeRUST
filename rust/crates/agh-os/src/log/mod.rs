@@ -349,7 +349,6 @@ impl Logger {
 
     /// Returns a guard that writes the queue out when it is dropped, and also
     /// installs a panic hook that does the same.  `main` should hold it.
-    #[must_use]
     pub fn flush_guard(&self) -> FlushGuard {
         let shared = self.inner.as_ref().map(|inner| Arc::clone(&inner.shared));
         if let Some(shared) = &shared {
