@@ -70,10 +70,10 @@ called out in the row. Entries marked not applicable state their scope reason.
 | `FuzzCosmeticRule_Match` | not applicable | Fuzzes the omitted cosmetic matcher. |
 | `TestSplitWithEscapeCharacter` | mapped | O's escaped `$client`/modifier cases exercise escaped separators through the DNS rule parser. |
 | `TestPatternToRegexp` | mapped | O `Input::Regexp` compares compile validity and match behavior for fixed Go regexp patterns; O rule cases cover wildcard-to-regexp behavior. |
-| `TestNetworkRule_options` | partial | O covers DNS-relevant parse errors and observable match behavior; the Go test's internal enabled/disabled option bitset assertions have no Rust API counterpart. |
-| `TestNetworkRuleOption_Count` | partial | The private Go bit-count accessor has no Rust API; observable rule priority is covered by O. |
-| `TestNetworkRule_disabledOptions` | partial | The private Go option-bit accessor has no Rust API; DNS-relevant positive/negative option behavior is checked through O. |
-| `TestNetworkRule_Match_simpleBasicRules` | partial | O covers the DNS hostname and `/*` branches; the test's arbitrary web URL/path request branches are outside this crate. |
+| `TestNetworkRule_options` | partial | The Go test calls exported `IsOptionEnabled`/`IsOptionDisabled` bitset introspection methods; Rust has no option-bitset API. O checks DNS-visible parse and matching behavior for option modifiers. |
+| `TestNetworkRuleOption_Count` | partial | Go exports `NetworkRuleOption.Count`, but Rust does not expose the internal option bitset. O compares observable rule priority, including option-specificity cases. |
+| `TestNetworkRule_disabledOptions` | partial | The Go test calls exported option-bitset introspection methods; Rust exposes DNS match results only. O checks the `document,~extension` combination through matching. |
+| `TestNetworkRule_Match_simpleBasicRules` | partial | O includes exact DNS equivalents for `||host.example^`, `||host.example/*`, and `/host\.example/`, plus the GitHub false-positive boundary hosts. The arbitrary web URL/path branches are outside this crate. |
 | `TestNetworkRule_invalidModifiers` | mapped | O `Input::Rule` fixed cases compare parser errors for invalid DNS-relevant modifiers. |
 | `TestNetworkRule_Match_case` | mapped | O checks `match-case`, mixed-case hostnames, Unicode fold cases and generated mutations. |
 | `TestNetworkRule_Match_thirdParty` | partial | O covers the DNS first-party context and parsed flags; non-DNS third-party request contexts are not represented by `DnsRequest`. |
@@ -99,12 +99,12 @@ called out in the row. Entries marked not applicable state their scope reason.
 | `TestNetworkRule_requestTypeModifiers` | partial | The DNS document request branch is covered by O; the rest of Go's web request-type bitset is outside this crate. |
 | `TestFindShortcut` | mapped | O `Input::Rule` returns the computed shortcut and compares it with Go for fixed and generated patterns. |
 | `TestFindRegexShortcut` | mapped | O `Input::Rule` returns regex shortcuts; the regex fixed corpus includes complex and no-shortcut patterns. |
-| `TestParseCTags` | partial | O compares ctag parse errors and positive/negative rule matching; the Go test's internal sorted-set contents are not exposed by the Rust API. |
+| `TestParseCTags` | partial | O compares the exact `phone|pc|~printer`, `device_pc0123`, and invalid `pc|~phone|bad.` forms using parser results and DNS match outcomes. The Go test's internal sorted-set contents are not exposed by the Rust API. |
 | `TestNetworkRule_cTagRules` | mapped | O's ctag fixed groups cover selection, exclusion and badfilter interactions. |
-| `TestParseClients` | partial | O compares client modifier parse errors and match behavior, including quoted IDs and escaped separators; internal Go set contents have no Rust API counterpart. |
+| `TestParseClients` | partial | O covers all eight exact Go inputs (single/multiple IPs, allow plus restriction, quoted Frank/Mary IDs, and mixed Kids/Mom/Dad IDs) through DNS match outcomes. Internal Go client-set contents have no Rust API counterpart. |
 | `TestParseClients_invalid` | mapped | O `Input::Rule` fixed cases include empty and malformed client values and compare parse errors. |
 | `TestNetworkRule_negatesBadfilter` | mapped | O's badfilter fixed matrices compare effective basic rule and all matched network rules. |
-| `TestCompareFold` | partial | Unicode folding behavior is exercised in O's regex/hostname fixed and generated inputs; the Go helper itself is not a Rust API. |
+| `TestCompareFold` | partial | The Go helper test covers ASCII fold/equality/order/length cases; the helper itself is not a Rust API. O compares observable ASCII and Unicode hostname/regex matching. |
 | `TestNewMatchingResult` | partial | DNS basic/badfilter selection is covered by O; document/source result fields are outside the DNS-only result type. |
 | `TestMatchingResult_GetCosmeticOption` | not applicable | Cosmetic result-option bit logic is outside this crate. |
 | `TestGetDNSBasicRule` | mapped | O and A cover empty/basic/allow/important/stealth/badfilter DNS basic-rule selection. |
@@ -114,14 +114,14 @@ called out in the row. Entries marked not applicable state their scope reason.
 | `FuzzHostRule_Match` | mapped | O's generated host-line and query batches compare hosts parsing and lookup, including invalid bytes. |
 | `TestNewRequest` | not applicable | Constructs the general web request type and URL metadata; Rust exposes `DnsRequest` only. |
 | `TestRequestType_Count` | not applicable | Counts the general web request-type bitset; no equivalent Rust public type exists. |
-| `TestFillRequestForHostname` | partial | O exercises the DNS synthetic URL/hostname matching and PSL-sensitive cases; the general Go `Request` fields and helper API are not ported. |
+| `TestFillRequestForHostname` | partial | O asks the Go oracle to construct `NewRequestForHostname` and compares DNS hostname matching with Rust's `DnsRequest`, including document type and PSL-sensitive behavior. General URL and source fields/helper API are outside the Rust DNS API. |
 | `TestNetworkRule_Match_dnsRewrite` | mapped | O's DNS rewrite type fixed group compares successful/invalid rewrite rules and their exposed values. |
 | `TestNetworkRule_Match_dnsRewriteReverse` | mapped | O checks PTR rewrite parsing and trailing-dot normalization. |
 | `TestNewNetworkRule_dnsRewriteParseErrors` | mapped | O `Input::Rule` has invalid address, type, field-count, parameter and hostname rewrite values. |
 | `TestNewNetworkRule_dnsRewriteRCode` | mapped | O compares supported and unsupported shorthand/full-form response codes. |
-| `TestEffectiveTLDPlusOne` | partial | O checks public-suffix data through DNS wildcard-domain/denyallow behavior; the Go request helper's returned eTLD+1 value is not exposed by Rust. |
-| `TestNewRule` | partial | O covers DNS network/host/comment classification; cosmetic rule parsing and its errors are out of scope. |
-| `FuzzNewRule` | partial | O's generator includes DNS network, hosts, comments and cosmetic-looking lines; general rule storage/cosmetic classification is out of scope. |
+| `TestEffectiveTLDPlusOne` | partial | O checks public-suffix data through DNS wildcard-domain/denyallow behavior; the direct Go helper result is not exposed by the Rust API. |
+| `TestNewRule` | partial | O compares DNS network/host parsing and list behavior for comments; generic rule-kind classification and cosmetic parsing/errors are outside this crate. |
+| `FuzzNewRule` | partial | O generates DNS network, hosts, comments and cosmetic-looking list lines and compares their DNS list behavior; generic rule-kind classification and cosmetic parsing are outside this crate. |
 
 ## Package `filterlist`
 

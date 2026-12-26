@@ -1174,10 +1174,7 @@ fn fixed() -> Vec<Input> {
         queries: vec![Query::new("example.org")],
     });
     cases.push(Input::Match {
-        lists: vec![(
-            1,
-            b"||example.org^$script\n@@http://example.org^".to_vec(),
-        )],
+        lists: vec![(1, b"||example.org^$script\n@@http://example.org^".to_vec())],
         queries: vec![Query::new("example.org")],
     });
     cases.push(Input::Match {
@@ -1197,10 +1194,7 @@ fn fixed() -> Vec<Input> {
             Query::new("test2.example.org"),
         ],
     });
-    cases.push(Input::rule(
-        "://104.154.",
-        &["104.154.1.1", "1.104.154.1"],
-    ));
+    cases.push(Input::rule("://104.154.", &["104.154.1.1", "1.104.154.1"]));
     cases.push(Input::rule(
         "/sub.",
         &[
@@ -1209,6 +1203,181 @@ fn fixed() -> Vec<Input> {
             "sub2.host.org",
             "2sub.host.org",
         ],
+    ));
+    cases.push(Input::rule(
+        "||github.com^",
+        &[
+            "dualstack.log.github.com-east-1.elb.amazonaws.com",
+            "dualstack.log.github.com1-east-1.elb.amazonaws.com",
+        ],
+    ));
+    cases.push(Input::rule("||host.example^", &["host.example"]));
+    cases.push(Input::rule("||host.example/*", &["host.example"]));
+    cases.push(Input::rule(r"/host\.example/", &["host.example"]));
+
+    // Exact DNS-visible parser and matching cases from rules/internal_test.go.
+    cases.push(Input::Match {
+        lists: vec![(
+            1,
+            concat!(
+                "||ctag-mixed.example^$ctag=phone|pc|~printer\n",
+                "||ctag-token.example^$ctag=device_pc0123\n",
+                "||client-ip-list.example^$client=127.0.0.1|127.0.0.2\n",
+                "||client-ip.example^$client=127.0.0.1|~127.0.0.2\n",
+                "||client-phone.example^$client=~\"Frank's phone\"\n",
+                "||client-mixed-id.example^$client=~\"Frank's phone\"|'Frank\\'s laptop'\n",
+                "||client-mary.example^$client=~'Mary\\'s\\, John's\\, and Boris\\'s laptops'\n",
+                "||client-family.example^$client=~Mom|~Dad|\"Kids\""
+            )
+            .as_bytes()
+            .to_vec(),
+        )],
+        queries: vec![
+            query("ctag-mixed.example", "", "", 0, 0, &["phone"], &[], false),
+            query("ctag-mixed.example", "", "", 0, 0, &["pc"], &[], false),
+            query("ctag-mixed.example", "", "", 0, 0, &["printer"], &[], false),
+            query("ctag-mixed.example", "", "", 0, 0, &["other"], &[], false),
+            query(
+                "ctag-token.example",
+                "",
+                "",
+                0,
+                0,
+                &["device_pc0123"],
+                &[],
+                false,
+            ),
+            query(
+                "ctag-token.example",
+                "",
+                "",
+                0,
+                0,
+                &["device_pc"],
+                &[],
+                false,
+            ),
+            query(
+                "client-ip-list.example",
+                "127.0.0.1",
+                "",
+                0,
+                0,
+                &[],
+                &[],
+                false,
+            ),
+            query(
+                "client-ip-list.example",
+                "127.0.0.2",
+                "",
+                0,
+                0,
+                &[],
+                &[],
+                false,
+            ),
+            query(
+                "client-ip-list.example",
+                "127.0.0.3",
+                "",
+                0,
+                0,
+                &[],
+                &[],
+                false,
+            ),
+            query("client-ip.example", "127.0.0.1", "", 0, 0, &[], &[], false),
+            query("client-ip.example", "127.0.0.2", "", 0, 0, &[], &[], false),
+            query("client-ip.example", "127.0.0.3", "", 0, 0, &[], &[], false),
+            query(
+                "client-phone.example",
+                "",
+                "",
+                0,
+                0,
+                &[],
+                &["Frank's phone"],
+                false,
+            ),
+            query(
+                "client-phone.example",
+                "",
+                "",
+                0,
+                0,
+                &[],
+                &["Frank's laptop"],
+                false,
+            ),
+            query(
+                "client-mixed-id.example",
+                "",
+                "",
+                0,
+                0,
+                &[],
+                &["Frank's laptop"],
+                false,
+            ),
+            query(
+                "client-mixed-id.example",
+                "",
+                "",
+                0,
+                0,
+                &[],
+                &["Frank's phone"],
+                false,
+            ),
+            query(
+                "client-mixed-id.example",
+                "",
+                "",
+                0,
+                0,
+                &[],
+                &["Other"],
+                false,
+            ),
+            query(
+                "client-mary.example",
+                "",
+                "",
+                0,
+                0,
+                &[],
+                &["Mary's, John's, and Boris's laptops"],
+                false,
+            ),
+            query(
+                "client-mary.example",
+                "",
+                "",
+                0,
+                0,
+                &[],
+                &["Another laptop"],
+                false,
+            ),
+            query("client-family.example", "", "", 0, 0, &[], &["Kids"], false),
+            query("client-family.example", "", "", 0, 0, &[], &["Mom"], false),
+            query("client-family.example", "", "", 0, 0, &[], &["Dad"], false),
+            query(
+                "client-family.example",
+                "",
+                "",
+                0,
+                0,
+                &[],
+                &["Other"],
+                false,
+            ),
+        ],
+    });
+    cases.push(Input::rule(
+        "||ctag-invalid.example^$ctag=pc|~phone|bad.",
+        &["ctag-invalid.example"],
     ));
     cases
 }
