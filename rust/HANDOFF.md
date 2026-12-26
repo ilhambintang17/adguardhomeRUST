@@ -1,7 +1,7 @@
 # Serah terima
 
-Diperbarui: 2026-12-26, saat pengguna meminta stop sebelum batas pemakaian. Semua agen sudah berhenti, semua pekerjaan sudah di-commit lokal.
-Prompt untuk melanjutkan: `../../PROMPT-LANJUT.md`. Aturan kerja lengkap: `../../PROMPT.md`.
+Diperbarui 2026-12-27 saat pengguna meminta stop. Semua subagen dan job tugas dihentikan. Snapshot WIP ada di commit lokal pada worktree masing-masing.
+Prompt penerus terbaru: [PROMPT-LANJUT.md](PROMPT-LANJUT.md). Gunakan maksimal tiga subagen. Aturan lengkap ada di `../../PROMPT.md` dan bukti terbaru di [REPORT.md](REPORT.md).
 
 ## Posisi
 
@@ -13,17 +13,21 @@ Branch `rust-rewrite`. Tidak ada push.
 | 1 | `agh-base`, `agh-json`, `agh-os` | selesai, direview, tergabung |
 | 1b | `agh-dnsmsg` | selesai, direview, tergabung |
 | 11 | `agh-sys` | selesai, direview, tergabung |
-| 3b | `agh-bbolt` | **belum digabung.** `.worktrees/s-bbolt` (`aa89592f`, `wip:`). Perbaikan temuan review sudah ditulis, `cargo test` dan clippy crate lolos |
-| 2 | `agh-urlfilter` | worktree `.worktrees/s2-urlfilter` dibuat, belum ada kode |
-| 3 | `agh-dnsproxy` | worktree `.worktrees/s3-dnsproxy` dibuat, belum ada kode |
-| M1, 4 sampai 10, 12, 13 | - | belum dimulai |
+| 3b | `agh-bbolt` | `s-bbolt` `dad33293` WIP. Kode terakhir `2734430f`. Perlu fuzz 600 detik ulang dan review independen. |
+| 2 | `agh-urlfilter` | `s2-urlfilter` `a2b973c7` WIP. Port dan oracle tersedia. Masih ada selisih pada input acak regex. |
+| 3 | `agh-dnsproxy` | `s3-dnsproxy` `b09cdea6` WIP. Port dasar dan oracle tersedia, snapshot terakhir belum diuji ulang. |
+| 5 (DNSCrypt) | `agh-dnscrypt` | `s5-dnscrypt` `6a109702` WIP. Oracle Go, parser stamp dan tes Rust tersedia. Modul sertifikat, klien dan server belum ada. |
+| Persiapan | harness, config, DHCP | `harness` `143119c0`, `prep-config` `5512bfed`, `prep-dhcp` `7a62e14a`. Urutan merge masih menunggu Gelombang 1. |
+| Persiapan | runtime | Worktree `prep-runtime` dibuat pada `b12e2b28`; oracle dan spec masih kosong. |
+| M1, 4 sampai 10, 12, 13 | - | Implementasi setelah pekerjaan Gelombang 1 masih terbuka. |
 
 `FEATURES.md`: 0 dari 447 baris ditandai di `features.done`. Penandaan belum pernah dikerjakan.
 
 ## Yang belum terbukti
 
-- `agh-bbolt`: fuzz 10 menit belum diulang sesudah perbaikan, review ulang belum ada. Temuan yang diperbaiki: gagal `fdatasync` sesudah menulis meta bisa merusak database, urutan fsync tanpa tes, merge menyisakan branch beranak satu, id halaman tidak dicek, overflow di `page.rs`, pengecekan tipe gob berulang.
-- Fuzz 600 s belum diulang sesudah ubahan terakhir: `agh-base` (sort helper), `agh-os` (log menunggu), `agh-sys` (`InitService::run`).
+- Fuzz bbolt dihentikan saat stop dan keluar 143. Review independen ulang masih tertunda. Perbaikan WIP mencakup pemulihan sesudah kegagalan fsync, validasi halaman, dan guard ID transaksi.
+- Fuzz 600 s `agh-base` terbukti lulus dengan zero diff, 21 kasus tetap dan 29.987.400 acak (`seed 2026122601`). `agh-os` dihentikan, `agh-sys` belum sempat dijalankan dalam antrean fuzz.
+- Di `rust-rewrite` (`b12e2b28`) sesi 2026-12-27: `cargo test --workspace` lolos **173 passed (23 suites, 46.52s)** termasuk `agh-sys::services_same_as_go` (140 random, 0 diffs), dan `rootlesskit unshare -nm true` exit 0. Blocker lama `NoNewPrivs=1` tidak terjadi di sesi ini; Docker socket lokal tetap tidak tersedia.
 - `agh-json` tes `location_local_tz_env` pernah gagal sekali; tidak muncul lagi dalam 23 run. Dugaan (belum terbukti): proses anak menimpa biner oracle induk. Path sudah unik per proses.
 
 ## Keputusan yang menunggu pengguna
@@ -33,7 +37,7 @@ Branch `rust-rewrite`. Tidak ada push.
 
 ## Utang harness
 
-- `fastest_addr` di `dnsdiff`, `safebrowsing`/`parental` (stub lokal, scope 7/10), `ipset` (namespace, scope 8).
+- `fastest-addr` dan `aged-data` di branch `harness` lulus pembanding Go lawan Go dengan 0 perbedaan tetap. `safebrowsing`/`parental` (stub lokal, scope 7/10) dan `ipset` (namespace, scope 8) masih terbuka.
 - M1: bandingkan juga dengan `bin/goslice`, bukan hanya Go penuh.
 
 ## Lingkungan
