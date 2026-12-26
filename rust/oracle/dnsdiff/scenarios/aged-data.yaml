@@ -1,0 +1,3 @@
+x-dnsdiff: {aged_data: true}
+querylog: {interval: 168h}
+statistics: {interval: 168h}

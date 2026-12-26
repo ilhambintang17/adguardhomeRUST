@@ -39,6 +39,12 @@ type options struct {
 	// Forwarded adds the headers of a reverse proxy to DoH requests.
 	Forwarded bool `yaml:"forwarded"`
 
+	// FastestAddr adds a fixed case with two upstreams and one usable address.
+	FastestAddr bool `yaml:"fastest_addr"`
+
+	// AgedData starts both binaries with the same Go-generated files.
+	AgedData bool `yaml:"aged_data"`
+
 	// Timeout overrides the client exchange timeout for this scenario.
 	Timeout time.Duration `yaml:"timeout"`
 
@@ -145,7 +151,13 @@ func newServer(bin, ref, here, scenario string, base int) (s *server) {
 		check(os.WriteFile(filepath.Join(s.dir, "data/filters", filepath.Base(f)), must(os.ReadFile(f)), 0o600))
 	}
 
-	s.stub, s.stub2 = runStub(s.addr("STUB"), true), runStub(s.addr("STUB2"), false)
+	var modify, modify2 func(*dns.Msg)
+	if s.opts.FastestAddr {
+		modify = func(m *dns.Msg) { fastestAnswer(m, false) }
+		modify2 = func(m *dns.Msg) { fastestAnswer(m, true) }
+	}
+	s.stub = runStub(s.addr("STUB"), true, modify)
+	s.stub2 = runStub(s.addr("STUB2"), false, modify2)
 	if strings.Contains(string(must(os.ReadFile(here+"/scenarios/"+scenario+".yaml"))), "{{UPDOT}}") {
 		s.startUpstream(ref)
 	}
