@@ -139,18 +139,23 @@ called out in the row. Entries marked not applicable state their scope reason.
 
 ## Executed reference tests
 
-Command (from the repository root):
+Command (from the worktree root):
 
 ```text
-TMPDIR="$PWD/rust/target/urlfilter-audit-tmp" rtk proxy go test -count=1 github.com/AdguardTeam/urlfilter github.com/AdguardTeam/urlfilter/rules github.com/AdguardTeam/urlfilter/filterlist
+rtk proxy env TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/urlfilter-partial-map-tmp go test -count=1 github.com/AdguardTeam/urlfilter github.com/AdguardTeam/urlfilter/rules github.com/AdguardTeam/urlfilter/filterlist
 ```
 
 Output:
 
 ```text
-ok  	github.com/AdguardTeam/urlfilter          0.008s
-ok  	github.com/AdguardTeam/urlfilter/rules    0.008s
+ok  	github.com/AdguardTeam/urlfilter           0.007s
+ok  	github.com/AdguardTeam/urlfilter/rules     0.009s
 ok  	github.com/AdguardTeam/urlfilter/filterlist 0.047s
+```
+
+```text
+rtk proxy env TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/urlfilter-partial-map-tmp go vet github.com/AdguardTeam/urlfilter github.com/AdguardTeam/urlfilter/rules github.com/AdguardTeam/urlfilter/filterlist
+exit status: 0; no diagnostics
 ```
 
 The temporary directory was removed after the run. This command runs the Go
