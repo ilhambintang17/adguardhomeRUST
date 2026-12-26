@@ -1,0 +1,3 @@
+# One call per line: the name of the operation and its arguments.  %XX is a byte.
+names %C3%A9\.
+names \\.

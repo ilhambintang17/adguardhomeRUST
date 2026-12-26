@@ -96,15 +96,17 @@ fn truncate_keeps_opt_last() {
 #[test]
 fn truncation() {
     let owner = "http.service.tcp.srv.k8s.example.org.";
-    let mut base = Msg::default();
-    base.answer = (0..61)
-        .map(|i| {
-            srv(
-                owner,
-                format!("10-144-230-{i}.default.pod.k8s.example.org."),
-            )
-        })
-        .collect();
+    let mut base = Msg {
+        answer: (0..61)
+            .map(|i| {
+                srv(
+                    owner,
+                    format!("10-144-230-{i}.default.pod.k8s.example.org."),
+                )
+            })
+            .collect(),
+        ..Msg::default()
+    };
     base.extra = (0..5)
         .map(|i| a(&format!("ip-10-10-52-5{i}.subdomain.example.org."), 50 + i))
         .collect();
@@ -255,8 +257,10 @@ fn nsec_bitmap_round_trip() {
 #[test]
 fn len_of_records_without_data() {
     for t in [TYPE_A, TYPE_AAAA, TYPE_L32] {
-        let mut m = Msg::default();
-        m.answer = vec![rr("example.org.", t, RData::empty(t))];
+        let mut m = Msg {
+            answer: vec![rr("example.org.", t, RData::empty(t))],
+            ..Msg::default()
+        };
         // The preference of L32 is written even without an address.
         check_len(&m, true);
     }
@@ -327,16 +331,18 @@ fn edns_options_round_trip() {
 }
 
 fn svcb(value: Vec<SvcbParam>) -> Msg {
-    let mut m = Msg::default();
-    m.answer = vec![rr(
-        ".",
-        TYPE_SVCB,
-        RData::Svcb(Box::new(Svcb {
-            priority: 1,
-            target: name("."),
-            value,
-        })),
-    )];
+    let mut m = Msg {
+        answer: vec![rr(
+            ".",
+            TYPE_SVCB,
+            RData::Svcb(Box::new(Svcb {
+                priority: 1,
+                target: name("."),
+                value,
+            })),
+        )],
+        ..Msg::default()
+    };
 
     m
 }

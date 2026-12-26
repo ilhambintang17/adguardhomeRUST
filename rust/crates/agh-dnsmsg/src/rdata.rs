@@ -568,10 +568,10 @@ impl RData {
 
         match &mut data {
             Self::A(a) => {
-                last!(*a, unpack_ipv4(msg, off).map(Some), "A.A");
+                last!(*a, unpack_ipv4(msg, off).map(Some), "A");
             }
             Self::Aaaa(a) => {
-                last!(*a, unpack_ipv6(msg, off).map(Some), "AAAA.AAAA");
+                last!(*a, unpack_ipv6(msg, off).map(Some), "AAAA");
             }
             Self::Ns(n) => {
                 last!(*n, unpack_name(msg, off), "NS.Ns");

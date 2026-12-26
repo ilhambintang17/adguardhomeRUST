@@ -266,6 +266,10 @@ impl Record {
                     self.ttl, self.class, self.rtype
                 );
             }
+            RData::Other(_) if self.rtype == TYPE_TSIG => {
+                out.extend_from_slice(b"\n;; TSIG PSEUDOSECTION:\n; ");
+                self.header_text(out);
+            }
             RData::Other(_) if matches!(self.rtype, TYPE_NULL | TYPE_TKEY) => {
                 out.push(b';');
                 self.header_text(out);
@@ -324,6 +328,12 @@ impl Record {
                 }
             }
             RData::Opt(_) => {}
+            RData::Other(values) if crate::rdata::schema(self.rtype).is_none() => {
+                if let Some(Value::Bytes(b)) = values.first() {
+                    let _ = write!(out, "\\# {} ", b.len());
+                    hex(out, b, false);
+                }
+            }
             RData::Other(values) => fields_text(out, self.rtype, values),
         }
     }
@@ -402,9 +412,9 @@ fn octet_text(out: &mut Vec<u8>, s: &[u8]) {
     out.push(b'"');
 }
 
-/// Appends a time in the form `20060102150405`.  The serial number arithmetic
-/// of the original changes nothing before the year 2106.
-fn time_text(out: &mut Vec<u8>, t: u32) {
+/// Appends a time in the form `20060102150405`.  For the 32 bit times the serial
+/// number arithmetic of the original changes nothing before the year 2106.
+fn time_text(out: &mut Vec<u8>, t: u64) {
     let (days, secs) = (t / 86400, t % 86400);
     // Days to a date of the proleptic Gregorian calendar, with years that start
     // in March.
@@ -416,7 +426,7 @@ fn time_text(out: &mut Vec<u8>, t: u32) {
     let mp = (5 * doy + 2) / 153;
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + u32::from(month <= 2);
+    let year = yoe + era * 400 + u64::from(month <= 2);
     let _ = write!(
         out,
         "{year:04}{month:02}{day:02}{:02}{:02}{:02}",
@@ -564,9 +574,9 @@ fn fields_text(out: &mut Vec<u8>, t: u16, v: &[Value]) {
         TYPE_SIG | TYPE_RRSIG => {
             out.extend_from_slice(type_text(int(0) as u16).as_bytes());
             let _ = write!(out, " {} {} {} ", int(1), int(2), int(3));
-            time_text(out, int(4) as u32);
+            time_text(out, u64::from(int(4) as u32));
             out.push(b' ');
-            time_text(out, int(5) as u32);
+            time_text(out, u64::from(int(5) as u32));
             let _ = write!(out, " {} ", int(6));
             name::sprint(out, bytes(7));
             out.push(b' ');
@@ -608,12 +618,22 @@ fn fields_text(out: &mut Vec<u8>, t: u16, v: &[Value]) {
             out.push(b' ');
             out.extend_from_slice(bytes(0));
             out.push(b' ');
-            time_text(out, int(1) as u32);
+            time_text(out, u64::from(int(1) as u32));
             out.push(b' ');
-            time_text(out, int(2) as u32);
+            time_text(out, u64::from(int(2) as u32));
             let _ = write!(out, " {} {} {} ", int(3), int(4), int(5));
             hex(out, bytes(6), false);
             let _ = write!(out, " {} ", int(7));
+            hex(out, bytes(8), false);
+        }
+        TYPE_TSIG => {
+            out.push(b' ');
+            out.extend_from_slice(bytes(0));
+            out.push(b' ');
+            time_text(out, int(1));
+            let _ = write!(out, " {} {} ", int(2), int(3));
+            hex(out, bytes(4), true);
+            let _ = write!(out, " {} {} {} ", int(5), int(6), int(7));
             hex(out, bytes(8), false);
         }
         TYPE_URI => {
