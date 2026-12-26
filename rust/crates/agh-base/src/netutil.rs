@@ -554,18 +554,44 @@ impl Display for AddrFamily {
 
 /// Orders IPv4 addresses before IPv6 ones, and invalid addresses last.
 ///
-/// This is not a total order if both addresses are invalid, so
-/// [`slice::sort_by`] may panic on a list with several of them.
+/// Like in Go, this is not a total order if both addresses are invalid.  Do not
+/// pass it to [`slice::sort_by`], which may panic then; use
+/// [`sort_prefer_ipv4`] or [`sort_prefer_ipv6`].
 pub fn prefer_ipv4(a: &Addr, b: &Addr) -> Ordering {
     prefer(a, b, Addr::is_4)
 }
 
 /// Orders IPv6 addresses before IPv4 ones, and invalid addresses last.
 ///
-/// This is not a total order if both addresses are invalid, so
-/// [`slice::sort_by`] may panic on a list with several of them.
+/// Like in Go, this is not a total order if both addresses are invalid.  Do not
+/// pass it to [`slice::sort_by`], which may panic then; use
+/// [`sort_prefer_ipv4`] or [`sort_prefer_ipv6`].
 pub fn prefer_ipv6(a: &Addr, b: &Addr) -> Ordering {
     prefer(a, b, Addr::is_6)
+}
+
+/// Sorts IPv4 addresses before IPv6 ones, and invalid addresses last, in the
+/// order of Go's `slices.SortFunc` with `netutil.PreferIPv4`.
+pub fn sort_prefer_ipv4(addrs: &mut [Addr]) {
+    sort_prefer(addrs, prefer_ipv4);
+}
+
+/// Sorts IPv6 addresses before IPv4 ones, and invalid addresses last, in the
+/// order of Go's `slices.SortFunc` with `netutil.PreferIPv6`.
+pub fn sort_prefer_ipv6(addrs: &mut [Addr]) {
+    sort_prefer(addrs, prefer_ipv6);
+}
+
+fn sort_prefer(addrs: &mut [Addr], cmp: fn(&Addr, &Addr) -> Ordering) {
+    // Go's sort only asks whether one address is less than another, and neither
+    // of two invalid ones is.  Calling them equal says the same to Rust.
+    addrs.sort_by(|a, b| {
+        if !a.is_valid() && !b.is_valid() {
+            Ordering::Equal
+        } else {
+            cmp(a, b)
+        }
+    });
 }
 
 fn prefer(a: &Addr, b: &Addr, first: fn(&Addr) -> bool) -> Ordering {

@@ -426,6 +426,35 @@ pub fn ops() -> Vec<Op> {
             },
         },
         Op {
+            name: "sort_prefer",
+            run: |a| {
+                let mut v4: Vec<_> = a.iter().map(|s| Addr::from_text(s).unwrap()).collect();
+                let mut v6 = v4.clone();
+                netutil::sort_prefer_ipv4(&mut v4);
+                netutil::sort_prefer_ipv6(&mut v6);
+
+                let show = |addrs: &[Addr]| {
+                    let text: Vec<_> = addrs.iter().map(|a| a.to_bytes().to_vec()).collect();
+
+                    [b"[".as_slice(), &text.join(&b' '), b"]"].concat()
+                };
+
+                Ok([show(&v4), show(&v6)].join(&b'|'))
+            },
+            // Long enough for more than the insertion sort of both sides.
+            random: |r| {
+                (0..r.below(64))
+                    .map(|_| {
+                        if r.chance(2) {
+                            vec![]
+                        } else {
+                            random_valid(r).to_bytes().to_vec()
+                        }
+                    })
+                    .collect()
+            },
+        },
+        Op {
             name: "mac",
             run: |a| {
                 let s = str(&a[0]);

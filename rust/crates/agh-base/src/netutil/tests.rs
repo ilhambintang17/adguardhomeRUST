@@ -272,12 +272,12 @@ fn ips() {
 
     let v6 = Addr::V6_LOCALHOST;
     let mut addrs = [Addr::INVALID, v6.clone(), Addr::INVALID, v4.clone()];
-    addrs.sort_by(prefer_ipv4);
+    sort_prefer_ipv4(&mut addrs);
     assert_eq!(
         addrs,
         [v4.clone(), v6.clone(), Addr::INVALID, Addr::INVALID]
     );
-    addrs.sort_by(prefer_ipv6);
+    sort_prefer_ipv6(&mut addrs);
     assert_eq!(addrs, [v6, v4, Addr::INVALID, Addr::INVALID]);
 
     assert_eq!(AddrFamily::from_rr_type(1).to_string(), "ipv4");
@@ -492,4 +492,28 @@ fn known_networks() {
     ];
     special.extend(LOCALLY_SERVED);
     check_networks(&special, is_special_purpose);
+}
+
+#[test]
+fn sorting_many_invalid_addresses() {
+    let v4 = Addr::V4_LOCALHOST;
+    let v6 = Addr::V6_LOCALHOST;
+    let mut addrs: Vec<_> = (0..3000)
+        .map(|i| match i * 7 % 5 {
+            0 => v4.clone(),
+            1 => v6.clone(),
+            _ => Addr::INVALID,
+        })
+        .collect();
+    let want = |first: &Addr, second: &Addr| {
+        [(first, 600), (second, 600), (&Addr::INVALID, 1800)]
+            .into_iter()
+            .flat_map(|(a, n)| std::iter::repeat_n(a.clone(), n))
+            .collect::<Vec<_>>()
+    };
+
+    sort_prefer_ipv4(&mut addrs);
+    assert_eq!(addrs, want(&v4, &v6));
+    sort_prefer_ipv6(&mut addrs);
+    assert_eq!(addrs, want(&v6, &v4));
 }
