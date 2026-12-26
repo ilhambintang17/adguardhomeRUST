@@ -11,6 +11,7 @@
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::num::NonZeroUsize;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -733,4 +734,93 @@ async fn os_watcher() {
     w.shutdown();
     let closed = tokio::time::timeout(long, events.recv()).await;
     assert_eq!(closed.unwrap(), None);
+}
+
+/// Go compares the names of the events with the strings that were added.
+#[tokio::test]
+async fn os_watcher_keeps_names_as_given() {
+    let dir = TempDir::new();
+    let tracked = dir.write("tracked", "a");
+    let w = OsWatcher::new(Logger::discard()).unwrap();
+    let mut events = w.events().unwrap();
+
+    // The events have the name without the dot, so Go ignores them.
+    let dotted = PathBuf::from(format!("{}/./tracked", dir.0.display()));
+    w.add(&dotted).unwrap();
+    fs::write(&tracked, "b").unwrap();
+    assert!(!has_event(&mut events, Duration::from_millis(300)).await);
+
+    w.add(&tracked).unwrap();
+    fs::write(&tracked, "c").unwrap();
+    assert!(has_event(&mut events, Duration::from_secs(5)).await);
+    w.shutdown();
+}
+
+struct StopOnDrop<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Reports whether the kernel watches the file or directory for this process.
+fn is_watched(path: &std::path::Path) -> bool {
+    let ino = format!(" ino:{:x} ", fs::metadata(path).unwrap().ino());
+
+    fs::read_dir("/proc/self/fdinfo").unwrap().any(|fd| {
+        fs::read_to_string(fd.unwrap().path()).is_ok_and(|info| {
+            info.lines()
+                .any(|l| l.starts_with("inotify ") && l.contains(&ino))
+        })
+    })
+}
+
+#[test]
+fn os_watcher_concurrent_add_remove() {
+    let dir = TempDir::new();
+    let first = dir.write("first", "a");
+    let second = dir.write("second", "a");
+    let w = OsWatcher::new(Logger::discard()).unwrap();
+
+    // Other users of the watcher make the two calls wait at different places.
+    let other = TempDir::new();
+    let busy = other.write("busy", "a");
+    let stop = std::sync::atomic::AtomicBool::new(false);
+
+    std::thread::scope(|all| {
+        for _ in 0..4 {
+            all.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    w.add(&busy).unwrap();
+                    w.remove(&busy).unwrap();
+                }
+            });
+        }
+        // The others must stop also when an attempt fails.
+        let _stop = StopOnDrop(&stop);
+
+        for i in 0..200 {
+            w.add(&first).unwrap();
+            let start = std::sync::Barrier::new(2);
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    start.wait();
+                    w.remove(&first).unwrap();
+                });
+                s.spawn(|| {
+                    start.wait();
+                    w.add(&second).unwrap();
+                });
+            });
+            assert!(
+                is_watched(&dir.0),
+                "the listed file is not watched, attempt {i}",
+            );
+
+            w.remove(&second).unwrap();
+            assert!(!is_watched(&dir.0), "attempt {i}");
+        }
+    });
+    w.shutdown();
 }

@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"fmt"
+	"hash/crc32"
+	"io"
 	stdlog "log"
 	"log/slog"
 	"log/syslog"
@@ -189,26 +192,42 @@ func logRotate(a args) (res string, err error) {
 	var lines []string
 	for _, e := range must(os.ReadDir(filepath.Dir(out.Filename))) {
 		info := must(e.Info())
-		size := info.Size()
-		if strings.HasSuffix(e.Name(), ".gz") {
-			// Another compressor makes files of another size.
-			size = 0
-		}
+		content := contentSum(filepath.Join(filepath.Dir(out.Filename), e.Name()))
 
 		name := e.Name()
 		if t := timeRe.FindString(name); t > "2025" {
 			name = strings.Replace(name, t, "NOW", 1)
 		}
-		lines = append(lines, fmt.Sprintf("%s %s %d", name, info.Mode(), size))
+		lines = append(lines, fmt.Sprintf("%s %s %s", name, info.Mode(), content))
 	}
 
 	return strings.Join(lines, "\n"), nil
 }
 
+// contentSum returns the length and the checksum of the data in a file, after
+// decompression.  Compressed files of another compressor differ, their data
+// must not.
+func contentSum(path string) (res string) {
+	data := must(os.ReadFile(path))
+	if strings.HasSuffix(path, ".gz") {
+		r, err := gzip.NewReader(bytes.NewReader(data))
+		if err == nil {
+			data, err = io.ReadAll(r)
+		}
+
+		if err != nil {
+			return "not gzip"
+		}
+	}
+
+	return fmt.Sprintf("%d %08x", len(data), crc32.ChecksumIEEE(data))
+}
+
 var syslogHdrRe = regexp.MustCompile(`^<([0-9]+)>[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} ([^\[]+)\[[0-9]+\]: `)
 
 func logSyslog(a args) (res string, err error) {
-	dir := must(os.MkdirTemp(tempDir, ""))
+	// The length of a socket path is limited, so TMPDIR is not used.
+	dir := must(os.MkdirTemp("/tmp", "agh-os-sl-"))
 	defer func() { _ = os.RemoveAll(dir) }()
 
 	sockPath := filepath.Join(dir, "log.sock")

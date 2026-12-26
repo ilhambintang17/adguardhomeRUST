@@ -7,7 +7,7 @@ use std::path::Path;
 
 use agh_base::Error;
 use agh_base::quote::{quote, quote_slice};
-use agh_os::fs::{Walk, walk_files};
+use agh_os::fs::{Walk, clean, dir, walk_files};
 use agh_os::os::is_openwrt_at;
 use agh_os::renameio::{PendingFile, write_file};
 
@@ -20,6 +20,11 @@ pub fn ops() -> Vec<Op> {
             name: "walk",
             run: walk,
             random: random_walk,
+        },
+        Op {
+            name: "path_dir",
+            run: path_dir,
+            random: random_path,
         },
         Op {
             name: "is_openwrt",
@@ -93,6 +98,18 @@ fn walk(a: &[Vec<u8>]) -> Outcome {
     };
 
     ok(dir.hide(&format!("{} {is_stopped} {err}", quote_slice(&visited))))
+}
+
+const PATH_PARTS: &[&str] = &["/", "/", ".", "..", "a", "b c", "é", ""];
+
+fn random_path(rng: &mut Rng) -> Option<Args> {
+    let parts: String = (0..rng.below(8)).map(|_| rng.pick(PATH_PARTS)).collect();
+
+    Some(vec![parts.into()])
+}
+
+fn path_dir(a: &[Vec<u8>]) -> Outcome {
+    ok([clean(&a[0]), dir(&a[0])].join(&b'\n'))
 }
 
 const RELEASE_PATHS: &[&str] = &[

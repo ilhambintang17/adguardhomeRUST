@@ -12,3 +12,4 @@
 | `bluele/gcache` `Set` | Menimpa nilai tidak mengganti waktu kedaluwarsa entri lama | `agh_os::cache::LruCache` |
 | golibs `slogutil.AdGuardLegacyHandler` | Spasi tertinggal di akhir baris bila atribut yang dihitung tidak ditampilkan (kunci prefix ganda atau kunci yang dipakai `slog`) | `agh_os::log` |
 | `internal/home/log.go` | Komentar menyebut log bawaan ke stdout, padahal paket `log` menulis ke stderr | `agh_os::log` |
+| `aghos.OSWatcher` | Nama disimpan apa adanya tetapi event memakai direktori yang dibersihkan, sehingga berkas yang ditambahkan sebagai `./x`, `d//x`, atau `x` (relatif tanpa direktori) tidak pernah memicu event. Sama untuk berkas langsung di bawah `/` | `agh_os::watcher` |

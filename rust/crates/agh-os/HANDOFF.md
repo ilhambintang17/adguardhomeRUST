@@ -18,3 +18,10 @@ Aturan: `rust/AGENTS.md`. Crate selesai: port, oracle diferensial, dan tes Go.
 
 ## API yang berubah
 - `rdns::Exchanger::exchange` mengembalikan `(String, Duration, Option<Error>)`, karena Go tetap memakai `host` dan `ttl` saat error.
+
+## Log: kapan baris sampai ke output
+- `Level::Error` ditulis sebelum pemanggilan kembali. Di thread runtime tunggu maksimal 100 ms, lalu baris tetap di antrean.
+- Antrean penuh (1 MiB): thread biasa menunggu, thread runtime membuang baris; jumlahnya dicatat di log. Dipilih daripada `block_in_place`, yang habis setelah 512 thread bila output macet, lalu DNS ikut berhenti.
+- Ukuran (release, ke berkas, 1 juta baris beruntun): thread biasa 0 hilang; task runtime 1,1 juta baris/s, 38% dibuang. Penulis sanggup sekitar 700 ribu baris/s.
+- Baris di bawah Error yang masih antre hilang bila proses di-kill, abort, atau OOM.
+- `main` (belum ada) harus memegang `Logger::flush_guard()`; `Logger::exit` sebagai ganti `process::exit`.

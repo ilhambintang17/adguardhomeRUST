@@ -70,7 +70,7 @@ impl Line<'_> {
             Format::GoDefault => self.append_go_default(&mut out, level, msg, attrs),
         }
 
-        self.shared.queue.push(&out);
+        self.shared.queue.push(&out, level >= Level::Error);
 
         if out.capacity() <= MAX_KEPT_BUFFER {
             BUFFER.set(out);
@@ -97,7 +97,7 @@ impl Line<'_> {
             );
 
             // The original writes this as a message of its own.
-            self.shared.queue.push(out);
+            self.shared.queue.push(out, false);
             out.clear();
         }
 
@@ -200,6 +200,27 @@ impl Line<'_> {
             );
         }
     }
+}
+
+/// Returns the line about messages that were dropped.
+pub(super) fn drop_report(
+    format: Format,
+    timestamps: Timestamps,
+    zone: &TimeZone,
+    count: u64,
+) -> Vec<u8> {
+    let mut line = String::new();
+    if timestamps != Timestamps::None {
+        append_time(&mut line, now(), zone, timestamps == Timestamps::Micros);
+    }
+
+    let level = match format {
+        Format::AdGuard => "[error]",
+        Format::GoDefault => "ERROR",
+    };
+    let _ = writeln!(line, "{level} log: dropped {count} messages");
+
+    line.into_bytes()
 }
 
 /// Appends an attribute, with a space before it if there is something in `out`

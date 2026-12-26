@@ -36,10 +36,19 @@ fn parse_millis(json: &[u8]) -> Result<i64, Error> {
     let millis = parse_float(json).context("parsing json time")?;
     let nanos = millis * NANOS_PER_MILLI;
 
-    // Go on x86-64 turns numbers that don't fit into the smallest one.
-    let is_in_range = (i64::MIN as f64..-(i64::MIN as f64)).contains(&nanos);
+    Ok(float_to_int(nanos, cfg!(target_arch = "aarch64")))
+}
 
-    Ok(if is_in_range { nanos as i64 } else { i64::MIN })
+/// Converts like Go, whose result for numbers that don't fit depends on the
+/// processor: arm64 saturates like Rust does, and x86-64 returns the smallest
+/// number.
+fn float_to_int(n: f64, is_saturating: bool) -> i64 {
+    let is_in_range = (i64::MIN as f64..-(i64::MIN as f64)).contains(&n);
+    if is_saturating || is_in_range {
+        n as i64
+    } else {
+        i64::MIN
+    }
 }
 
 /// A duration in the HTTP API, which is a number of milliseconds.
@@ -139,6 +148,20 @@ impl RequestInfo<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_numbers_out_of_range() {
+        for (nanos, amd64, arm64) in [
+            (1.5, 1, 1),
+            (1e30, i64::MIN, i64::MAX),
+            (-1e30, i64::MIN, i64::MIN),
+            (f64::INFINITY, i64::MIN, i64::MAX),
+            (f64::NAN, i64::MIN, 0),
+        ] {
+            assert_eq!(float_to_int(nanos, false), amd64, "{nanos}");
+            assert_eq!(float_to_int(nanos, true), arm64, "{nanos}");
+        }
+    }
 
     #[test]
     fn json_time_format() {

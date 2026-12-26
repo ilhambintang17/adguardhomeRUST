@@ -54,10 +54,19 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new() -> Self {
+        Self::in_dir(std::env::temp_dir())
+    }
+
+    /// A directory for sockets, whose paths have a small limit.
+    fn short() -> Self {
+        Self::in_dir(PathBuf::from("/tmp"))
+    }
+
+    fn in_dir(parent: PathBuf) -> Self {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
 
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("agh-os-{}-{n}", std::process::id()));
+        let dir = parent.join(format!("agh-os-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
         Self(dir)

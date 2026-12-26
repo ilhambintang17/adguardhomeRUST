@@ -55,6 +55,9 @@ func must[T any](v T, err error) (res T) {
 func valid(s string) (res string) { return string([]rune(s)) }
 
 func main() {
+	// A failed rename of renameio leaves its temporary file behind.
+	_ = os.Setenv("TMPDIR", tempDir)
+
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
 	out := bufio.NewWriterSize(os.Stdout, 1<<20)
 

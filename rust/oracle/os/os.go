@@ -46,10 +46,13 @@ func init() {
 
 			return strconv.FormatBool(ok), err
 		},
-		"walk":            walk,
-		"is_openwrt":      checkOpenWrt,
-		"limited_reader":  limitedReader,
-		"http_log":        httpLog,
+		"walk":           walk,
+		"is_openwrt":     checkOpenWrt,
+		"limited_reader": limitedReader,
+		"http_log":       httpLog,
+		"path_dir": func(a args) (string, error) {
+			return filepath.Clean(a.str(0)) + "\n" + filepath.Dir(a.str(0)), nil
+		},
 		"json_time":       jsonTime,
 		"json_duration":   jsonDuration,
 		"format_time":     formatTime,
@@ -256,7 +259,10 @@ func hideTempName(err error, dir, p string) (res error) {
 		msg = before + tmp + "RANDOM" + strings.TrimLeft(after, "0123456789")
 	}
 
-	return fmt.Errorf("%s", hideDir(msg, dir))
+	// The port uses the temporary directory of the system.
+	msg = strings.ReplaceAll(hideDir(msg, dir), tempDir+"/.", filepath.Dir(tempDir)+"/.")
+
+	return fmt.Errorf("%s", msg)
 }
 
 func versionText(a args) (res string, err error) {
