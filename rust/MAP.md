@@ -8,8 +8,8 @@ Keputusan: `DECISIONS.md`. Istilah: `GLOSSARY.md`. Fitur: `FEATURES.md`. Posisi 
 | 0 | Pembanding | `oracle/`, `app-inputs/`, `app-cases/` | selesai, diverifikasi 2026-12-26 (Go lawan Go 0 beda di 12 skenario; `agh-mut` ketahuan) |
 | 1 | Dasar | `agh-base`, `agh-json`, `agh-os` | selesai 2026-12-26: direview, temuan diperbaiki, sudah di `rust-rewrite` (`f546816d`) |
 | 1b | Codec DNS (prasyarat Scope 2 & 3) | `agh-dnsmsg` | selesai 2026-12-26, sudah di `rust-rewrite` |
-| 2 | Mesin filter | `agh-urlfilter` | `s2-urlfilter` `584eb1f8` + WIP belum commit. Fuzz lama lulus 600,0055s/5.836 tetap/3.627.168 acak/0 beda; audit Go menambah cases dan fuzz corpus final 600s sedang berjalan. fmt/clippy/crate tests/aarch64 PASS, workspace test UID-map BLOCKED; benchmark per-rule/review belum selesai. |
-| 3 | Proxy DNS dasar | `agh-dnsproxy` | `s3-dnsproxy` `6f16077d` WIP commit dibekukan. 10 behaviour tests, 92 oracle scripts, dan fuzz 600s (15.865 scripts/0 beda) lulus. Gate/review independen masih terbuka; benchmark dijadwalkan solo. |
+| 2 | Mesin filter | `agh-urlfilter` | `s2-urlfilter` `584eb1f8` + WIP belum commit. Fuzz final lulus 600,0013s/5.837 tetap/3.625.536 acak/0 beda, seed 2026122601. fmt/clippy/crate tests/aarch64 PASS, workspace test UID-map BLOCKED; commit/review dan benchmark per-rule belum selesai. |
+| 3 | Proxy DNS dasar | `agh-dnsproxy` | `s3-dnsproxy` `856af40f` WIP clean. 10 behaviour tests, 92 oracle scripts, fuzz 600s (15.865/0), fmt/clippy/aarch64 lulus. Workspace test hanya diblokir UID map `agh-sys`; review independen dan benchmark solo masih terbuka. |
 | M1 | Irisan tipis dan benchmark | `agh-slice` | terbuka |
 | 3b | Penyimpanan bbolt (prasyarat Scope 4) | `agh-bbolt` | `s-bbolt` `290a7cd1` WIP siap review. Gob fuzz 600,30s/14.016.855 stream/0 beda; page-size fixture, Go common/freelist, fmt, clippy, workspace, aarch64 lulus menurut laporan worktree; review independen dan integrasi masih wajib. |
 | 4 | Config | `agh-config`, `agh-net`, `agh-user` | Oracle migrasi+bootstrap+session+tls `prep-config` `63d3d6d6` (siap), port menunggu M1 dan `agh-bbolt`. |
