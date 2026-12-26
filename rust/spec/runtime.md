@@ -44,3 +44,22 @@ Setiap baris stdin adalah objek JSON dengan field `op`, dan menulis `{"ok": ...}
 | `dnsforward_script` | server config (`blocking_mode`, `refuse_any`, `aaaa_disabled`, `handle_ddr`, `dns64_prefixes`, `allowed_clients`, `disallowed_clients`, `blocked_hosts`, `local_domain`, rules, stub upstream records, `dhcp_leases`), `queries` | `{steps: [{rcode, blocked_client, blocked_rule, answers, cnames, raw_packet, result}], querylog_json, stats}` |
 
 Semua tes di `rust/oracle/runtime/main_test.go` berjalan murni offline pada direktori sementara dan stub lokal.
+
+## Bukti oracle scope 7–10
+
+Folder per-scope `rust/oracle/{filtering,client,querylog,stats,dnsforward}` berisi `cases.jsonl`, tes Go yang menjalankan baris itu terhadap Go runtime oracle, serta `GO-TEST-MAP.md` yang menyebut setiap tes Go terkait dan status padanannya. Tes tambahan memakai stub loopback pada port sementara; tidak mengakses jaringan publik. Kasus JSONL yang sudah memiliki assertion tetap:
+
+| Scope | Corpus tetap / tes lokal |
+|---|---|
+| 7 `agh-filtering` | host rule, hosts container, whitelist, parental, Safe Browsing, Google Safe Search, legacy rewrite, `$dnsrewrite`, blocked service; `rulelist.Engine.Refresh` mengganti rule lama dengan rule baru lewat server HTTP loopback. |
+| 8 `agh-client` | mutasi persistent client dan konflik IP/CIDR, apply settings per-client, DHCP/ARP runtime, WHOIS parse dan redirect; `DefaultAddrProc` memakai rDNS exchanger dan WHOIS `net.Pipe`, serta storage ARP refresh mengganti neighbor lama. |
+| 9 `agh-querylog` | pagination, client-ID search dan display name, domain/client ignore, disabled logging, filtering-reason search, backward result decode, file-disabled memory; scan file default dibuat dengan 50.101 record untuk membuktikan batas 50.000. |
+| 9 `agh-stats` | domain/client ignore, month/day rollup, recent-hour rollup, upstream counts/latency, reset, 12.000 query count, dan close/reopen database. |
+| 10 `agh-dnsforward` | UDP A, blocklist, CNAME target filtering, DHCP A/PTR, DNS64, DDR, `RefuseAny`/NOTIMP, disallowed client, nonlocal DHCP early finish, dan querylog; test lokal merekam `querylog.Add` serta `stats.Update` pada ServeDNS. |
+
+Status pembuktian:
+
+- Belum ada crate Rust scope 7–10 pada worktree oracle ini, sehingga semua bukti di atas membuktikan perilaku Go/oracle saja, bukan parity Rust.
+- Peta tes memberi status PARTIAL, NOT_REPRESENTABLE, atau SCOPE 12 pada jalur yang belum punya input/output tetap. Rincian dan alasan per tes ada di tiap `GO-TEST-MAP.md`.
+- Urutan tepat sembilan stage `ServeDNS` tetap terbuka. `internal/dnsforward/requesthandler.go::ServeDNS` mengiterasi handler secara internal tanpa observer stage; hasil akhir saja tidak membuktikan urutan. Jangan menganggap tabel stage di atas sebagai bukti test.
+- HTTPS/SVCB upstream hint filtering tetap terbuka karena stub response runtime hanya menerima A/AAAA/CNAME/rcode. Admin HTTP config/settings endpoints adalah scope 12 dan tetap dipetakan terpisah.
