@@ -178,8 +178,10 @@ impl Stub {
                 Err(error) => panic!("binding TCP side of localhost stub: {error}"),
             }
         }
-        let (listener, udp_socket, address) =
-            pair.expect("could not reserve a free localhost UDP/TCP port pair");
+        let (listener, udp_socket, address) = match pair {
+            Some(pair) => pair,
+            None => panic!("could not reserve a free localhost UDP/TCP port pair"),
+        };
         let udp = Arc::new(AtomicU64::new(0));
         let tcp = Arc::new(AtomicU64::new(0));
         let mut tasks = JoinSet::new();
@@ -368,15 +370,18 @@ async fn run_script(
         replies[i] = format!("\"{reply}\"");
     }
     if let (Some(expected), Some(other)) = (expected_parallel_requests, other.as_ref()) {
-        timeout(Duration::from_secs(2), async {
-            while stub.udp.load(Ordering::Relaxed) < expected
-                || other.udp.load(Ordering::Relaxed) < expected
-            {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("parallel upstream requests did not reach both stubs");
+        assert!(
+            timeout(Duration::from_secs(2), async {
+                while stub.udp.load(Ordering::Relaxed) < expected
+                    || other.udp.load(Ordering::Relaxed) < expected
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .is_ok(),
+            "parallel upstream requests did not reach both stubs"
+        );
     }
     let counts = (
         stub.udp.load(Ordering::Relaxed),

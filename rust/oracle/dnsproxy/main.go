@@ -333,6 +333,25 @@ func runScript(s script) (res result, err error) {
 			}
 		}
 	}
+	if s.UpstreamCase == "parallel" {
+		mainCount := udpCount
+		if s.UseTCPUpstream {
+			mainCount = tcpCount
+		}
+		expected := uint64(len(s.Queries))
+		deadline := time.Now().Add(time.Second)
+		for mainCount.Load() < expected || otherUDP.Load() < expected {
+			if time.Now().After(deadline) {
+				return res, fmt.Errorf(
+					"parallel upstream counters did not reach %d: main=%d other=%d",
+					expected,
+					mainCount.Load(),
+					otherUDP.Load(),
+				)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
 	if otherUDP != nil {
 		res.OtherUDP = otherUDP.Load()
 		res.OtherTCP = otherTCP.Load()
