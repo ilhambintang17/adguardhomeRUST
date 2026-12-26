@@ -7,6 +7,15 @@
 | `idna.ToASCII`, `idna.ToUnicode` | Nilai tetap dikembalikan walau ada error, dan label yang gagal di-encode menjadi teks kosong | `agh_base::idna` |
 | golibs `netutil.IsValidIPString` | Tujuh grup IPv6 yang diikuti alamat IPv4 dianggap sah (`1:2:3:4:5:6:7:1.2.3.4`), padahal `netip.ParseAddr` menolaknya | `agh_base::netutil::is_valid_ip_string` |
 | golibs `netutil.IsValidMACString` | Alamat 20 byte dengan pemisah titik dianggap sah, padahal `net.ParseMAC` menolaknya | `agh_base::netutil::is_valid_mac_string` |
+| `encoding/json` (JSON v2), slice | Array yang lebih pendek hanya memotong panjang slice. Member yang sama di dokumen atau `Decode` berikutnya digabung ke elemen lama di kapasitas sisa, sedangkan `[]` membuang kapasitas itu | `agh_json::GoSlice` |
+| `encoding/json`, `UnmarshalTypeError.Error` | Awalan `Go struct field ` dipakai hanya kalau bagian terakhir `Field` bukan angka, apa pun tipe wadahnya (`PP.Ts.2.Y` memakainya, `.2` tidak) | `agh_json::Error` |
+| `encoding/json`, escape `\u` rusak | Potongan yang dikutip dalam pesan bergantung pada cara pembaca memecah masukan | `agh_json::Decoder` |
+| `netip.Addr`, `AddrPort`, `Prefix`, `UnmarshalText` | Nilai lama diganti nilai nol walau parsing gagal | `agh_json` (`base_types`) |
+| `time.Parse` dengan `RFC3339` | Diterima: jam satu digit, koma sebelum pecahan detik, offset jam 24 dan menit 60 | `agh_json::Time::parse_rfc3339` |
+| `aghhttp.JSONDuration`, `JSONTime` | Angka milidetik yang tidak muat di int64 nanodetik menjadi int64 terkecil (konversi float di x86-64) | `agh_json::JsonDuration`, `JsonTime` |
+| `aghhttp.JSONTime`, `Time.UnixNano` | Di luar tahun 1678 sampai 2262, termasuk waktu nol, hasilnya melimpah | `agh_json::Time::unix_nanos` |
+| `time.LoadLocation` | Berkas rusak di `ZONEINFO` tidak dilaporkan (`err` tertutup variabel dalam): hasilnya database sistem atau `unknown time zone` | `agh_json::Location::load` |
+| `time`, pembaca TZif | Berkas versi 4 ditolak | `agh_json::Location` |
 | golibs `stringutil.ContainsFold` | Lipatan huruf rune pertama hanya dicoba sekali: huruf ketiga dalam satu lipatan (K, k, tanda Kelvin; S, s, `ſ`) tidak dicari sebagai awal kecocokan. Potongan yang dibandingkan sepanjang byte `substr`, jadi huruf yang lipatannya beda panjang tidak cocok di tengah teks | `agh_base::stringutil::contains_fold` |
 | golibs `hostsfile.DefaultStorage.Add` | Record tanpa nama tetap membuat entri kosong untuk alamatnya, sehingga ikut terlihat di `RangeNames` dan `Equal` | `agh_base::hostsfile::DefaultStorage::add` |
 | golibs `netutil.PreferIPv4`, `PreferIPv6` | Dari dua alamat tidak sah, yang pertama selalu dianggap lebih besar, jadi ini bukan urutan total | `agh_base::netutil::prefer_ipv4` |
