@@ -13,6 +13,8 @@ Startup Go membaca konfigurasi dari disk, memigrasikan ke skema 35, lalu mengura
 
 `go run ./rust/oracle/config` menerima satu permintaan per baris, lalu mengeluarkan `{"ok":...}` atau `{"err":"..."}`. `body` berisi base64 agar input YAML yang rusak tetap bisa diuji sebagai byte asli. Operasi kosong memilih `migrate`.
 
+Pemetaan test Go ke oracle per test ada di [GO-TEST-MAP.md](../oracle/config/GO-TEST-MAP.md). Pemetaan itu membedakan kasus yang sudah dipetakan, yang masih parsial, yang tidak berlaku untuk scope 4, dan yang belum bisa dipanggil lewat API oracle.
+
 | `op` | Field | Hasil |
 |---|---|---|
 | `migrate` | `body`, `target`, `data_dir`, `legacy_no_etc_hosts`, `legacy_files` | YAML base64, `upgraded`, dan daftar file dummy yang tersisa. `data_dir` dipakai sebagai pola keluaran v29. |
@@ -21,16 +23,20 @@ Startup Go membaca konfigurasi dari disk, memigrasikan ke skema 35, lalu mengura
 | `ignore` | `values`, `hosts`, `enabled` | Daftar boolean mengikuti urutan `hosts`. |
 | `ciphers` | `values` | ID cipher berurutan. Masukan `null` menghasilkan `null`, dan masukan `[]` menghasilkan `[]`. |
 | `login` | `body` | Teks login atau error Go. |
-| `validate` | `body`, `section` | `true` pada sukses atau error YAML/validasi persis dari Go. |
+| `validate` | `body`, `section` | `true` pada sukses atau error YAML/validasi persis dari Go. `doh` memvalidasi route DoH langsung, selain blok `http`. |
 | `bootstrap` | `values` | Daftar resolver bootstrap ternormalisasi lewat `aghnet.ParseBootstraps` atau error Go. |
-| `sessions` | `values` (daftar login valid), `db_file`, `session_steps` | Eksekusi `new`/`find`/`delete` pada `sessions.db` (`aghuser.DefaultSessionStorage`, menghapus sesi kedaluwarsa atau tanpa user di DB saat buka) + kembalikan `db_file` base64. |
+| `sessions` | `values` (daftar login valid), `db_file`, `session_steps` | Eksekusi `new`/`find`/`delete` pada `sessions.db` (`aghuser.DefaultSessionStorage`) dan kembalikan `db_file` base64. Kasus tetap mencakup buka ulang, hapus, dan sesi yang kedaluwarsa saat dicari. |
+| `user_db` | — | Kasus tetap `aghuser.DefaultDB`: login ganda, lookup UUID/login, password benar/salah, dan urutan `All`. |
 | `tls_reload` | `tls_reload` (`cert1`/`key1`/`cert2`/`key2`) | Uji `aghtls.DefaultManager` memuat awal & reload berkas sertifikat saat event watcher masuk. |
+| `tls_validate` | `cert`, `key`, `root`, `server_name` | Uji sertifikat rusak, private key rusak, dan pasangan valid tanpa IP SAN melalui API `aghtls.LoadTLSConfig`. |
 
-`section` menerima `configmgr`, `clients`, `dhcp`, `dns`, `filtering`, `filter`, `http`, `log`, `os`, `querylog`, `statistics`, `tls`, dan `users`. `TestDirectMigrationsTo35` menguji migrasi langsung `input.yml` dari setiap versi `v1..v34` ke skema `35`.
+`section` menerima `configmgr`, `clients`, `dhcp`, `dns`, `filtering`, `filter`, `http`, `doh`, `log`, `os`, `querylog`, `statistics`, `tls`, dan `users`. `TestDirectMigrationsTo35` memakai fixture `v1..v35`: `v1/input.yml` adalah schema 0, dan `v35/input.yml` adalah schema 34. Setiap migrasi langsung ke schema 35 dibandingkan dengan hasil migrasi bertahap dari input yang sama. Perbandingan YAML mengabaikan salt bcrypt acak hanya setelah memverifikasi kedua hash terhadap password fixture `testpassword`.
+
+Untuk input schema 5 dengan target 4, Go mengembalikan `unknown current schema version 5`: `validateVersion` memeriksa `current > target` sebelum cabang `target < current`. Oracle mempertahankan teks Go ini.
 
 ## Transisi skema
 
-Setiap baris memakai fixture Go asli di `internal/configmigrate/testdata/TestMigrateConfig_Migrate/vN`. `TestMigrations` membaca fixture langsung dan menguji JSONL sekaligus. Uji v5 memverifikasi hash memakai kata sandi sintetis fixture. Uji v29 mengganti placeholder path pada salinan dalam memori seperti tes Go.
+Setiap baris memakai fixture Go asli di `internal/configmigrate/testdata/TestMigrateConfig_Migrate/vN`. `TestMigrations` membaca fixture langsung dan menguji JSONL sekaligus. Uji v5 memverifikasi hash memakai kata sandi sintetis fixture. Uji v29 mengganti placeholder path pada salinan dalam memori seperti tes Go. `TestDirectMigrationsTo35` juga membandingkan payload langsung dan bertahap untuk fixture schema 0 sampai 34. `TestSchema35WithoutLegacyNoEtcHosts` mengikuti `TestMigrateConfig_Migrate_v35NoChange`: dengan opsi lama nonaktif, migrasi v34→v35 hanya mengubah nomor skema.
 
 | Tujuan | Perubahan yang diperiksa |
 |---|---|
@@ -71,3 +77,10 @@ Setiap baris memakai fixture Go asli di `internal/configmigrate/testdata/TestMig
 | 35 | Terapkan `--no-etc-hosts` lama ke setelan DNS dan sumber klien. |
 
 Bandingkan YAML hasil migrasi sebagai struktur, termasuk tipe, nilai, dan daftar. Untuk dokumen yang sudah berada di versi tujuan, pertahankan byte asli, termasuk komentar. Untuk input yang gagal, bandingkan teks error Go dan pastikan pemanggil masih memiliki body asli. Port Rust perlu membandingkan kedua arah sebelum menandai baris migrasi selesai.
+
+## Bukti yang belum tersedia
+
+- `home.configFilePath` bersifat unexported dan oracle tidak dapat memanggilnya melalui API `home` yang diekspor. Jangan menyalin implementasinya ke oracle; test path ini tetap belum punya kasus oracle.
+- Test interface, gateway/broadcast, hosts container, dan address mutation `aghnet` tercatat satu per satu di GO-TEST-MAP dan belum punya operasi oracle deterministik.
+- Test API HTTP di `internal/home` adalah scope 12; test package tetap dijalankan, tetapi tidak dihitung sebagai parity scope 4.
+- Bukti ini hanya Go oracle. Belum ada crate Rust config pada worktree ini, sehingga belum membuktikan Rust parity, cross-read/write config atau `sessions.db`, fuzz, atau cross-platform behavior.

@@ -23,6 +23,13 @@ type tlsReloadIn struct {
 	Key2  []byte `json:"key2"`
 }
 
+type tlsValidateIn struct {
+	Certificate []byte `json:"cert"`
+	PrivateKey  []byte `json:"key"`
+	Root        []byte `json:"root"`
+	ServerName  string `json:"server_name,omitempty"`
+}
+
 var tlsInit sync.Once
 
 func initTLS(ctx context.Context) {
@@ -87,6 +94,14 @@ func inspectValue(req request) (v any, err error) {
 		}
 
 		return runTLSReload(*req.TLSReload)
+	case "tls_validate":
+		if req.TLSValidate == nil {
+			return nil, fmt.Errorf("missing tls_validate payload")
+		}
+
+		return runTLSValidation(*req.TLSValidate)
+	case "user_db":
+		return runUserDB()
 	default:
 		return nil, fmt.Errorf("unknown operation %q", req.Op)
 	}
@@ -117,6 +132,8 @@ func validateSection(req request) (err error) {
 		return decodeConfig[*configmgr.Filter](req.Body)
 	case "http":
 		return decodeConfig[*configmgr.HTTPConfig](req.Body)
+	case "doh":
+		return decodeConfig[*configmgr.DoHConfig](req.Body)
 	case "log":
 		return decodeConfig[*configmgr.LogConfig](req.Body)
 	case "os":

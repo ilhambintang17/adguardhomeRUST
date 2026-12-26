@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghuser"
 	"github.com/AdguardTeam/golibs/testutil/faketime"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type sessionStep struct {
@@ -226,5 +228,118 @@ func runTLSReload(in tlsReloadIn) (any, error) {
 		"after_serial":  afterSerial,
 		"after_has_ip":  mgr.HasIPAddrs(),
 		"want_serial":   leafSerialHex(in.Cert2),
+	}, nil
+}
+
+type rootCertManager struct {
+	aghtls.EmptyManager
+	rootCAs *x509.CertPool
+}
+
+func (m rootCertManager) RootCAs() (root *x509.CertPool) { return m.rootCAs }
+
+func runTLSValidation(in tlsValidateIn) (any, error) {
+	rootCAs := x509.NewCertPool()
+	if len(in.Root) > 0 && !rootCAs.AppendCertsFromPEM(in.Root) {
+		return nil, fmt.Errorf("no certificates found in root PEM")
+	}
+
+	conf := &aghtls.ExtendedTLSConfig{
+		CertificateChain: string(in.Certificate),
+		PrivateKey:       string(in.PrivateKey),
+		ServerName:       in.ServerName,
+	}
+	status := &aghtls.TLSConfigStatus{}
+	err := aghtls.LoadTLSConfig(
+		context.Background(),
+		discardLogger,
+		rootCertManager{rootCAs: rootCAs},
+		conf,
+		status,
+	)
+	errText := ""
+	if err != nil {
+		errText = err.Error()
+	}
+
+	return map[string]any{
+		"error": errText,
+		"status": map[string]any{
+			"key_type":    status.KeyType,
+			"valid_cert":  status.ValidCert,
+			"valid_chain": status.ValidChain,
+			"valid_key":   status.ValidKey,
+			"valid_pair":  status.ValidPair,
+			"warning":     status.WarningValidation,
+		},
+	}, nil
+}
+
+func runUserDB() (any, error) {
+	ctx := context.Background()
+	db := aghuser.NewDefaultDB()
+	makeUser := func(login, password string) (*aghuser.User, error) {
+		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+		if err != nil {
+			return nil, err
+		}
+
+		return &aghuser.User{
+			ID:       aghuser.NewUserID(),
+			Login:    aghuser.Login(login),
+			Password: aghuser.NewDefaultPassword(string(hash)),
+		}, nil
+	}
+
+	first, err := makeUser("user_with_id", "user_with_id_password")
+	if err != nil {
+		return nil, err
+	}
+	second, err := makeUser("user_second", "user_second_password")
+	if err != nil {
+		return nil, err
+	}
+	if err = db.Create(ctx, first); err != nil {
+		return nil, err
+	}
+	if err = db.Create(ctx, second); err != nil {
+		return nil, err
+	}
+
+	duplicate, err := makeUser(string(first.Login), "user_with_id_password")
+	if err != nil {
+		return nil, err
+	}
+	duplicateErr := db.Create(ctx, duplicate)
+
+	byID, err := db.ByUUID(ctx, first.ID)
+	if err != nil {
+		return nil, err
+	}
+	byLogin, err := db.ByLogin(ctx, second.Login)
+	if err != nil {
+		return nil, err
+	}
+	users, err := db.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	allLogins := make([]string, len(users))
+	for i, user := range users {
+		allLogins[i] = string(user.Login)
+	}
+	duplicateErrText := ""
+	if duplicateErr != nil {
+		duplicateErrText = duplicateErr.Error()
+	}
+
+	return map[string]any{
+		"all":                   allLogins,
+		"auth_correct":          first.Password.Authenticate(ctx, "user_with_id_password"),
+		"auth_incorrect":        first.Password.Authenticate(ctx, "wrong_password"),
+		"by_login":              string(byLogin.Login),
+		"by_uuid":               string(byID.Login),
+		"duplicate_login_error": duplicateErrText,
 	}, nil
 }

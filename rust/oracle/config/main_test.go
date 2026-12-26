@@ -6,9 +6,11 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"net"
 	"os"
@@ -98,6 +100,23 @@ func TestUnchangedBody(t *testing.T) {
 	require.False(t, res.OK.Upgraded)
 }
 
+func TestSchema35WithoutLegacyNoEtcHosts(t *testing.T) {
+	body, err := os.ReadFile("../../../internal/configmigrate/testdata/TestMigrateConfig_Migrate/v35/input.yml")
+	require.NoError(t, err)
+	want := bytes.Replace(body, []byte("schema_version: 34"), []byte("schema_version: 35"), 1)
+
+	res := ask[result](t, request{
+		Body:             body,
+		Target:           configmigrate.LastSchemaVersion,
+		DataDir:          "TestMigrateConfig_Migrate/v35/data",
+		LegacyNoEtcHosts: false,
+	})
+	require.Empty(t, res.Err)
+	require.NotNil(t, res.OK)
+	require.True(t, res.OK.Upgraded)
+	require.YAMLEq(t, string(want), string(res.OK.Body))
+}
+
 func TestRejectedMigration(t *testing.T) {
 	res := ask[result](t, request{Target: 35, Body: []byte("schema_version: 36\n")})
 	require.Nil(t, res.OK)
@@ -141,6 +160,107 @@ func TestConfigHelpers(t *testing.T) {
 	res = ask[json.RawMessage](t, request{Op: "addr_port", Body: []byte("https://[::1]/dns-query"), DefaultPort: 5353})
 	require.Nil(t, res.OK)
 	require.Equal(t, "missing ]\nParseAddr(\"[::1]\"): each colon-separated field must have at least one digit (at \"[::1]\")", res.Err)
+
+	severalCiphers := ask[[]uint16](t, request{
+		Op:     "ciphers",
+		Values: []string{"TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"},
+	})
+	require.Empty(t, severalCiphers.Err)
+	require.Equal(t, &[]uint16{0x1301, 0x1302}, severalCiphers.OK)
+
+	badCipher := ask[[]uint16](t, request{Op: "ciphers", Values: []string{"bad_cipher"}})
+	require.Nil(t, badCipher.OK)
+	require.Equal(t, `unknown cipher "bad_cipher"`, badCipher.Err)
+
+	badLogin := ask[string](t, request{Op: "login", Body: []byte("")})
+	require.Nil(t, badLogin.OK)
+	require.Equal(t, "empty value", badLogin.Err)
+}
+
+func TestMigrationErrorCases(t *testing.T) {
+	t.Run("schema_5_to_6_bad_mac_type", func(t *testing.T) {
+		res := ask[result](t, request{
+			Body:   []byte("schema_version: 5\nclients:\n- ip: 127.0.0.1\n  mac: 7\n"),
+			Target: 6,
+		})
+		require.Nil(t, res.OK)
+		require.Equal(t, `migrating schema 5 to 6: client at index 0: unexpected type of "mac": int`, res.Err)
+	})
+
+	t.Run("schema_5_to_6_bad_ip_type", func(t *testing.T) {
+		res := ask[result](t, request{
+			Body:   []byte("schema_version: 5\nclients:\n- ip: 7\n  mac: AA:AA:AA:AA:AA:AA\n"),
+			Target: 6,
+		})
+		require.Nil(t, res.OK)
+		require.Equal(t, `migrating schema 5 to 6: client at index 0: unexpected type of "ip": int`, res.Err)
+	})
+
+	t.Run("unknown_target", func(t *testing.T) {
+		res := ask[result](t, request{Body: []byte("schema_version: 5\n"), Target: 36})
+		require.Nil(t, res.OK)
+		require.Equal(t, "unknown target schema version 36", res.Err)
+	})
+
+	t.Run("target_lower_than_current", func(t *testing.T) {
+		res := ask[result](t, request{Body: []byte("schema_version: 5\n"), Target: 4})
+		require.Nil(t, res.OK)
+		require.Equal(t, "unknown current schema version 5", res.Err)
+	})
+
+	t.Run("malformed_yaml", func(t *testing.T) {
+		body := []byte("schema_version: [\n")
+		res := ask[result](t, request{Body: body, Target: 35})
+		require.Nil(t, res.OK)
+		require.Contains(t, res.Err, "parsing config file for upgrade:")
+
+		m := configmigrate.New(&configmigrate.Config{Logger: slog.New(slog.DiscardHandler)})
+		got, upgraded, err := m.Migrate(t.Context(), body, 35)
+		require.Error(t, err)
+		require.False(t, upgraded)
+		require.Equal(t, body, got)
+	})
+}
+
+func TestDoHRouteValidationOracle(t *testing.T) {
+	testCases := []struct {
+		name        string
+		routes      []string
+		wantMessage string
+	}{
+		{
+			name: "valid",
+			routes: []string{
+				"GET /dns-query",
+				"POST /dns-query",
+				"GET /dns-query/{ClientID}",
+				"POST /dns-query/{ClientID}",
+				"GET /dns-query/",
+				"GET /doh/{a}/{b}",
+				"/dns-query",
+			},
+		},
+		{name: "empty", routes: []string{""}, wantMessage: `routes: route at index 0: "": http: invalid pattern`},
+		{name: "bad_wildcard", routes: []string{"GET /dns-query/{ClientID"}, wantMessage: `route at index 0: "GET /dns-query/{ClientID": parsing`},
+		{name: "duplicate", routes: []string{"GET /dns-query", "GET /dns-query"}, wantMessage: `route at index 1: "GET /dns-query": pattern "GET /dns-query"`},
+		{name: "conflict", routes: []string{"GET /dns-query/{ClientID}", "GET /dns-query/{Other}"}, wantMessage: `route at index 1: "GET /dns-query/{Other}": pattern`},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := yaml.Marshal(map[string]any{"routes": tc.routes})
+			require.NoError(t, err)
+			res := ask[json.RawMessage](t, request{Op: "validate", Section: "doh", Body: body})
+			if tc.wantMessage == "" {
+				require.Empty(t, res.Err)
+				require.NotNil(t, res.OK)
+				return
+			}
+
+			require.Nil(t, res.OK)
+			require.Contains(t, res.Err, tc.wantMessage)
+		})
+	}
 }
 
 func makeSelfSignedEC(t *testing.T, serial int64, ips []net.IP) (certPEM, keyPEM []byte) {
@@ -166,12 +286,12 @@ func makeSelfSignedEC(t *testing.T, serial int64, ips []net.IP) (certPEM, keyPEM
 
 func TestDirectMigrationsTo35(t *testing.T) {
 	const dataDir = "TestMigrateConfig_Migrate/v29/data"
-	for start := uint(1); start < configmigrate.LastSchemaVersion; start++ {
-		t.Run(fmt.Sprintf("v%d_to_v35", start), func(t *testing.T) {
-			root := fmt.Sprintf("../../../internal/configmigrate/testdata/TestMigrateConfig_Migrate/v%d", start)
+	for fixtureVersion := uint(1); fixtureVersion <= configmigrate.LastSchemaVersion; fixtureVersion++ {
+		t.Run(fmt.Sprintf("fixture_v%d_to_v35", fixtureVersion), func(t *testing.T) {
+			root := fmt.Sprintf("../../../internal/configmigrate/testdata/TestMigrateConfig_Migrate/v%d", fixtureVersion)
 			in, err := os.ReadFile(filepath.Join(root, "input.yml"))
 			require.NoError(t, err)
-			if start == 29 {
+			if fixtureVersion == 29 {
 				in = bytes.ReplaceAll(in, []byte("FILEPATH"), []byte("/path/to/file.txt"))
 			}
 			res := ask[result](t, request{
@@ -188,8 +308,81 @@ func TestDirectMigrationsTo35(t *testing.T) {
 			tree := map[string]any{}
 			require.NoError(t, yaml.Unmarshal(res.OK.Body, &tree))
 			require.EqualValues(t, configmigrate.LastSchemaVersion, tree["schema_version"])
+
+			steppedBody, steppedLegacyFiles := migrateStepwiseTo35(
+				t,
+				in,
+				fixtureVersion-1,
+				dataDir,
+			)
+			assertMigrationBodiesEqual(t, res.OK.Body, steppedBody, fixtureVersion <= 5)
+			require.Equal(t, res.OK.RemainingLegacyFiles, steppedLegacyFiles)
 		})
 	}
+}
+
+func migrateStepwiseTo35(
+	t *testing.T,
+	body []byte,
+	current uint,
+	dataDir string,
+) (resultBody []byte, remaining []string) {
+	t.Helper()
+	remaining = []string{}
+
+	workDir := t.TempDir()
+	for _, name := range legacyFiles {
+		require.NoError(t, os.WriteFile(filepath.Join(workDir, name), []byte("legacy test file\n"), 0o600))
+	}
+	conf := &configmigrate.Config{
+		Logger:           slog.New(slog.DiscardHandler),
+		WorkingDir:       workDir,
+		DataDir:          dataDir,
+		LegacyNoEtcHosts: true,
+	}
+
+	resultBody = body
+	for target := current + 1; target <= configmigrate.LastSchemaVersion; target++ {
+		m := configmigrate.New(conf)
+		var upgraded bool
+		var err error
+		resultBody, upgraded, err = m.Migrate(t.Context(), resultBody, target)
+		require.NoError(t, err)
+		require.True(t, upgraded)
+	}
+
+	for _, name := range legacyFiles {
+		_, err := os.Stat(filepath.Join(workDir, name))
+		if err == nil {
+			remaining = append(remaining, name)
+		} else {
+			require.ErrorIs(t, err, os.ErrNotExist)
+		}
+	}
+
+	return resultBody, remaining
+}
+
+func assertMigrationBodiesEqual(t *testing.T, direct, stepped []byte, generatedPassword bool) {
+	t.Helper()
+
+	var directTree, steppedTree map[string]any
+	require.NoError(t, yaml.Unmarshal(direct, &directTree))
+	require.NoError(t, yaml.Unmarshal(stepped, &steppedTree))
+	if generatedPassword {
+		for _, tree := range []map[string]any{directTree, steppedTree} {
+			users, ok := tree["users"].([]any)
+			require.True(t, ok)
+			require.NotEmpty(t, users)
+			user, ok := users[0].(map[string]any)
+			require.True(t, ok)
+			password, ok := user["password"].(string)
+			require.True(t, ok)
+			require.NoError(t, bcrypt.CompareHashAndPassword([]byte(password), []byte("testpassword")))
+			user["password"] = "<valid bcrypt hash for fixture password>"
+		}
+	}
+	require.Equal(t, steppedTree, directTree)
 }
 
 func TestBootstrapSessionsAndTLSReload(t *testing.T) {
@@ -233,6 +426,17 @@ func TestBootstrapSessionsAndTLSReload(t *testing.T) {
 	require.Equal(t, "admin", steps2[0].(map[string]any)["login"])
 	require.Equal(t, false, steps2[2].(map[string]any)["found"])
 
+	expired := ask[map[string]any](t, request{
+		Op: "sessions",
+		SessionSteps: []sessionStep{
+			{Op: "new", Login: "admin"},
+			{Op: "find", Advance: 3601},
+		},
+	})
+	require.Empty(t, expired.Err)
+	expiredSteps := (*expired.OK)["steps"].([]any)
+	require.Equal(t, false, expiredSteps[1].(map[string]any)["found"])
+
 	c1, k1 := makeSelfSignedEC(t, 0x11, nil)
 	c2, k2 := makeSelfSignedEC(t, 0x22, []net.IP{net.ParseIP("127.0.0.1")})
 	tlsRes := ask[map[string]any](t, request{
@@ -249,4 +453,99 @@ func TestBootstrapSessionsAndTLSReload(t *testing.T) {
 	require.Equal(t, false, (*tlsRes.OK)["before_has_ip"])
 	require.Equal(t, "22", (*tlsRes.OK)["after_serial"])
 	require.Equal(t, true, (*tlsRes.OK)["after_has_ip"])
+}
+
+func TestUserDBOracle(t *testing.T) {
+	res := ask[map[string]any](t, request{Op: "user_db"})
+	require.Empty(t, res.Err)
+	require.Equal(t, map[string]any{
+		"all":                   []any{"user_second", "user_with_id"},
+		"auth_correct":          true,
+		"auth_incorrect":        false,
+		"by_login":              "user_second",
+		"by_uuid":               "user_with_id",
+		"duplicate_login_error": "login: duplicated value",
+	}, *res.OK)
+}
+
+func TestTLSValidationOracle(t *testing.T) {
+	badCert := ask[map[string]any](t, request{
+		Op: "tls_validate",
+		TLSValidate: &tlsValidateIn{
+			Certificate: []byte("bad cert"),
+		},
+	})
+	require.Empty(t, badCert.Err)
+	require.Equal(t, "validating certificate pair: empty certificate", (*badCert.OK)["error"])
+	badStatus := (*badCert.OK)["status"].(map[string]any)
+	require.Equal(t, false, badStatus["valid_cert"])
+
+	badKey := ask[map[string]any](t, request{
+		Op: "tls_validate",
+		TLSValidate: &tlsValidateIn{
+			PrivateKey: []byte("bad priv key"),
+		},
+	})
+	require.Empty(t, badKey.Err)
+	require.Equal(t, "validating certificate pair: no valid keys were found", (*badKey.OK)["error"])
+	require.Equal(t, false, (*badKey.OK)["status"].(map[string]any)["valid_key"])
+
+	cert, key, root := makeNoIPCertChain(t)
+	noIP := ask[map[string]any](t, request{
+		Op: "tls_validate",
+		TLSValidate: &tlsValidateIn{
+			Certificate: cert,
+			PrivateKey:  key,
+			Root:        root,
+		},
+	})
+	require.Empty(t, noIP.Err)
+	require.Empty(t, (*noIP.OK)["error"])
+	status := (*noIP.OK)["status"].(map[string]any)
+	require.Equal(t, true, status["valid_cert"])
+	require.Equal(t, true, status["valid_chain"])
+	require.Equal(t, true, status["valid_key"])
+	require.Equal(t, true, status["valid_pair"])
+	require.Equal(t, "validating certificate pair: certificates has no IP addresses; DNS-over-TLS won't be advertised via DDR", status["warning"])
+}
+
+func makeNoIPCertChain(t *testing.T) (leafPEM, keyPEM, rootPEM []byte) {
+	t.Helper()
+
+	now := time.Now().UTC()
+	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	rootTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(100),
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		Subject:               pkix.Name{CommonName: "oracle root"},
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, &rootKey.PublicKey, rootKey)
+	require.NoError(t, err)
+	rootCert, err := x509.ParseCertificate(rootDER)
+	require.NoError(t, err)
+
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(101),
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{"dns.example.org"},
+		Subject:      pkix.Name{CommonName: "dns.example.org"},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, rootCert, &leafKey.PublicKey, rootKey)
+	require.NoError(t, err)
+	leafKeyDER, err := x509.MarshalECPrivateKey(leafKey)
+	require.NoError(t, err)
+
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: leafKeyDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
 }
