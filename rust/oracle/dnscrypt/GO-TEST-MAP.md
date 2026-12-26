@@ -18,7 +18,7 @@ with no equivalent public Rust operation.
 | `client_internal_test.go::TestClient_FetchCert` | `certificate_selection_matches_go_priority_and_rejects_invalid_candidates` covers higher serial in either ordering, same-serial stronger construction, expiry, bad signature, wrong provider key, malformed TXT, and non-TXT records. `client_and_server_interoperate` exercises certificate fetch across UDP/TCP and both constructions. | Mapped |
 | `client_internal_test.go::TestClient_FetchCert_fail` | The certificate-selection test rejects malformed TXT, non-TXT, expired, invalid-signature, and wrong-key candidates. | Partial: the `rcode_refused` response path is not directly tested. |
 | `client_internal_test.go::TestClient_ExchangeContext_validateNonce` | `packet_rejects_bad_magic_and_nonce` asserts the unexpected response nonce is rejected. | Partial: the Rust test checks packet decryption directly, not a full client exchange with a faulty server. |
-| `client_test.go::TestClient_DialContext` | `client_and_server_interoperate` covers UDP/TCP certificate handshakes; `connect_rejects_non_dnscrypt_stamp_before_network_io` covers an invalid protocol; `parsers_same_as_go` covers malformed stamp strings. | Partial: Go's `dns.Client.ExchangeContext` dials once, then performs the exchange; Rust `exchange_plain_any` retries after any exchange error, including one after a connection succeeds. Current fallback case only checks a refused first dial. |
+| `client_test.go::TestClient_DialContext` | `client_and_server_interoperate` covers UDP/TCP certificate handshakes; `connect_rejects_non_dnscrypt_stamp_before_network_io` covers an invalid protocol; `parsers_same_as_go` covers malformed stamp strings. | Partial: candidate fallback now continues only after dial errors. `plain_tcp_exchange_tries_each_resolved_candidate` covers a refused first dial; `plain_tcp_exchange_does_not_retry_after_connected_candidate_fails` covers a post-connect failure, but the new regression awaits Cargo verification. |
 | `client_test.go::TestClient_ExchangeContext` | `client_and_server_interoperate` compares Go and Rust encrypted exchanges for UDP/TCP, both constructions, normal, large, EDNS, and handler-error responses. | Mapped |
 | `encryption_internal_test.go::TestPad` | `padding_rounds_up_and_roundtrips`. | Mapped |
 | `encryption_internal_test.go::TestUnpad` | `padding_rejects_missing_or_malformed_delimiter`. | Mapped |
@@ -58,13 +58,13 @@ not included in this test-coverage count.
   provider key, and protocol fields alongside provider name.
 - `construction_test.go::TestCryptoConstruction_String`: assert the XSalsa
   display string. The Go unknown-value branch has no direct Rust equivalent.
-- `client_test.go::TestClient_DialContext`: restrict candidate fallback to dial
-  failures. Go `dnscrypt@v0.0.3/client.go` calls `miekg/dns@v1.1.74`'s
+- `client_test.go::TestClient_DialContext`: verify that candidate fallback is
+  limited to dial failures. Go `dnscrypt@v0.0.3/client.go` calls
+  `miekg/dns@v1.1.74`'s
   `Client.ExchangeContext`, which calls `DialContext` once and then exchanges
-  over that connection. Rust `exchange_plain_any` currently retries a second
-  address after any error from `exchange_plain`, including a post-connect
-  exchange error. Add a local first-candidate-accepts-then-fails / second-
-  candidate-answers case to prove Go's failure behavior and Rust parity.
+  over that connection. Rust now retries only errors from `connect_plain`; a
+  local first-candidate-accepts-then-fails / second-candidate-answers regression
+  is added and awaits Cargo verification.
 - `encryptedresp_internal_test.go::TestDNSCryptResponseEncryptDecryptXChacha20Poly1305`:
   add malformed and tampered XChaCha response rejection assertions.
 

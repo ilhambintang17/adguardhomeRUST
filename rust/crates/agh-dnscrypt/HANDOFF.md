@@ -50,9 +50,9 @@ oracle is unchanged.
   remaining cases are listed there; they include the refused certificate-query
   path, direct client-level bad-nonce exchange, original OpenDNS fixture,
   complete config-created stamp assertions, the XSalsa display-string
-  assertion, XChaCha response tamper rejection, and exact address-candidate
-  fallback behavior. Go's unknown construction value has no safe Rust enum
-  equivalent.
+  assertion, XChaCha response tamper rejection, and Cargo verification of the
+  address-candidate regression. Go's unknown construction value has no safe
+  Rust enum equivalent.
 - Upstream module `github.com/AdguardTeam/dnscrypt@v0.0.3` verification:
   `go test ./...` PASS (56 tests, 7 packages); `go vet ./...` PASS (exit 0,
   no output). No Cargo or fuzz command was run during this audit.
@@ -90,9 +90,10 @@ verification.
 ## Review/merge status
 
 No push or merge has happened. W1's TCP read-deadline and overall client timeout
-findings were fixed in a local follow-up. The test audit found that address
-fallback currently also retries after a successful connection's certificate
-exchange fails; Go only retries while dialing, so this mismatch needs a code
-fix and regression test. The final 600-second fuzz and W1's independent
+findings were fixed in a local follow-up. The Go-test audit found that address
+fallback must stop after a connection succeeds. The follow-up now continues to
+another candidate only when dialing fails and adds
+`plain_tcp_exchange_does_not_retry_after_connected_candidate_fails`; the new
+regression awaits a Cargo slot. The final 600-second fuzz and W1's independent
 re-review are pending. Benchmarking was not run; it is held for the
 coordinator's solo M1/final benchmark slots.

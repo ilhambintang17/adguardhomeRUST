@@ -212,12 +212,15 @@ pub(crate) fn unpack_txt_string(value: &[u8]) -> Vec<u8> {
     output
 }
 
-async fn exchange_plain(
+enum PlainConnection {
+    Udp(UdpSocket),
+    Tcp(TcpStream),
+}
+
+async fn connect_plain(
     address: SocketAddr,
     transport: Transport,
-    query: &[u8],
-    udp_size: usize,
-) -> Result<Vec<u8>, Error> {
+) -> Result<PlainConnection, Error> {
     match transport {
         Transport::Udp => {
             let socket = UdpSocket::bind(if address.is_ipv4() {
@@ -231,6 +234,22 @@ async fn exchange_plain(
                 .connect(address)
                 .await
                 .map_err(|e| Error::msg(format!("connecting udp socket: {e}")))?;
+            Ok(PlainConnection::Udp(socket))
+        }
+        Transport::Tcp => TcpStream::connect(address)
+            .await
+            .map(PlainConnection::Tcp)
+            .map_err(|e| Error::msg(format!("connecting tcp: {e}"))),
+    }
+}
+
+async fn exchange_plain(
+    connection: PlainConnection,
+    query: &[u8],
+    udp_size: usize,
+) -> Result<Vec<u8>, Error> {
+    match connection {
+        PlainConnection::Udp(socket) => {
             socket
                 .send(query)
                 .await
@@ -243,10 +262,7 @@ async fn exchange_plain(
             response.truncate(size);
             Ok(response)
         }
-        Transport::Tcp => {
-            let mut stream = TcpStream::connect(address)
-                .await
-                .map_err(|e| Error::msg(format!("connecting tcp: {e}")))?;
+        PlainConnection::Tcp(mut stream) => {
             framing::write_tcp_frame(&mut stream, query).await?;
             framing::read_tcp_frame(&mut stream).await
         }
@@ -261,8 +277,12 @@ async fn exchange_plain_any(
 ) -> Result<(SocketAddr, Vec<u8>), Error> {
     let mut last_error = None;
     for address in addresses {
-        match exchange_plain(address, transport, query, udp_size).await {
-            Ok(response) => return Ok((address, response)),
+        match connect_plain(address, transport).await {
+            Ok(connection) => {
+                return exchange_plain(connection, query, udp_size)
+                    .await
+                    .map(|response| (address, response));
+            }
             Err(error) => last_error = Some(error),
         }
     }
@@ -467,6 +487,59 @@ mod tests {
         assert_eq!(selected, address);
         assert!(Msg::unpack(&response).unwrap().response);
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn plain_tcp_exchange_does_not_retry_after_connected_candidate_fails() {
+        let first_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first_address = first_listener.local_addr().unwrap();
+        let first_server = tokio::spawn(async move {
+            let (mut stream, _) = first_listener.accept().await.unwrap();
+            let _request = framing::read_tcp_frame(&mut stream).await.unwrap();
+            // Closing after accepting and reading the request simulates a
+            // failed certificate exchange on a successfully dialed candidate.
+        });
+
+        let second_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let second_address = second_listener.local_addr().unwrap();
+        let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel();
+        let second_server = tokio::spawn(async move {
+            let (mut stream, _) = second_listener.accept().await.unwrap();
+            let _ = accepted_tx.send(());
+            let request = framing::read_tcp_frame(&mut stream).await.unwrap();
+            let query = Msg::unpack(&request).unwrap();
+            let mut response = Msg::default();
+            response.set_reply(&query);
+            framing::write_tcp_frame(&mut stream, &response.pack().unwrap())
+                .await
+                .unwrap();
+        });
+
+        let mut query = Msg::default();
+        query.set_question(b"candidate.example.test.".to_vec(), agh_dnsmsg::TYPE_A);
+        let query = query.pack().unwrap();
+        let result = exchange_plain_any(
+            [first_address, second_address],
+            Transport::Tcp,
+            &query,
+            1252,
+        )
+        .await;
+        first_server.await.unwrap();
+        let second_was_contacted =
+            tokio::time::timeout(Duration::from_millis(100), accepted_rx)
+                .await
+                .is_ok();
+        second_server.abort();
+
+        assert!(
+            result.is_err(),
+            "exchange should fail on the first dialed candidate"
+        );
+        assert!(
+            !second_was_contacted,
+            "a post-connect exchange error must not retry another address"
+        );
     }
 
     #[tokio::test]
