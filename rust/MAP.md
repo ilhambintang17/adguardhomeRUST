@@ -7,11 +7,11 @@ Keputusan: `DECISIONS.md`. Istilah: `GLOSSARY.md`. Fitur: `FEATURES.md`. Posisi 
 |---|---|---|---|
 | 0 | Pembanding | `oracle/`, `app-inputs/`, `app-cases/` | selesai, diverifikasi 2026-12-26 (Go lawan Go 0 beda di 12 skenario; `agh-mut` ketahuan) |
 | 1 | Dasar | `agh-base`, `agh-json`, `agh-os` | dikerjakan lagi sejak 2026-12-26 oleh tiga agen di `s1-base`, `s1-json`, `s1-os` ||
-| 1b | Codec DNS (prasyarat Scope 2 & 3) | `agh-dnsmsg` | terbuka (harus selesai & ter-merge sebelum Scope 2 dan 3) |
+| 1b | Codec DNS (prasyarat Scope 2 & 3) | `agh-dnsmsg` | dikerjakan sejak 2026-12-26, branch `s-dnsmsg` |
 | 2 | Mesin filter | `agh-urlfilter` | terbuka (butuh Scope 1 + `agh-dnsmsg`) |
 | 3 | Proxy DNS dasar | `agh-dnsproxy` | terbuka (butuh Scope 1 + `agh-dnsmsg`) |
 | M1 | Irisan tipis dan benchmark | `agh-slice` | terbuka |
-| 3b | Penyimpanan bbolt (prasyarat Scope 4) | `agh-bbolt` | terbuka (harus selesai sebelum Scope 4 `agh-user`) |
+| 3b | Penyimpanan bbolt (prasyarat Scope 4) | `agh-bbolt` | dikerjakan sejak 2026-12-26, branch `s-bbolt` |
 | 4 | Config | `agh-config`, `agh-net`, `agh-user` | terbuka (butuh M1 + `agh-bbolt`) |
 | 5 | DNS terenkripsi | `agh-dnsproxy`, `agh-dnscrypt` | terbuka |
 | 6 | DHCP | `agh-dhcp` | terbuka |
@@ -19,7 +19,7 @@ Keputusan: `DECISIONS.md`. Istilah: `GLOSSARY.md`. Fitur: `FEATURES.md`. Posisi 
 | 8 | Klien | `agh-client` | terbuka |
 | 9 | Log dan statistik | `agh-querylog`, `agh-stats` | terbuka |
 | 10 | Pipeline DNS | `agh-dnsforward` | terbuka |
-| 11 | Sistem | `agh-sys` | terbuka |
+| 11 | Sistem | `agh-sys` | dikerjakan sejak 2026-12-26, branch `s-sys` |
 | 12 | Web dan API | `agh-home` | terbuka |
 | 13 | Integrasi | semua | terbuka |
 
