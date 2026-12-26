@@ -18,6 +18,15 @@ rule list as bytes and returns references into the stored snapshot.
 
 ## Go test audit
 
+- A test-name inventory for all 96 top-level `Test*`/`Fuzz*` functions in
+  upstream packages `urlfilter`, `rules`, and `filterlist` is in
+  `rust/oracle/urlfilter/GO-TEST-MAP.md`. Each row is marked mapped, partial,
+  or not applicable with a Rust counterpart or a scope reason. The map keeps
+  web/source-domain and Go filterlist-storage APIs separate from DNS parity.
+- Re-ran the three Go package suites with `-count=1`; all passed:
+  `urlfilter` 0.008s, `rules` 0.008s, `filterlist` 0.047s. Go fuzz tests ran
+  their seed corpora under this command; the separate 600-second Rust
+  differential evidence remains below.
 - Differential cases cover the DNS engine tests for priority, hostname and
   hosts-file results, protocol and regexp rules, multiple IPs, tags, clients,
   response country and ASN, badfilter, DNS type, slash, and rewrite ordering.
