@@ -10,8 +10,18 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghuser"
 	"github.com/AdguardTeam/AdGuardHome/internal/configmgr"
+	"github.com/AdguardTeam/dnsproxy/upstream"
 	yaml "go.yaml.in/yaml/v4"
 )
+
+var discardLogger = slog.New(slog.DiscardHandler)
+
+type tlsReloadIn struct {
+	Cert1 []byte `json:"cert1"`
+	Key1  []byte `json:"key1"`
+	Cert2 []byte `json:"cert2"`
+	Key2  []byte `json:"key2"`
+}
 
 var tlsInit sync.Once
 
@@ -57,6 +67,26 @@ func inspectValue(req request) (v any, err error) {
 		err = validateSection(req)
 
 		return true, err
+	case "bootstrap":
+		boots, bErr := aghnet.ParseBootstraps(req.Values, &upstream.Options{Logger: discardLogger})
+		if bErr != nil {
+			return nil, bErr
+		}
+		addrs := make([]string, len(boots))
+		for i, b := range boots {
+			addrs[i] = b.Address()
+			_ = b.Close()
+		}
+
+		return addrs, nil
+	case "sessions":
+		return runSessions(req)
+	case "tls_reload":
+		if req.TLSReload == nil {
+			return nil, fmt.Errorf("missing tls_reload payload")
+		}
+
+		return runTLSReload(*req.TLSReload)
 	default:
 		return nil, fmt.Errorf("unknown operation %q", req.Op)
 	}

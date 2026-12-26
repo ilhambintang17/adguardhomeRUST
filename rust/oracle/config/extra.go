@@ -1,0 +1,230 @@
+package main
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/AdguardTeam/AdGuardHome/internal/aghos"
+	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
+	"github.com/AdguardTeam/AdGuardHome/internal/aghuser"
+	"github.com/AdguardTeam/golibs/testutil/faketime"
+)
+
+type sessionStep struct {
+	Op      string `json:"op"`
+	Login   string `json:"login,omitempty"`
+	Token   string `json:"token,omitempty"`
+	Advance int64  `json:"advance_sec,omitempty"`
+}
+
+func runSessions(req request) (any, error) {
+	dir, err := os.MkdirTemp("", "agh-config-sess-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	dbPath := filepath.Join(dir, "sessions.db")
+	if len(req.DBFile) > 0 {
+		if err = os.WriteFile(dbPath, req.DBFile, 0o600); err != nil {
+			return nil, err
+		}
+	}
+
+	ctx := context.Background()
+	now := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
+	clock := &faketime.Clock{OnNow: func() time.Time { return now }}
+	udb := aghuser.NewDefaultDB()
+	for _, login := range req.Values {
+		if existing, lookupErr := udb.ByLogin(ctx, aghuser.Login(login)); lookupErr != nil || existing == nil {
+			_ = udb.Create(ctx, &aghuser.User{ID: aghuser.NewUserID(), Login: aghuser.Login(login)})
+		}
+	}
+	for _, st := range req.SessionSteps {
+		if st.Login != "" {
+			if existing, lookupErr := udb.ByLogin(ctx, aghuser.Login(st.Login)); lookupErr != nil || existing == nil {
+				_ = udb.Create(ctx, &aghuser.User{ID: aghuser.NewUserID(), Login: aghuser.Login(st.Login)})
+			}
+		}
+	}
+
+	ds, err := aghuser.NewDefaultSessionStorage(ctx, &aghuser.DefaultSessionStorageConfig{
+		Logger:     discardLogger,
+		Clock:      clock,
+		UserDB:     udb,
+		DBPath:     dbPath,
+		SessionTTL: time.Hour,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var steps []any
+	var lastTok aghuser.SessionToken
+	for _, st := range req.SessionSteps {
+		if st.Advance > 0 {
+			now = now.Add(time.Duration(st.Advance) * time.Second)
+		}
+		switch st.Op {
+		case "new":
+			u, uErr := udb.ByLogin(ctx, aghuser.Login(st.Login))
+			if uErr != nil || u == nil {
+				steps = append(steps, map[string]any{"err": "user not found"})
+				continue
+			}
+			s, sErr := ds.New(ctx, u)
+			if sErr != nil {
+				steps = append(steps, map[string]any{"err": sErr.Error()})
+				continue
+			}
+			lastTok = s.Token
+			steps = append(steps, map[string]any{
+				"token":  hex.EncodeToString(s.Token[:]),
+				"login":  string(s.UserLogin),
+				"expire": s.Expire.Unix(),
+			})
+		case "find":
+			tok := lastTok
+			if st.Token != "" {
+				b, dErr := hex.DecodeString(st.Token)
+				if dErr != nil || len(b) != aghuser.SessionTokenLength {
+					steps = append(steps, map[string]any{"err": "invalid token"})
+					continue
+				}
+				copy(tok[:], b)
+			}
+			s, fErr := ds.FindByToken(ctx, tok)
+			if fErr != nil {
+				steps = append(steps, map[string]any{"err": fErr.Error()})
+				continue
+			}
+			if s == nil {
+				steps = append(steps, map[string]any{"found": false})
+				continue
+			}
+			steps = append(steps, map[string]any{
+				"found":  true,
+				"login":  string(s.UserLogin),
+				"expire": s.Expire.Unix(),
+			})
+		case "delete":
+			tok := lastTok
+			if st.Token != "" {
+				b, dErr := hex.DecodeString(st.Token)
+				if dErr == nil && len(b) == aghuser.SessionTokenLength {
+					copy(tok[:], b)
+				}
+			}
+			dErr := ds.DeleteByToken(ctx, tok)
+			if dErr != nil {
+				steps = append(steps, map[string]any{"err": dErr.Error()})
+				continue
+			}
+			steps = append(steps, map[string]any{"deleted": true})
+		}
+	}
+	if err = ds.Close(); err != nil {
+		return nil, err
+	}
+	rawDB, err := os.ReadFile(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"steps": steps, "db_file": rawDB}, nil
+}
+
+type stubFSWatcher struct {
+	ch chan aghos.Event
+}
+
+func (w *stubFSWatcher) Start(context.Context) error    { return nil }
+func (w *stubFSWatcher) Shutdown(context.Context) error { close(w.ch); return nil }
+func (w *stubFSWatcher) Events() <-chan aghos.Event     { return w.ch }
+func (w *stubFSWatcher) Add(string) error               { return nil }
+func (w *stubFSWatcher) Remove(string) error            { return nil }
+
+func leafSerialHex(certPEM []byte) string {
+	b, _ := pem.Decode(certPEM)
+	if b == nil {
+		return ""
+	}
+	c, err := x509.ParseCertificate(b.Bytes)
+	if err != nil {
+		return ""
+	}
+	return hex.EncodeToString(c.SerialNumber.Bytes())
+}
+
+func runTLSReload(in tlsReloadIn) (any, error) {
+	dir, err := os.MkdirTemp("", "agh-config-tls-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	certPath := filepath.Join(dir, "cert.pem")
+	keyPath := filepath.Join(dir, "key.pem")
+	if err = os.WriteFile(certPath, in.Cert1, 0o600); err != nil {
+		return nil, err
+	}
+	if err = os.WriteFile(keyPath, in.Key1, 0o600); err != nil {
+		return nil, err
+	}
+	t0 := time.Now().Add(-10 * time.Second)
+	_ = os.Chtimes(certPath, t0, t0)
+
+	w := &stubFSWatcher{ch: make(chan aghos.Event, 4)}
+	ctx := context.Background()
+	mgr, err := aghtls.NewDefaultManager(ctx, &aghtls.DefaultManagerConfig{
+		Logger:  discardLogger,
+		Watcher: w,
+		ExtendedTLSConfig: &aghtls.ExtendedTLSConfig{
+			Enabled:         true,
+			CertificatePath: certPath,
+			PrivateKeyPath:  keyPath,
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err = mgr.Start(ctx); err != nil {
+		return nil, err
+	}
+	defer func() { _ = mgr.Shutdown(ctx) }()
+
+	beforeHasIP := mgr.HasIPAddrs()
+	beforeSerial := leafSerialHex(mgr.ExtendedTLSConfig().CertificateChainData)
+
+	if err = os.WriteFile(certPath, in.Cert2, 0o600); err != nil {
+		return nil, err
+	}
+	if err = os.WriteFile(keyPath, in.Key2, 0o600); err != nil {
+		return nil, err
+	}
+	t1 := time.Now()
+	_ = os.Chtimes(certPath, t1, t1)
+
+	w.ch <- struct{}{}
+	afterSerial := beforeSerial
+	for range 50 {
+		cur := leafSerialHex(mgr.ExtendedTLSConfig().CertificateChainData)
+		if cur != beforeSerial {
+			afterSerial = cur
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	return map[string]any{
+		"before_serial": beforeSerial,
+		"before_has_ip": beforeHasIP,
+		"after_serial":  afterSerial,
+		"after_has_ip":  mgr.HasIPAddrs(),
+		"want_serial":   leafSerialHex(in.Cert2),
+	}, nil
+}

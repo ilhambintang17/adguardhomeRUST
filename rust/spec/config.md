@@ -22,8 +22,11 @@ Startup Go membaca konfigurasi dari disk, memigrasikan ke skema 35, lalu mengura
 | `ciphers` | `values` | ID cipher berurutan. Masukan `null` menghasilkan `null`, dan masukan `[]` menghasilkan `[]`. |
 | `login` | `body` | Teks login atau error Go. |
 | `validate` | `body`, `section` | `true` pada sukses atau error YAML/validasi persis dari Go. |
+| `bootstrap` | `values` | Daftar resolver bootstrap ternormalisasi lewat `aghnet.ParseBootstraps` atau error Go. |
+| `sessions` | `values` (daftar login valid), `db_file`, `session_steps` | Eksekusi `new`/`find`/`delete` pada `sessions.db` (`aghuser.DefaultSessionStorage`, menghapus sesi kedaluwarsa atau tanpa user di DB saat buka) + kembalikan `db_file` base64. |
+| `tls_reload` | `tls_reload` (`cert1`/`key1`/`cert2`/`key2`) | Uji `aghtls.DefaultManager` memuat awal & reload berkas sertifikat saat event watcher masuk. |
 
-`section` menerima `configmgr`, `clients`, `dhcp`, `dns`, `filtering`, `filter`, `http`, `log`, `os`, `querylog`, `statistics`, `tls`, dan `users`. Kasus untuk bootstrap, perubahan berkas sertifikat, dan siklus hidup sesi memerlukan oracle lanjutan.
+`section` menerima `configmgr`, `clients`, `dhcp`, `dns`, `filtering`, `filter`, `http`, `log`, `os`, `querylog`, `statistics`, `tls`, dan `users`. `TestDirectMigrationsTo35` menguji migrasi langsung `input.yml` dari setiap versi `v1..v34` ke skema `35`.
 
 ## Transisi skema
 

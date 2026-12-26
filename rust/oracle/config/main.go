@@ -15,17 +15,20 @@ import (
 )
 
 type request struct {
-	Op               string   `json:"op"`
-	Body             []byte   `json:"body"`
-	Target           uint     `json:"target"`
-	DataDir          string   `json:"data_dir"`
-	LegacyNoEtcHosts bool     `json:"legacy_no_etc_hosts"`
-	LegacyFiles      bool     `json:"legacy_files"`
-	Section          string   `json:"section"`
-	DefaultPort      uint16   `json:"default_port"`
-	Values           []string `json:"values"`
-	Hosts            []string `json:"hosts"`
-	Enabled          bool     `json:"enabled"`
+	Op               string        `json:"op"`
+	Body             []byte        `json:"body"`
+	Target           uint          `json:"target"`
+	DataDir          string        `json:"data_dir"`
+	LegacyNoEtcHosts bool          `json:"legacy_no_etc_hosts"`
+	LegacyFiles      bool          `json:"legacy_files"`
+	Section          string        `json:"section"`
+	DefaultPort      uint16        `json:"default_port"`
+	Values           []string      `json:"values"`
+	Hosts            []string      `json:"hosts"`
+	Enabled          bool          `json:"enabled"`
+	DBFile           []byte        `json:"db_file,omitempty"`
+	SessionSteps     []sessionStep `json:"session_steps,omitempty"`
+	TLSReload        *tlsReloadIn  `json:"tls_reload,omitempty"`
 }
 
 type result struct {
