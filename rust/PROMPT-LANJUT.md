@@ -1,101 +1,197 @@
-# Lanjutkan rewrite AdGuard Home dari Go ke Rust sampai terverifikasi
+# Prompt lanjutan: rewrite core AdGuard Home dari Go ke Rust
 
-Mulai sekarang. Kerjakan hingga seluruh syarat penerimaan di bawah ini terbukti di `rust/REPORT.md`. Lanjutkan dari commit yang sudah tersimpan. Pertahankan crate dan tes yang sudah ada. **Gunakan maksimal lima subagen aktif sekaligus**, di luar koordinator (Slot A–E). Tetap batasi maksimal 3–4 proses build/fuzz Rust bersamaan dengan `CARGO_BUILD_JOBS=2` (pakai 1–2 slot lainnya untuk reviewer read-only, oracle Go, atau harness agar aman di RAM 12 GB). Instruksi ini menggantikan pembatasan 3 subagen sebelumnya.
+Lanjutkan pekerjaan dari repo yang sudah ada sampai semua syarat penerimaan di `rust/REPORT.md` terbukti 100%. Terus bekerja lintas scope; satu scope, satu gelombang, atau satu laporan subagent bukan akhir tugas. Jangan menunggu balasan pengguna di antara pekerjaan yang bisa dilanjutkan.
 
-## 1. Repo dan aturan yang harus dibaca
+**Jangan ulangi Fase 0, jangan membuat repo/folder kerja baru, dan jangan menulis ulang crate yang sudah ada.** Pertahankan tes dan implementasi yang sudah terbukti. Repo aktual dan output perintah terbaru selalu mengalahkan snapshot di dokumen ini. Pengguna terakhir meminta batas **maksimal 3 subagent aktif** selain koordinator. Jangan memakai batas 5 yang pernah tertulis pada prompt lama.
 
-- Repo kerja `/home/atomic/Documents/Tools/adguardrust/adguardhome-rs`, branch utama `rust-rewrite`. Semua path di bawah dihitung dari sini. Gunakan checkout dan worktree yang sudah ada. Buat worktree tambahan di `.worktrees/` dalam repo yang sama hanya untuk scope baru.
-- Sumber pembanding Go asli `/home/atomic/Documents/Tools/adguardrust/Adguardhome`, commit `36a05268`. Perlakukan sebagai baca saja. Di repo kerja, pertahankan kode Go asli, `client_v2/`, dan rekaman `rust/app-cases`. Kode Go tambahan masuk ke `rust/oracle/`.
-- Baca `rust/HANDOFF.md`, `rust/MAP.md`, `../PROMPT.md` bagian 3, 5, 6, 8–13, `rust/DECISIONS.md`, `rust/GLOSSARY.md`, `rust/AGENTS.md`, `rust/REVIEW-PLAN.md`, dan `rust/REPORT.md`. Baca `HANDOFF.md` crate di **worktree cabangnya** sebelum mengerjakannya. Repo dan bukti tes terbaru mengalahkan catatan lama. Pakai CodeGraph lebih dulu jika repo terindeks, dan RTK sesuai `/home/atomic/.codex/RTK.md`.
-- Fase 0 sudah dikerjakan. Mulai dengan `git status --short --branch`, `git worktree list`, dan `git log --oneline -5` pada branch terkait. Dari `rust/`, ekspor `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2` lalu jalankan `cargo test --workspace`. Laporkan ringkas dan langsung kerjakan scope yang bisa maju.
+## 1. Repo, batas kerja, dan dokumen wajib
 
-## 2. Posisi tersimpan, 2026-12-27 WIB
+- Repo: `/home/atomic/Documents/Tools/adguardrust/adguardhome-rs`, branch utama `rust-rewrite`. Pakai worktree yang sudah tersedia; worktree baru hanya boleh dibuat di `.worktrees/` dalam repo ini untuk scope baru.
+- Sumber Go asli: `/home/atomic/Documents/Tools/adguardrust/Adguardhome`, baca saja. Jangan mengubah Go sumber, `client_v2/`, atau rekaman `rust/app-cases/`. Oracle Go tambahan masuk ke `rust/oracle/`.
+- Ikuti `/home/atomic/.codex/RTK.md`: awali setiap perintah shell dengan `rtk`. Jika repo punya `.codegraph/`, gunakan CodeGraph sebelum grep atau membaca kode untuk pertanyaan simbol/call path.
+- Sebelum edit, baca berurutan: `rust/HANDOFF.md`, `rust/MAP.md`, `rust/REPORT.md`, dokumen ini, `../PROMPT.md` bagian 3, 5, 6, 8–13, `rust/DECISIONS.md`, `rust/GLOSSARY.md`, `rust/AGENTS.md`, `rust/REVIEW-PLAN.md`, dan `rust/KNOWN_BUGS.md`. Baca `HANDOFF.md` crate pada worktree yang akan disentuh.
+- Bagian 8 dari `../PROMPT.md` menetapkan siklus 10 langkah. Bagian 9 menetapkan syarat akhir; bagian 11 batas izin; bagian 12 aturan macet. Ikuti semuanya.
+- Set environment Rust: `export RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2`. RAM host 12 GB. Pantau swap dan kurangi pekerjaan build bersamaan jika tekanan memori atau timeout meningkat.
 
-Kode terakhir yang tergabung di branch utama sebelum commit serah terima berada di `rust-rewrite` (`ad66b47d` + commit handoff ini). Scope 0, 1, 1b, dan 11 sudah tergabung. Periksa worktree berikut sebelum mengubah apa pun.
+## 2. Langkah pertama saat melanjutkan
 
-| Branch dan commit | Isi | Langkah lanjut dan batas bukti |
-|---|---|---|
-| `s-bbolt` `cd2cfe78` | Perbaikan `aa89592f`, guard ID transaksi `2734430f`, dan **lolos 600s `scripts_same_as_go`** (`567` file, `1.203.595` baris skrip, seed `2026122601`, `0` beda, `602.19s`). | Jalankan `gob decode_same_as_go` 600s penuh (sempat terhenti ~3m56s saat stop), verifikasi ulang `real_stats_db`, audit kesetaraan tes `bbolt@v1.5.1`, gate, lalu review independen (`rust-reviewer`) sebelum merge pertama ke `rust-rewrite`. |
-| `s2-urlfilter` `584eb1f8` | Oracle Go, engine Rust, perbaikan regex/Unicode/hosts/`badfilter`, `matches` 3/3 lulus, `differential_urlfilter` (`AGH_FUZZ_SECS=2`) **5.747 tetap + 13.056 acak (`0` beda)**. | Audit tes Go `urlfilter@v0.23.4` (`rules/match_test.go`, `dnsengine_test.go`), jalankan fuzz 600s (`AGH_FUZZ_SECS=600`), ukur waktu dan memori per aturan secara solo (`bench.go` vs `examples/measure.rs`), gate, lalu review independen. |
-| `s3-dnsproxy` `314f56a1` | Oracle Go (`plain_proxy_go` sempat lolos 92 skrip/0 beda sebelum edit terakhir), UDP/TCP, cache, ECS, routing, rate limit, fastest-address. **Berhenti di tengah edit (`E0560`)**. | **Wajib perbaiki kompilasi dulu:** `src/server.rs:167,321` & `tests/behaviour.rs:67` mengisi `Request::custom_upstream: None`, tetapi `pub struct Request` di `src/lib.rs` belum menambahkan field tersebut; cek juga `agh_base::netutil::{SubnetSet, extract_reversed_addr}` untuk `Routes::validate_private` di `src/route.rs`. Lanjut verifikasi EDNS, DNS64, pending, 3 mode upstream (termasuk multi-kandidat `fastest_addr` port tinggi), fallback, source IP UDP, ID acak OS, fuzz 600s, gate, benchmark solo, review. |
-| `s5-dnscrypt` `6a109702` | Oracle Go `b0a69d04`, parser stamp Rust dan tes test-first. | `certificate`, `client`, dan `server` masih belum ada. Kerjakan di Slot A segera setelah `s-bbolt` berpindah ke reviewer/merge. Uji Go klien ↔ Rust server dan Rust klien ↔ Go server (UDP & TCP, kedua construction). |
-| `harness` `143119c0` | `dnsdiff` punya skenario `fastest-addr` dan `aged-data`. | Audit `go test ./rust/oracle/dnsdiff` & verifikasi cakupan multi-kandidat TCP probe `fastest_addr` dengan stub lokal port tinggi. |
-| `prep-config` `63d3d6d6` | Diperluas dari `5512bfed`: ditambah `bootstrap`, `sessions` (`sessions.db` + faketime), `tls_reload` (`FSWatcher`), dan `TestDirectMigrationsTo35` (`v1..v34 -> 35`). `go test ./rust/oracle/config ./internal/configmigrate` & `go vet` **lolos**. | Siap digabung setelah gelombang 1. |
-| `prep-runtime` `a8d63bbf` | Oracle Go `rust/oracle/runtime` + `rust/spec/runtime.md` untuk `filtering`, `client`, `querylog`, `stats`, `dnsforward`. `go test ./rust/oracle/runtime` (4 suite) & `go vet` **lolos**. | Siap digabung setelah gelombang 1. |
-| `prep-dhcp` `7a62e14a` | Oracle lease/index dan pembacaan `leases.json` dengan Go lama dan baru + rencana veth di `rust/spec/dhcp.md`. | Koordinator masih perlu melengkapi oracle paket `v4_frame`, `v6_frame` (lewat custom `dhcpsvc.NetworkDeviceManager`), rute HTTP `dhcpd.Create`, serta smoke test interface `veth0`/`veth1` lewat `rootlesskit unshare -nm`. |
-
-Fuzz `agh-base` 600 detik terbukti dengan 21 kasus tetap, 29.987.400 acak, seed `2026122601`, 0 perbedaan. Fuzz `agh-os` (terhenti) dan `agh-sys` (belum jalan) 600 detik masih perlu dijalankan setelah merge gelombang 1 stabil. `features.done` masih **0/447**.
-
-### Status lingkungan yang sudah terverifikasi ulang (2026-12-27 WIB)
-
-`cargo test --workspace` di `rust-rewrite` (`b12e2b28`/`ad66b47d`) **LOLOS 173 passed (23 suites, 46.52s)** termasuk `agh-sys --test service` (`0 fixed and 140 random cases, seed 1, 0 differences`). `rootlesskit unshare -nm true` exit `0`, dan pembuatan pair `veth0`/`veth1` dalam `rootlesskit unshare -nm` berhasil (`net:[4026532808]`). Blocker lama `NoNewPrivs=1` tidak terjadi di host saat ini; Docker socket lokal tetap tidak tersedia. Jangan pakai `AGH_SKIP_NAMESPACE_TESTS` sebagai bukti lulus.
-
-## 3. Lima subagen dan tugas pertama
-
-Koordinator mengatur antrean dan beban, memegang branch utama, menggabungkan `Cargo.lock` dan `rust/KNOWN_BUGS.md`, menjalankan gate gabungan, dan memperbarui `MAP.md`, `HANDOFF.md`, `FEATURES.md`, dan `REPORT.md`. Alokasikan lima slot sebagai berikut.
-
-| Slot | Tugas pertama | Sesudahnya |
-|---|---|---|
-| A | `s-bbolt` (`cd2cfe78`): tuntaskan fuzz 600s `decode_same_as_go`, `real_stats_db`, audit tes Go, dan gate. | Serahkan ke reviewer independen (slot bebas), tutup temuan review jika ada, lalu bantu gelombang berikutnya (`agh-config` / fuzz tertunda). |
-| B | `s2-urlfilter` (`584eb1f8`): audit unit test `urlfilter@v0.23.4`, ADR-006/013, fuzz 600s, dan gate. | Tunggu benchmark solo dari koordinator, lalu serahkan ke reviewer independen. |
-| C | `s3-dnsproxy` (`314f56a1`): perbaiki `E0560` (`Request::custom_upstream` di `src/lib.rs`) + `Routes::validate_private`, verifikasi oracle/behaviour penuh, fuzz 600s, dan gate. | Tunggu benchmark solo dari koordinator, lalu serahkan ke reviewer independen. |
-| D | `s5-dnscrypt` (`6a109702`): langsung kerjakan `certificate`, `client`, `server`, uji interoperabilitas Go↔Rust UDP/TCP & kedua construction, fuzz 600s, dan gate. | Serahkan ke reviewer independen, lalu masuk antrean Gelombang 2. |
-| E | `prep-dhcp` (`7a62e14a`) & `harness` (`143119c0`): lengkapi oracle `v4_frame`/`v6_frame`, rute HTTP DHCP, smoke test `veth`, dan audit `dnsdiff` multi-kandidat `fastest-addr` (nol beban build Rust). | Setelah persiapan beres, langsung berfungsi sebagai **reviewer independen** (`rust-reviewer`) bergantian untuk crate yang selesai (selalu berbeda dari penulis crate-nya). |
-
-Koordinator ikut menangani merge berurutan, rekonsiliasi `Cargo.lock`/`KNOWN_BUGS.md`, benchmark solo, serta mengarahkan Gelombang 2–5 ke 5 slot secara seimbang (maksimal 3–4 penulis Rust aktif + 1–2 slot untuk oracle Go/harness/reviewer read-only).
-
-**Brief wajib untuk tiap agen**
-
-- Satu worktree dan branch milik sendiri. Edit hanya crate dan folder oracle yang ditugaskan. Laporkan kebutuhan lintas crate kepada koordinator. Review baca saja, dengan sumber Go, commit Rust yang diperiksa, dan bukti tes.
-- Siklus bagian 8 `../PROMPT.md`: klaim, baca Go dan tesnya, buat oracle, port tes dan lihat gagal dulu, port implementasi, buktikan 0 beda, fuzz minimal 600 detik, jalankan gate, ukur jalur query, review independen, dan commit. Pakai versi dependency yang disetujui dan cek dokumentasi crate saat mulai memakainya.
-- Dari `rust/` jalankan `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, dan `cargo check --workspace --target aarch64-unknown-linux-gnu`. Untuk fuzz set `AGH_FUZZ_SECS=600` dan catat seed, durasi, kasus dan keluaran. Tiap agen menjalankan satu tugas berat sekaligus. Di total 5 slot aktif, batasi maksimal 3–4 proses build/fuzz Rust bersamaan dengan `CARGO_BUILD_JOBS=2` (turunkan ke `CARGO_BUILD_JOBS=1` atau jeda satu slot build jika swap/timeout naik); slot ke-4/5 dipakai Go oracle, harness, atau reviewer baca saja. Jadwalkan benchmark **sendirian** saat tidak ada build/fuzz lain.
-- Tes jaringan di localhost, port tinggi, upstream stub lokal. Untuk tes namespace gunakan `rootlesskit unshare -nm`. Gunakan direktori sementara sendiri dan bersihkan setelah tes. Jangan ubah mesin, DNS, layanan, atau data asli. Jangan jalankan Go dengan `--update`, `POST /control/update`, `autofix`, atau `set_static_ip`.
-- Commit lokal per modul. Pakai `wip:` jika bukti belum lengkap. Tanpa atribusi dan tanpa push. Perbarui handoff crate. Lapor maksimal 10 baris berisi `PASS`, `ISSUES`, atau `BLOCKED`, commit, perintah, hasil, dan tes yang belum jalan.
-
-## 4. Urutan integrasi sampai akhir
-
-1. **Gelombang 1** · Jalankan bbolt, urlfilter, dnsproxy dasar, DNSCrypt, dan persiapan/review sekaligus di 5 slot (Slot A–E). Urutan merge setelah review bersih adalah bbolt → urlfilter → dnsproxy → DNSCrypt → persiapan/harness. Cek `cargo test --workspace` sesudah setiap merge. Konflik bbolt yang sudah diketahui ada di `rust/Cargo.lock` dan `rust/KNOWN_BUGS.md`. Lockfile worktree WIP menyimpan dependency yang dipakai masing-masing. Integrasikan lock dari manifest yang benar dan ulang tes. Untuk bbolt, pertahankan 13 entri `agh-dnsmsg`/`agh-sys` yang sudah ada di `rust/KNOWN_BUGS.md` dan tambahkan catatan gob `[]countPair`.
-2. **M1 khusus benchmark** · Bangun `agh-slice` dari filter, proxy, dan cache. Jalankan `python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<bin> --lists both --rounds 5` dengan inti CPU dipisah (`taskset`) saat **nol** build/fuzz berjalan. ADR-019 mensyaratkan lebih baik dari kedua binary Go pada CPU/query, p50, p99, QPS, dan RSS. Jika gagal, profil dan perbaiki desain sebelum maju ke port yang bergantung pada M1.
-3. **Gelombang 2** · Setelah M1 dan bbolt, paralelkan `agh-config` (migrasi 0→35), `agh-net`/`agh-user`, dan setelah prasyarat config tergabung paralelkan DoT/DoQ, DoH HTTP/1.1+2+3, integrasi DNSCrypt, DHCPv4/v6, dan `agh-filtering` di hingga 4 slot penulis + 1 slot reviewer/oracle. Siapkan kasus route scope 12 di slot bebas.
-4. **Gelombang 3** · Port `agh-client`, `agh-querylog`, dan `agh-stats` paralel di slot terpisah. Berikutnya port `agh-dnsforward` dengan urutan sembilan tahap di `internal/dnsforward/requesthandler.go:33`: initial, DDR, DHCP hosts, DHCP addrs, filter request, upstream, filter response, ipset, query log/statistik. Ulang benchmark solo dan periksa CPU/query di bawah Go.
-5. **Gelombang 4** · Koordinator membuat kerangka `agh-home/lib.rs` dan mux HTTP. Bagi pekerjaan tanpa file tumpang tindih ke hingga 4 slot penulis + 1 slot reviewer/harness: (1) auth, sesi, install, profil, mobileconfig; (2) route DNS, filtering, klien, access, rewrite, blocked services; (3) querylog, stats, DHCP, TLS, status, update; (4) main, CLI, log, sinyal, embed aset `client_v2/build/static`. Jalankan replay, `installdiff.py`, `authdiff.py`, dan `netnsdiff.py`.
-6. **Gelombang 5** · Rotasi 5 slot untuk dnsdiff ≥1 juta, fuzz 1 jam/parser, soak 2 jam, Playwright, migrasi/data tulisan silang, DHCP veth namespace, dan gate platform (`deny`, `audit`, `aarch64`). Benchmark final berjalan **sendirian**. Reviewer independen periksa hasil akhir dan koordinator isi `rust/REPORT.md`.
-
-## 5. Perintah untuk mulai lagi
+Jangan mulai ulang Fase 0. Verifikasi keadaan terbaru di repo utama dan setiap worktree yang akan disentuh:
 
 ```bash
-export RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2
 cd /home/atomic/Documents/Tools/adguardrust/adguardhome-rs
 git status --short --branch
 git worktree list
 git log --oneline -5
+export RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2
 (cd rust && cargo test --workspace)
 python3 rust/tools/features.py
-
-# Worktree s-bbolt/rust: scripts_same_as_go 600s sudah lolos (cd2cfe78); jalankan sisa decode_same_as_go + stats fixture.
-AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --test gob decode_same_as_go -- --exact --nocapture
-AGH_STATS_DB="$(cd .. && pwd)/bin/ageddata-tmp/stats.db" # atau uji fixture AGH_STATS_DB sesuai tests/gob.rs
-
-# Worktree s2-urlfilter/rust dan s3-dnsproxy/rust masing-masing.
-cargo test -p agh-urlfilter --test oracle -- --nocapture
-cargo test -p agh-dnsproxy --test oracle -- --nocapture   # perbaiki dulu E0560 Request::custom_upstream di lib.rs
-cargo test -p agh-dnsproxy --test behaviour
-
-# Di akar worktree s5-dnscrypt, lalu dari rust/.
-go test ./rust/oracle/dnscrypt
-(cd rust && cargo test -p agh-dnscrypt --test oracle -- --nocapture)
 ```
 
-Perintah build pembanding dan tes rilis ada di `rust/HANDOFF.md` dan `../PROMPT.md`. Utang harness masih mencakup `safebrowsing`/parental dengan stub lokal dan `ipset` di namespace. Catat temuan Go yang tampak oleh pemanggil di `rust/KNOWN_BUGS.md`.
+Periksa proses/agen tugas sebelumnya sudah berhenti. Jangan menghapus atau menimpa perubahan worktree. Jalankan baseline workspace sekali sebelum memulai build subagent, lalu laporkan maksimal 5 baris: branch/commit, worktree kotor atau bersih, hasil tes baseline, hitungan fitur, dan blocker. Setelah itu langsung lanjut.
 
-## 6. Syarat penerimaan
+## 3. Snapshot terakhir yang diketahui
 
-- Semua 447 baris `FEATURES.md` punya kasus lolos dan semua tes Go dalam scope punya padanan Rust atau pengecualian dengan alasan spesifik.
-- `dnsdiff` mencatat 0 perbedaan pada ≥1 juta query dan semua kasus tetap untuk UDP, TCP, DoT, DoH, DoQ, dan DNSCrypt.
-- `rust-anything app replay` 100%, `gate` lulus dengan konfigurasi penuh, `installdiff` dan `authdiff` 0 perbedaan.
-- Migrasi semua skema sampai 35 sama dengan Go. Config dan data tulisan Go/Rust dapat dibaca silang. Playwright `client_v2/tests/e2e` lulus dengan backend Rust.
-- DHCPv4/v6 teruji di namespace. Fuzz diferensial 1 jam per parser mencatat 0 crash dan 0 beda. Soak 2 jam dengan reload filter/config mencatat 0 panic, 0 jawaban salah, dan RSS stabil.
-- Fmt, clippy, tes workspace, `cargo deny`, `cargo audit`, dan `aarch64-unknown-linux-gnu` bersih. Binary berjalan mandiri tanpa Go, Node, atau file dari repo pembanding.
-- Benchmark bergantian minimal lima putaran median dengan `taskset`. p50/p99 tidak lebih lambat di semua skenario. QPS hit/blokir minimal setara Go. RSS idle di bawah Go dan RSS setelah 100.000 domain diblokir ≤150 MB. Target p99 hit/blokir ≤50% Go, QPS hit/blokir ≥1,5×, RSS idle ≤20 MB, RSS sesudah blokir ≤60 MB. Lampirkan hasil nyata setiap skenario termasuk daftar nyata, satu klien, DoT dan DoH.
+Snapshot ini diverifikasi pada repo saat prompt dibuat. Periksa ulang sebelum bertindak.
 
-Tutup pekerjaan hanya jika semua syarat terbukti, seluruh sisa scope terblokir atau butuh izin, atau pengguna meminta stop. Bagian 11 `../PROMPT.md` mengatur izin `sudo`, push/publikasi, port rendah, pemasangan layanan, perubahan mesin, pelonggaran gate dan perubahan perilaku. Cipher CBC ADR-018 serta perubahan cara meneruskan argumen skrip layanan masih menunggu keputusan pengguna. Tanyakan bersama saat pekerjaan independen habis. Jika pengguna meminta stop, hentikan agen dan job milik tugas, commit WIP di setiap worktree kotor, dan perbarui handoff.
+- Branch utama `rust-rewrite`: `d053842d`, bersih. Scope 0 (harness), 1 (`agh-base`, `agh-json`, `agh-os`), 1b (`agh-dnsmsg`), dan 11 (`agh-sys`) sudah tergabung.
+- Worktree aktif yang relevan dan commit terakhirnya:
+
+| Worktree | Branch / commit | Status dan langkah berikut |
+|---|---|---|
+| `.worktrees/s-bbolt` | `s-bbolt` / `290a7cd1` | Penulis selesai. Gob fuzz 600,30s/14.016.855 stream/0 beda; `real_stats_db` 5 unit per page size 4096/8192/16384/65536; crate/workspace tests, fmt, clippy, aarch64 dan Go common/freelist 68 tests lulus menurut worktree. Perlu reviewer independen dan merge. |
+| `.worktrees/s2-urlfilter` | `s2-urlfilter` / `584eb1f8` + WIP | Mismatch ketiga pada `@@/*$ctag=test|~none` diperbaiki: Go hanya menganggap caret asli sebagai match-nothing. Regression lulus 5.836 tetap + 24.192 acak, seed 2026122601, 4,013s, 0 beda. Fuzz 600s pasca-fix sedang berjalan. |
+| `.worktrees/s3-dnsproxy` | `s3-dnsproxy` / `314f56a1` + WIP | Field `Request::custom_upstream`/`Routes::validate_private`, behaviour 10 cases, oracle 92 scripts lulus. Dua run penuh sebelumnya berhenti akibat ephemeral port race di harness; setelah UDP-first retries + parallel barrier, repro 10s lulus 277/0 diff. Fuzz 600s session `38689` sedang berjalan. |
+| `.worktrees/s5-dnscrypt` | `s5-dnscrypt` / `6a109702` | Oracle Go dan parser DNS stamp ada; certificate/client/server belum lengkap. Port DNSCrypt v0.0.3 dan uji interoperabilitas dua arah. |
+| `.worktrees/prep-config` | `prep-config` / `63d3d6d6` | Persiapan Go disebut lolos untuk bootstrap, sessions.db, TLS reload, dan migrasi langsung v1..v34 → 35. Verifikasi ulang output sebelum merge. |
+| `.worktrees/prep-runtime` | `prep-runtime` / `a8d63bbf` | Oracle Go + `rust/spec/runtime.md` untuk filtering/client/querylog/stats/dnsforward; go test 4 suite dan vet dilaporkan lolos. Verifikasi sebelum merge. |
+| `.worktrees/prep-dhcp` | `prep-dhcp` / `9bf9e9d` | Oracle Go dasar DHCPv4/v6 raw frame dan HTTP routes sudah ditambah. Agen melengkapi matriks handler/config dan spec; Go test/vet lulus sebelumnya. Rust parity dan veth tetap scope implementasi/bukti berikutnya. |
+| `.worktrees/harness` | `harness` / `143119c0` | `go test ./rust/oracle/dnsdiff` compile-only, tanpa test cases. Upstream Go `internal/fastip` 4 tests lulus dengan ping port tinggi dinamis; aplikasi meng-hardcode TCP probe 80/443, jadi probe integrasi positif multi-kandidat BLOCKED oleh aturan larangan port <1024. Jangan mencoba bind/akses port tersebut. |
+
+Worktree lama `s-dnsmsg`, `s-sys`, `s1-base`, `s1-json`, dan `s1-os` juga ada. Jangan mengubah atau menghapusnya. Untuk status detail serta output historis, baca HANDOFF dan REPORT; jangan menganggap output lama sebagai bukti baru.
+
+- `rust/features.done` diketahui kosong: 0/447. Isi hanya setelah tes fitur lulus dan ada bukti yang dapat diulang.
+- Fuzz 600s `agh-base`: 21 tetap, 29.987.400 acak, seed 2026122601, 0 beda. Ulang fuzz `agh-os` dan `agh-sys` sesudah merge sesuai jadwal.
+- Snapshot tes workspace lama: 173 passed, 0 failed. Ini bukan pengganti tes baru saat resume.
+- Namespace bekerja pada sesi lama, tetapi saat resume ini `rootlesskit unshare -nm` gagal di `newuidmap` saat menulis `uid_map` (`Operation not permitted`, `NoNewPrivs: 1`). Jangan pakai `AGH_SKIP_NAMESPACE_TESTS` sebagai bukti lulus. Pair veth pernah berhasil dibuat pada sesi lama; socket Docker pernah tidak tersedia. Uji ulang setelah merge.
+
+## 4. Tiga subagent: pembagian dan batas
+
+Gunakan maksimal **3 subagent aktif sekaligus** di luar koordinator. Buat worktree dan branch yang sudah ada menjadi batas isolasi. Jangan izinkan dua penulis mengubah file/crate yang sama. Pada awalnya, jalankan tiga pekerjaan Gelombang 1 ini:
+
+| Agen | Worktree awal | Tugas |
+|---|---|---|
+| A | `.worktrees/s-bbolt` | Selesaikan bukti bbolt di bawah ini; commit lokal. |
+| B | `.worktrees/s2-urlfilter` | Selesaikan urlfilter di bawah ini; commit lokal. |
+| C | `.worktrees/s3-dnsproxy` | Selesaikan dnsproxy dasar di bawah ini; commit lokal. |
+
+Koordinator tetap memegang branch `rust-rewrite`, audit keadaan, menangani merge berurutan, konflik `Cargo.lock`/`KNOWN_BUGS.md`, benchmark solo, dan bukti akhir. Jangan membangun di koordinator ketika tiga subagent sedang menjalankan build/fuzz berat. Maksimal 3 pekerjaan build/fuzz Rust berat bersamaan; satu tugas berat per agen. Benchmark selalu berjalan **sendirian**, tanpa compile, test berat, atau fuzz di slot mana pun.
+
+Setelah penulis membekukan commit dan melapor, rotasikan tiga slot, jangan menambah slot keempat:
+
+- Reviewer harus subagent berbeda dari penulis crate, read-only, dan memeriksa Go, Rust, tes, batas error, serta hasil fuzz. Agen A/B/C dapat saling meninjau crate yang bukan mereka tulis.
+- Review gelombang 1 yang wajib: bbolt, urlfilter, dnsproxy, DNSCrypt. Jadwalkan segera setelah penulis masing-masing selesai; tutup semua temuan sebelum merge.
+- Slot bebas berikutnya mulai `s5-dnscrypt` setelah salah satu pekerjaan awal siap dibekukan; penulisnya A/B/C yang bukan reviewer crate tersebut. Slot ringan mengerjakan `prep-dhcp` dan audit `harness` (oracle Go, tanpa build Rust berat).
+- `prep-config` dan `prep-runtime` dapat ditinjau/diintegrasikan setelah gelombang awal. Koordinator boleh mengerjakan integrasi dan spesifikasi, tetapi jangan mengedit crate yang sedang menjadi milik penulis.
+- Untuk scope berikutnya, terus rotasikan 3 subagent mengikuti dependensi di bagian 5. Satu agen dapat berganti tugas hanya sesudah commit dan handoff tugas sebelumnya. Tidak ada self-review.
+
+### Brief wajib untuk setiap subagent
+
+Sertakan semua butir berikut pada setiap tugas:
+
+1. Sebutkan branch/worktree dan batas crate/oracle yang boleh diedit. Dilarang mengedit crate lain, root Cargo manifest, rekaman, atau frontend; laporkan kebutuhan lintas-scope ke koordinator.
+2. Ikuti siklus 10 langkah `../PROMPT.md` §8: klaim scope; baca seluruh Go dan tes relevan; rekam oracle termasuk error; port tes dan pastikan gagal dahulu; implementasikan; buktikan 0 beda; fuzz; gate; benchmark jika jalur query dan dijadwalkan solo; review oleh orang/agen lain; commit serta perbarui handoff crate.
+3. Set `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2`. Satu tugas berat per agen. Catat command persis, seed, durasi, jumlah kasus, beda, exit code, dan tes yang belum berjalan.
+4. Jalankan `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, dan `cargo check --workspace --target aarch64-unknown-linux-gnu` dari workspace Rust setelah perubahan scope. Fuzz parser/aturan/config/paket DNS setidaknya 600 detik pada tahap ini.
+5. Gunakan localhost, port tinggi, stub lokal, dan `rootlesskit unshare -nm` untuk namespace. Pakai direktori sementara unik dan bersihkan setelah tes; inode `/tmp` pernah habis. Tanpa sudo. Jangan jalankan Go dengan `--update`, `POST /control/update`, `autofix`, atau `set_static_ip`.
+6. Commit lokal per modul (`wip:` bila bukti belum lengkap), tanpa attribution trailer, tanpa push. Selalu perbarui `HANDOFF.md` crate. Update progres maksimal 5 baris; laporan akhir agen maksimal 10 baris dengan `PASS`, `ISSUES`, atau `BLOCKED`, commit, perintah/hasil, dan sisa tes.
+
+## 5. Jalur kerja dari posisi ini sampai akhir
+
+### Gelombang 1: selesaikan dan gabungkan kode yang sudah ada
+
+**bbolt, scope 3b**
+
+- Jalankan dari worktree `s-bbolt/rust`: `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --test gob decode_same_as_go -- --exact --nocapture`.
+- Verifikasi ulang `real_stats_db` dengan `bin/ageddata` pada ukuran halaman 4096, 8192, 16384, 65536. Audit kesetaraan tes upstream `go.etcd.io/bbolt@v1.5.1`, khususnya common/freelist; port tes yang terlewat tanpa melemahkan tes.
+- Gate penuh dan review independen. Saat merge pertama, rekonsiliasi `rust/Cargo.lock`. Pertahankan semua entri `rust/KNOWN_BUGS.md` di branch utama (termasuk entri `agh-dnsmsg`/`agh-sys`) dan tambahkan catatan decoder gob `[]countPair`; jangan menimpa catatan lama.
+
+**urlfilter, scope 2**
+
+- Audit seluruh tes DNS/filter Go `github.com/AdguardTeam/urlfilter@v0.23.4`, termasuk `rules/match_test.go`, `dnsengine_test.go`, regex, Unicode, hosts, dan `$badfilter`. Wajib cek ADR-006 dan ADR-013.
+- Tambah tes port yang kurang, jalankan `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-urlfilter --test oracle -- --nocapture`, ukur waktu dan memori per aturan. Benchmark `rust/oracle/urlfilter/bench.go` lawan `cargo run --release -p agh-urlfilter --example measure` harus dijadwalkan solo oleh koordinator.
+- Gate dan review independen sebelum merge.
+
+**dnsproxy dasar, scope 3**
+
+- Periksa source branch aktual; jangan mengandalkan nomor baris snapshot. Bereskan ketidakcocokan field `Request::custom_upstream` dan `Routes::validate_private` lalu pastikan compile.
+- Port UDP, TCP, cache, upstream plain dan 3 mode (`load_balance`, `parallel`, `fastest_addr`), rate limit, fallback, DNS64, EDNS, pending/coalescing, source IP UDP, dan ID upstream acak dari OS. `fastest_addr` harus memilih di antara beberapa kandidat lewat probe TCP dengan stub localhost port tinggi.
+- Uji oracle dan behaviour 0 beda, audit tes Go `dnsproxy@v0.87.1`, fuzz 600s, gate, benchmark jalur query solo oleh koordinator, review independen.
+
+**DNSCrypt, bagian scope 5 yang tidak menunggu scope lain**
+
+- Lengkapi `agh-dnscrypt` (library Go `dnscrypt v0.0.3`): sertifikat, klien, server, parser stamp `sdns://`. Pertahankan dependency yang sudah dikunci di manifest/ADR-017 kecuali ada bukti teknis kuat dan koordinasi.
+- Uji interoperabilitas Go client ↔ Rust server dan Rust client ↔ Go server melalui UDP dan TCP untuk kedua construction. Tambahkan oracle/tes test-first, fuzz 600s, gate, review independen.
+
+**Oracle dan persiapan**
+
+- `prep-dhcp`: lengkapi oracle DHCPv4/v6 frame Ethernet/IP/UDP/DHCP mentah melalui implementasi lokal `dhcpsvc.NetworkDeviceManager/NetworkDevice`, oracle route `dhcpd.Create` untuk `/control/dhcp/{status,set_config,add_static_lease,update_static_lease,remove_static_lease,reset,reset_leases}`, serta smoke test veth memakai `rootlesskit unshare -nm`. Perbarui `rust/spec/dhcp.md`.
+- `harness`: Go package tidak punya test functions; catat hasil compile dan uji upstream fastip high-port. Pertahankan skenario Go-Go satu-kandidat. Jangan mencoba positive probe yang mengakses port 80/443 karena prompt §7 melarang port <1024; tandai integration probe BLOCKED dan jangan ubah rekaman agar hasil cocok.
+- Verifikasi ulang `prep-config` dan `prep-runtime` sebelum merge. Jalankan Go test/vet dan catat output.
+
+Merge hanya sesudah review bersih, urutan: **bbolt → urlfilter → dnsproxy → DNSCrypt → prep-config/prep-runtime/prep-dhcp/harness**. Sesudah setiap merge, periksa konflik, jalankan `cargo test --workspace`, lalu gate integrasi sebelum merge selanjutnya. Perbarui HANDOFF/MAP/FEATURES/REPORT dengan keadaan dan bukti nyata.
+
+### M1: benchmark wajib sebelum Scope 4
+
+Bangun binary irisan tipis `agh-slice` (DNS codec + urlfilter + dnsproxy UDP/TCP + cache). Saat **tidak ada build/fuzz lain**, jalankan:
+
+```bash
+python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<bin> --lists both --rounds 5
+```
+
+Gunakan `taskset`, pengukuran bergantian, dan skenario sesuai ADR-019. Rust wajib mengalahkan **Go penuh dan goslice** pada CPU/query, p50, p99, QPS, dan RSS untuk gate M1. Kalau ada metrik gagal, profiling dan perbaikan wajib sebelum Scope 4; jangan mengganti skenario.
+
+### Gelombang 2: scope 4–7
+
+- Scope 4 `agh-config` + `configmigrate`: YAML/schema penuh sampai 35, migrasi tiap versi lama dan jalur langsung; pakai oracle `rust/oracle/config`.
+- Scope 4 `agh-net` + `agh-user`: port `aghnet`, `aghtls`, `aghuser`, sessions.db lewat agh-bbolt, TLS cert dan reload watcher.
+- Scope 5 di `agh-dnsproxy`: DoT, DoH HTTP/1.1, HTTP/2, HTTP/3, DoQ, plus integrasi DNSCrypt. Ikuti ADR-018: tanyakan pengguna sebelum menolak cipher CBC pada `override_tls_ciphers`; lanjutkan scope lain sementara jika keputusan itu belum dibutuhkan.
+- Scope 6 `agh-dhcp`: DHCPv4/v6, route/lease, tes nyata dalam namespace veth.
+- Scope 7 `agh-filtering`: filtering/rule list/rewrites/hashprefix/safesearch/blocked services; SafeBrowsing dan parental memakai stub lokal.
+- Oracle persiapan scope 12 boleh dikerjakan paralel oleh slot yang tidak sedang compile. Hormati dependensi dan satu penulis per crate.
+
+### Gelombang 3: scope 8–10
+
+- Scope 8 `agh-client`: whois, ipset (namespace), client, menunggu filtering dan DHCP sesuai dependency.
+- Scope 9: `agh-querylog` dan `agh-stats`; pisahkan crate/tugas jika slot tersedia.
+- Scope 10 `agh-dnsforward`: satu pemilik pipeline, port sesuai urutan sembilan tahap Go di `internal/dnsforward/requesthandler.go:33`: initial, DDR, DHCP hosts, DHCP addrs, filter request, upstream, filter response, ipset, querylog/statistik.
+- Setelah itu ulang benchmark DNS solo. CPU per query wajib di bawah Go; tangani regresi sebelum scope 12.
+
+### Gelombang 4: scope 12 `agh-home`
+
+Koordinator terlebih dahulu membuat kerangka crate dan `lib.rs`, mux HTTP harus mengikuti perilaku Go `net/http` (ADR-003). Bagi file/module tanpa overlap di tiga subagent:
+
+1. Auth, sesi, instalasi, profil, mobileconfig.
+2. Route DNS, filtering, clients, access, rewrite, blocked services.
+3. Querylog, stats, DHCP, TLS, status/update, main/CLI, sinyal, log file dan aset frontend tertanam.
+
+Koordinator mengurus integrasi antar modul. Jangan mengubah `client_v2/`; pakai aset `client_v2/build/static` yang ada/di-build sesuai instruksi repo. Jalankan `rust-anything app replay`, `installdiff.py`, `authdiff.py`, dan `netnsdiff.py`; target 100% atau 0 beda.
+
+### Gelombang 5: scope 13 dan bukti final
+
+Atur resource secara berurutan supaya benchmark tidak bertabrakan:
+
+- `dnsdiff`: ≥1.000.000 query dan semua kasus tetap, 0 beda untuk UDP, TCP, DoT, DoH, DoQ, DNSCrypt.
+- Fuzz diferensial 1 jam per parser, 0 crash dan 0 beda. Catat tiap parser, seed, durasi dan jumlah kasus.
+- Soak 2 jam dengan trafik campuran sambil reload filter/config: 0 panic, 0 jawaban salah, RSS stabil.
+- `rust-anything app replay` 100%, `gate` tanpa flag pelonggar; `installdiff.py`, `authdiff.py`, `netnsdiff.py` 0 beda.
+- Migrasi semua skema 0..35 dan uji baca/tulis silang Go↔Rust untuk AdGuardHome.yaml, sessions.db, stats.db, leases.json, querylog.json.
+- Playwright `client_v2/tests/e2e` lulus pada backend Rust tanpa edit `client_v2/`.
+- DHCPv4/v6 teruji di namespace veth dengan `rootlesskit unshare -nm`.
+- Gate bersih: fmt, clippy `-D warnings`, semua tes, `cargo deny`, `cargo audit`, `cargo check --workspace --target aarch64-unknown-linux-gnu`. Binary berjalan tanpa Go, Node, atau file dari `Adguardhome/`.
+- Benchmark final berjalan sendirian: ≥5 putaran bergantian, median, `taskset`; semua skenario (list nyata, satu klien, DoT, DoH, cache hit/miss, blocked), ukur p50/p99/QPS/RSS idle dan sesudah 100.000 domain diblokir. Catat konfigurasi dan output mentah.
+- Audit semua tes Go di scope atau dokumentasikan pengecualian satu per satu. Verifikasi 447/447 fitur; review independen akhir bersih.
+
+## 6. Syarat akhir yang harus dibuktikan di REPORT.md
+
+Jangan centang berdasarkan ingatan atau laporan agen. Simpan perintah persis, output/angka, commit sumber, dan kondisi run di `rust/REPORT.md`.
+
+- Semua 447 baris `FEATURES.md` memiliki kasus yang lulus.
+- Semua tes Go dalam scope punya padanan Rust lulus atau pengecualian satu per satu dengan alasan.
+- DNS paritas 0 beda pada ≥1 juta query serta kasus tetap untuk UDP/TCP/DoT/DoH/DoQ/DNSCrypt.
+- App replay 100%, gate tanpa pelonggar, install/auth diff 0.
+- Semua migrasi config sama dengan Go; config dan data Go/Rust terbaca silang.
+- Playwright E2E lulus tanpa perubahan frontend.
+- DHCPv4/v6 di network namespace/container, bukan jaringan asli.
+- Fuzz 1 jam per parser 0 crash/beda; soak 2 jam 0 panic/jawaban salah dan RSS stabil.
+- fmt, clippy, test, cargo deny, cargo audit, dan target aarch64 bersih.
+- Binary mandiri tanpa Go, Node, dan file dari repo Go.
+- Performa semua skenario: p50/p99 tidak lebih lambat dari Go; QPS hit/blokir ≥ Go; RSS idle < Go; RSS setelah 100k blocked domain ≤150 MB. Target: p99 hit/blokir ≤50% Go, QPS ≥1,5×, RSS idle ≤20 MB, RSS setelah blokir ≤60 MB. Ukur Go/Rust berselang-seling sedikitnya 5 putaran median dengan taskset. Jangan mengubah skenario supaya lolos.
+
+## 7. Izin, blocker, dan disiplin akhir
+
+- Jangan meminta konfirmasi untuk pekerjaan biasa yang sudah diizinkan. Jangan push, publish, pakai sudo, port di bawah 1024, memasang service, atau mengubah mesin. Jangan pakai flag pelonggar `--accept-*`, `--force`, `--float-tolerance`, `waive`, atau `attest`.
+- Perubahan perilaku yang terlihat pengguna butuh izin menurut `../PROMPT.md` §11. Keputusan cipher CBC ADR-018 ditanyakan sebelum mengubahnya. Perubahan quoting/escaping argumen skrip service `agh-sys` juga menunggu izin. Kerjakan scope lain yang independen dahulu dan gabungkan pertanyaan izin bila keduanya menjadi blocker.
+- Jika pendekatan sama gagal tiga kali, hentikan pendekatan, cari akar masalah, lalu tandai `BLOCKED` dengan bukti. Kerjakan scope tidak bergantung padanya. Berhenti meminta pengguna hanya jika semua sisa kerja terblokir/membutuhkan izin atau pengguna bilang “stop/save”.
+- Jika pengguna meminta stop: hentikan semua subagent dan job tugas, commit `wip:` di tiap worktree kotor, update HANDOFF/MAP/REPORT, dan pastikan tidak ada proses tugas tertinggal.
+- Perbarui `rust/HANDOFF.md`, `rust/MAP.md`, `rust/FEATURES.md`, dan `rust/REPORT.md` sesudah merge/bukti baru. Jangan pernah menghapus atau melemahkan tes, mengubah rekaman, menulis jawaban oracle ke implementasi, atau menelan error.
+- Katakan **selesai** hanya saat semua syarat §6 terbukti. Jika masih ada sisa, tulis status dan bukti blocker dengan jujur lalu teruskan pekerjaan yang masih bisa dilakukan.

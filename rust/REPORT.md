@@ -1,6 +1,6 @@
 # Bukti penerimaan rewrite Rust
 
-Status saat pengguna meminta stop pada 2026-12-27 WIB. Bukti berasal dari branch `rust-rewrite` atau commit worktree yang disebutkan. Hasil Go lawan Go menguji harness. Bukti itu belum masuk hitungan paritas binary Rust.
+Snapshot historis saat pengguna meminta stop pada 2026-12-27 WIB; bukti baru dari resume dicatat di bagian bawah. Bukti berasal dari branch `rust-rewrite` atau commit worktree yang disebutkan. Hasil Go lawan Go menguji harness. Bukti itu belum masuk hitungan paritas binary Rust.
 
 ## Kebenaran dan integrasi
 
@@ -12,8 +12,8 @@ Status saat pengguna meminta stop pada 2026-12-27 WIB. Bukti berasal dari branch
 | [ ] App replay 100%, gate, installdiff, authdiff | Hasil Rust lengkap belum tersedia. |
 | [ ] Migrasi semua skema dan data dua arah | `prep-config` `63d3d6d6` menguji transisi berurutan dan migrasi langsung semua versi `v1..v34` → `35` pada Go plus `bootstrap`, `sessions.db`, dan reload TLS sertifikat. `s-bbolt` menguji lima unit statistik tulisan Go melalui crate Rust dan memeriksa tulisan baliknya dengan Go. Paritas migrasi dan penyimpanan tingkat aplikasi masih terbuka. |
 | [ ] Playwright dengan frontend asli | Belum dijalankan pada Rust. |
-| [ ] DHCPv4/v6 di namespace | `prep-dhcp` `7a62e14a` menguji index dan data lease kedua keluarga tanpa socket. Uji pembuatan pasangan `veth0`/`veth1` dalam `rootlesskit unshare -nm` berhasil pada host ini (`exit 0`). Tes frame v4/v6 di oracle dan veth namespace masih terbuka. |
-| [ ] Fuzz 1 jam per parser | Fuzz 600 detik `agh-base` lulus (21 tetap, 29.987.400 acak, 0 beda, `seed 2026122601`). Fuzz 600 detik `agh-bbolt --test db scripts_same_as_go` lulus pada `dad33293`/`cd2cfe78` (567 file, 1.203.595 baris skrip, `seed 2026122601`, 0 beda, `602,19s`). `agh-bbolt --test gob decode_same_as_go` terhenti pada ~3m56s saat stop. `agh-urlfilter` lolos `AGH_FUZZ_SECS=2` (5.747 tetap + 13.056 acak, 0 beda). `agh-os` (600s terhenti) dan `agh-sys` 600s masih menunggu. Run 1 jam per parser belum dilakukan. |
+| [ ] DHCPv4/v6 di namespace | `prep-dhcp` `9bf9e9d` menambah oracle Go untuk DHCPv4 DISCOVER/OFFER/REQUEST/ACK, DHCPv6 rapid-commit, dan HTTP routes; Go tests/vet lulus. Belum ada Rust parity atau tes DHCP di veth. Pada resume, `rootlesskit unshare -nm` gagal menulis `uid_map` dengan `Operation not permitted`; tidak dihitung lulus. |
+| [ ] Fuzz 1 jam per parser | Fuzz 600 detik `agh-base` lulus (21 tetap, 29.987.400 acak, 0 beda, `seed 2026122601`). Fuzz `agh-bbolt --test db scripts_same_as_go` lulus (567 file, 1.203.595 baris skrip, seed `2026122601`, 0 beda, 602,19s). Commit bbolt `290a7cd1` juga melaporkan `gob decode_same_as_go` 600,30s / 14.016.855 stream / 0 beda; review independen dan merge belum selesai. `agh-urlfilter` mismatch hostname ketiga diperbaiki; regression lulus 5.836 tetap + 24.192 acak, seed `2026122601`, 0 beda; full fuzz baru 600s sedang berjalan. `agh-dnsproxy` belum punya run 600s yang selesai: dua run awal berhenti karena race port harness, lalu repro 10s lulus dan run 600s baru berjalan. `agh-os` (600s terhenti) dan `agh-sys` 600s masih menunggu. Fuzz 1 jam per parser belum dilakukan. |
 | [ ] Soak 2 jam | Belum dijalankan. |
 | [ ] fmt, clippy, test, deny, audit dan aarch64 | Di `rust-rewrite` `b12e2b28` pada sesi 2026-12-27: `cargo test --workspace` lolos 173 tes (23 suite, 46,52s), dan `agh-sys --test service` (`services_same_as_go`) lolos 140 acak, 0 beda (`rootlesskit unshare -nm true` exit 0). Blocker lama `NoNewPrivs=1` tidak terjadi di sesi ini, Docker socket lokal tetap tidak tersedia. `deny`, `audit`, dan gate gabungan akhir belum dijalankan. |
 | [ ] Binary mandiri | Binary Rust lengkap belum tersedia. |
@@ -48,13 +48,20 @@ TMPDIR="$PWD/rust/target" go test -v -count=1 ./rust/oracle/config ./internal/co
 # prep-runtime a8d63bbf, dari .worktrees/prep-runtime/
 TMPDIR="$PWD/rust/target" go test -v -count=1 ./rust/oracle/runtime
 
-# prep-dhcp 7a62e14a, dari .worktrees/prep-dhcp/
+# prep-dhcp 9bf9e9d, dari .worktrees/prep-dhcp/
 TMPDIR="$PWD/rust/target" go test -count=1 ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc
 ```
 
+## Bukti tambahan setelah resume
+
+- Branch utama `rust-rewrite` pada `d053842d`: baseline `cargo test --workspace` menjalankan mayoritas suite tetapi gagal di `agh-sys::services_same_as_go`. Error: `rootlesskit unshare -nm` gagal saat `newuidmap` menulis `uid_map` (`Operation not permitted`); proses memiliki `NoNewPrivs: 1`. Perintah langsung `rootlesskit unshare -nm true` memberi error sama. Tidak ada flag skip yang dipakai. Ulangi setelah merge; jangan menafsirkan kegagalan namespace sebagai hasil parity.
+- Worktree `prep-dhcp`, commit `9bf9e9d`: `go test -count=1 ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc` lulus seluruh 3 paket; `go vet ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc` lulus. Oracle route dan frame ini masih persiapan Go, bukan bukti implementasi Rust.
+- Worktree `s-bbolt`, commit `290a7cd1`: agen melaporkan `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --test gob decode_same_as_go -- --exact --nocapture` lulus 600,30s / 14.016.855 stream / 0 beda. `real_stats_db` lulus 5 unit per ukuran halaman 4096, 8192, 16384, 65536; `cargo test -p agh-bbolt --all-targets`, workspace tests, fmt, clippy `-D warnings`, aarch64 check serta Go `internal/common`/`internal/freelist` (68 passed) dilaporkan lulus. Ini bukti worktree, menunggu review independen dan pengulangan setelah merge.
+- Harness `harness` `143119c0`: `rtk go test -count=1 ./rust/oracle/dnsdiff` menghasilkan “Go test: No tests found” (hanya compile). Uji upstream dari cwd `/home/atomic/go/pkg/mod/github.com/!adguard!team/dnsproxy@v0.87.1`: `rtk go test ./internal/fastip -run TestFastestAddr_ExchangeFastest -count=1` lulus 4 tes. Tes Go upstream memilih port ping dinamis tinggi lewat test-only `SetPingPorts`. Aplikasi Go sendiri meng-hardcode TCP probe 80/443, jadi harness integrasi tidak mencoba probe positif multi-kandidat agar tetap mematuhi larangan port <1024. `fastest-addr` Go-Go yang ada tetap 0 beda pada jalur satu kandidat; probe integrasi multi-kandidat berstatus BLOCKED oleh batas ini.
+
 ## Keputusan terbuka
 
-- `fastest-addr` pada harness memilih satu alamat yang layak dari dua respons upstream. Pengukuran TCP dengan beberapa kandidat belum tercakup.
+- `fastest-addr` pada harness memilih satu kandidat yang bisa digunakan dari dua respons upstream. Tes upstream Go pada port dinamis tinggi lulus, tetapi aplikasi Go meng-hardcode ping TCP pada 80/443. Probe integrasi positif multi-kandidat tetap BLOCKED oleh larangan port <1024; jangan ubah implementasi Go atau tes agar tampak lulus.
 - Kesetaraan cipher CBC dari `override_tls_ciphers` menunggu keputusan ADR-018.
 - Perubahan pembuatan skrip layanan untuk menangani argumen shell menunggu keputusan pengguna.
 
@@ -62,13 +69,13 @@ TMPDIR="$PWD/rust/target" go test -count=1 ./rust/oracle/dhcp ./internal/dhcpd .
 
 | Worktree | Commit lokal | Pekerjaan utama yang masih tertunda |
 |---|---|---|
-| `s-bbolt` | `cd2cfe78` | `scripts_same_as_go` 600s lolos (`0` beda); masih perlu `gob decode_same_as_go` 600s, cek ulang `real_stats_db`, audit tes Go, gate, review independen. |
-| `s2-urlfilter` | `584eb1f8` | `5.747` tetap + `13.056` acak (`2s`) 0 beda; masih perlu audit tes Go, fuzz 600s, benchmark solo, gate, review. |
-| `s3-dnsproxy` | `314f56a1` | WIP kompilasi rusak di tengah edit (`E0560` `Request::custom_upstream` belum di `lib.rs`); selesaikan edit, ulang tes `oracle`/`behaviour`, fuzz 600s, benchmark solo, review. |
+| `s-bbolt` | `290a7cd1` | Fuzz `scripts_same_as_go` dan `gob decode_same_as_go` 600s lulus, fixture page-size 4× lulus, tests/gates lulus menurut worktree. Menunggu review independen dan merge. |
+| `s2-urlfilter` | `584eb1f8` + WIP | Mismatch hostname ketiga kini punya regression/fix; 5.836 tetap + 24.192 acak dalam 4,013s, 0 beda. Fuzz 600s pasca-fix sedang berjalan, lalu perlu audit tes Go, pengukuran per aturan, gate, review. |
+| `s3-dnsproxy` | `314f56a1` + WIP | Field/route fix dan test suite lulus. Dua run fuzz awal gagal karena race port harness; repro 10s lulus 277 skrip/0 beda, run 600s baru berjalan. |
 | `s5-dnscrypt` | `6a109702` | Sertifikat, enkripsi, klien/server, tes interoperabilitas Go↔Rust, fuzz 600s, review. |
 | `prep-config` | `63d3d6d6` | Siap digabung (`bootstrap`, `sessions`, `tls_reload`, `v1..v34 -> 35` lulus). |
 | `prep-runtime` | `a8d63bbf` | Siap digabung (`rust/oracle/runtime` + `rust/spec/runtime.md` untuk scope 7-10 lulus). |
-| `prep-dhcp` | `7a62e14a` | Perlu tambahan oracle `v4_frame`, `v6_frame`, rute HTTP DHCP, dan smoke test `veth`. |
-| `harness` | `143119c0` | Perlu audit ulang `go test ./rust/oracle/dnsdiff` & catatan multi-kandidat TCP `fastest-addr`. |
+| `prep-dhcp` | `9bf9e9d` | Oracle Go frame v4/v6 dan HTTP route dasar sudah ada; Go test + vet lulus. Matriks handler penuh, parity Rust, dan smoke test veth masih perlu. |
+| `harness` | `143119c0` | Go oracle package compiles (`go test` reports no tests). Upstream fastip Go tests pass on dynamic high ports; integration positive multi-candidate probe is BLOCKED because Go pins probes to 80/443 and those ports are prohibited. Existing Go-Go scenario remains single-candidate. |
 
 Urutan pekerjaan berikutnya dan pembagian tiga subagen ada di [PROMPT-LANJUT.md](PROMPT-LANJUT.md).

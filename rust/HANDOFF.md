@@ -1,7 +1,7 @@
 # Serah terima
 
-Diperbarui 2026-12-27 saat pengguna meminta stop. Semua subagen dan job tugas dihentikan. Snapshot WIP ada di commit lokal pada worktree masing-masing.
-Prompt penerus terbaru: [PROMPT-LANJUT.md](PROMPT-LANJUT.md). Gunakan maksimal lima subagen aktif sekaligus (batasi ≤3–4 build/fuzz Rust bersamaan dengan `CARGO_BUILD_JOBS=2`; slot lain untuk oracle Go, harness, atau reviewer read-only). Aturan lengkap ada di `../../PROMPT.md` dan bukti terbaru di [REPORT.md](REPORT.md).
+Diperbarui saat pekerjaan dilanjutkan. Maksimal tiga subagen aktif: urlfilter dan dnsproxy sedang fuzz; agen ketiga melengkapi oracle Go DHCP. bbolt sudah commit `290a7cd1`, menunggu review independen. Belum ada merge wave 1.
+Prompt penerus terbaru: [PROMPT-LANJUT.md](PROMPT-LANJUT.md). Pengguna meminta maksimal **3 subagen aktif** di luar koordinator. Jaga batas build/fuzz agar host RAM 12 GB tidak thrash; benchmark hanya saat semua pekerjaan build/fuzz berhenti. Aturan penuh ada di `../../PROMPT.md` dan bukti ada di [REPORT.md](REPORT.md).
 
 ## Posisi
 
@@ -13,22 +13,23 @@ Branch `rust-rewrite`. Tidak ada push.
 | 1 | `agh-base`, `agh-json`, `agh-os` | selesai, direview, tergabung |
 | 1b | `agh-dnsmsg` | selesai, direview, tergabung |
 | 11 | `agh-sys` | selesai, direview, tergabung |
-| 3b | `agh-bbolt` | `s-bbolt` `cd2cfe78` WIP (`2734430f` kode + `scripts_same_as_go` 600s fuzz lolos: 567 files, 1.203.595 baris, seed `2026122601`, 0 beda). Masih perlu `decode_same_as_go` 600s penuh, cek ulang `real_stats_db`, audit tes Go, gate, dan review independen. |
-| 2 | `agh-urlfilter` | `s2-urlfilter` `584eb1f8` WIP (perbaikan regex/Unicode/`badfilter`; `matches` 3/3 lolos; `differential_urlfilter` pada `AGH_FUZZ_SECS=2`: 5.747 kasus tetap + 13.056 acak, seed 1, 0 beda). Masih perlu audit tes Go, fuzz 600s, benchmark solo, gate, dan review. |
-| 3 | `agh-dnsproxy` | `s3-dnsproxy` `314f56a1` WIP (sebelum edit terakhir `oracle` sempat lolos 92 skrip / 0 beda; **saat ini berhenti di tengah edit (`E0560`)**: `server.rs` & `behaviour.rs` mengisi `Request::custom_upstream: None`, field belum ditambahkan di `lib.rs`, plus WIP `Routes::validate_private`). |
+| 3b | `agh-bbolt` | `s-bbolt` `290a7cd1` WIP, penulis selesai. Gob fuzz 600,30s / 14.016.855 stream / 0 beda; `real_stats_db` lolos 5 unit per page size 4096/8192/16384/65536; fmt, clippy, workspace test, aarch64 dan 68 tes Go lolos menurut run worktree. Review independen masih wajib. |
+| 2 | `agh-urlfilter` | `s2-urlfilter` `584eb1f8` + perubahan belum commit. Mismatch `@@/*$ctag=test|~none` diperbaiki: Go hanya menganggap `^` asli sebagai match-nothing, bukan `/*` yang dinormalisasi. Regression lulus 5.836 tetap + 24.192 acak, seed `2026122601`, 0 beda; fuzz 600s setelah fix sedang berjalan. |
+| 3 | `agh-dnsproxy` | `s3-dnsproxy` `314f56a1` + perubahan belum commit. `Request::custom_upstream` dan validasi route sudah diperbaiki; behaviour 10 kasus dan oracle 92 skrip lolos. Dua fuzz awal berhenti karena race port sementara; setelah retry UDP-first dan barrier, repro 10s lolos 277 skrip/0 beda dan fuzz 600s session `38689` sedang berjalan. |
 | 5 (DNSCrypt) | `agh-dnscrypt` | `s5-dnscrypt` `6a109702` WIP. Oracle Go, parser stamp dan tes Rust tersedia. Modul sertifikat, klien dan server belum ada. |
-| Persiapan | harness, config, DHCP, runtime | `harness` `143119c0`, `prep-config` `63d3d6d6` (tambah `bootstrap`, `sessions`, `tls_reload`, `TestDirectMigrationsTo35` — Go tes lolos), `prep-runtime` `a8d63bbf` (oracle + `spec/runtime.md` untuk filtering/client/querylog/stats/dnsforward — `go test` lolos 4 suite), `prep-dhcp` `7a62e14a` (masih perlu oracle `v4_frame`/`v6_frame`, rute HTTP DHCP, dan tes veth). |
+| Persiapan | harness, config, DHCP, runtime | `harness` `143119c0`, `prep-config` `63d3d6d6`, `prep-runtime` `a8d63bbf`; `prep-dhcp` `9bf9e9d` menambah oracle frame v4/v6 dan route HTTP, tes Go + vet lolos. Matriks handler penuh, parity Rust, dan veth namespace masih terbuka. |
 | M1, 4 sampai 10, 12, 13 | - | Implementasi setelah pekerjaan Gelombang 1 masih terbuka. |
 
 `FEATURES.md`: 0 dari 447 baris ditandai di `features.done`. Penandaan belum pernah dikerjakan.
 
 ## Yang belum terbukti
 
-- `agh-bbolt`: `scripts_same_as_go` 600s lolos (`567 files, 1203595 script lines, seed 2026122601, 0 differences`, 602.19s); `gob decode_same_as_go` 600s terhenti di ~3m56s saat stop dan perlu diulang penuh + review independen ulang.
-- `agh-urlfilter`: fuzz 600s (`AGH_FUZZ_SECS=600`), audit seluruh tes `urlfilter@v0.23.4`, benchmark solo (`bench.go` vs `measure.rs`), dan review independen.
-- `agh-dnsproxy`: tuntaskan `Request::custom_upstream` (`src/lib.rs`) & `Routes::validate_private` (`src/route.rs`), verifikasi EDNS/DNS64/pending/3 mode upstream (termasuk multi-kandidat `fastest_addr` port tinggi)/fallback/UDP source IP/ID acak OS, fuzz 600s, gate, benchmark solo, dan review.
+- `agh-bbolt`: commit `290a7cd1` memiliki gob fuzz 600,30s (14.016.855 stream/0 beda), tes page-size 4096/8192/16384/65536, Go common/freelist 68 tes, fmt, clippy, workspace, dan aarch64 PASS menurut run worktree. Belum review independen, belum merge, dan tes namespace utama masih harus direkonsiliasi.
+- `agh-urlfilter`: mismatch hostname/domain ketiga telah diperbaiki dan regression pendek lulus 0 beda. Fuzz penuh 600s sesudah fix sedang berjalan; setelah pass audit seluruh tes `urlfilter@v0.23.4`, ukur waktu/memori per aturan, gate dan review independen.
+- `agh-dnsproxy`: fuzz penuh sedang berjalan setelah dua perbaikan race harness. Sesudah pass: bekukan commit, gate, review independen, lalu benchmark solo. Pastikan EDNS/DNS64/pending/3 mode/fallback/UDP source IP/ID acak OS tetap tercakup.
 - Fuzz 600 s `agh-base` terbukti lulus dengan zero diff, 21 kasus tetap dan 29.987.400 acak (`seed 2026122601`). `agh-os` dan `agh-sys` 600s fuzz masih dalam antrean setelah `rust-rewrite` stabil.
 - Di `rust-rewrite` (`b12e2b28`, diverifikasi sesi 2026-12-27): `cargo test --workspace` lolos **173 passed (23 suites, 46.52s)** termasuk `agh-sys::services_same_as_go` (`0 fixed and 140 random cases, seed 1, 0 differences`), `rootlesskit unshare -nm true` exit 0, dan uji pembuatan pair `veth0`/`veth1` dalam `rootlesskit unshare -nm` berhasil. Blocker lama `NoNewPrivs=1` tidak terjadi di host sesi ini; Docker socket lokal tetap tidak tersedia.
+- Saat resume di `rust-rewrite` `d053842d`, `cargo test --workspace` gagal pada `agh-sys::services_same_as_go`: rootlesskit tidak dapat menulis `uid_map` (`newuidmap ... Operation not permitted`); proses melihat `NoNewPrivs: 1`. Smoke command langsung gagal dengan pesan sama. Jangan lewati tes namespace. Agen bbolt kemudian melaporkan tes workspace lulus di worktree-nya; ulangi dan rekonsiliasi bukti setelah merge.
 - `agh-json` tes `location_local_tz_env` pernah gagal sekali; tidak muncul lagi dalam 23 run. Dugaan (belum terbukti): proses anak menimpa biner oracle induk. Path sudah unik per proses.
 
 ## Keputusan yang menunggu pengguna
@@ -38,13 +39,13 @@ Branch `rust-rewrite`. Tidak ada push.
 
 ## Utang harness
 
-- `fastest-addr` dan `aged-data` di branch `harness` lulus pembanding Go lawan Go dengan 0 perbedaan tetap. `safebrowsing`/`parental` (stub lokal, scope 7/10) dan `ipset` (namespace, scope 8) masih terbuka.
+- `fastest-addr` dan `aged-data` di branch `harness` lulus pembanding Go lawan Go dengan 0 perbedaan tetap. Go-Go `fastest-addr` sengaja hanya memberi satu kandidat yang bisa diping; integrasi Go meng-hardcode TCP probe 80/443. Paket upstream Go `internal/fastip` punya tes multi-kandidat dengan port dinamis tinggi dan lulus, tetapi tes integrasi positif tidak dijalankan karena aturan melarang port <1024. `safebrowsing`/`parental` dan `ipset` masih terbuka.
 - M1: bandingkan juga dengan `bin/goslice`, bukan hanya Go penuh.
 
 ## Lingkungan
 
 - `export RUSTUP_TOOLCHAIN=1.97`. RAM 12 GB: 3 penulis plus reviewer sudah memakai 2,6 GB swap. Maksimal 4 penulis Rust bersamaan dengan `CARGO_BUILD_JOBS=2`.
-- AppArmor memblokir `unshare -rnm`; pakai `rootlesskit unshare -nm`.
+- `rootlesskit unshare -nm` berhasil di sesi lama tetapi gagal pada resume ini karena `newuidmap`/uid_map. Ulangi setelah merge; jangan anggap satu worktree mewakili branch utama.
 - Oracle pernah menghabiskan inode `/tmp`; setiap tes harus membersihkan direktori sementaranya.
 - Jangan jalankan binary Go dengan `--update`, `POST /control/update`, `autofix`, atau `set_static_ip`.
 
