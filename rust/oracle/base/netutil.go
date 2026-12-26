@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net"
 	"net/netip"
 	"strings"
@@ -132,7 +133,11 @@ func init() {
 			return join(netutil.IsLocallyServed(ip), netutil.IsSpecialPurpose(ip)), nil
 		},
 		"prefer": func(a args) (string, error) {
-			x, y := netip.MustParseAddr(a.str(0)), netip.MustParseAddr(a.str(1))
+			var x, y netip.Addr
+			// Empty text is the invalid address.
+			if err := errors.Join(x.UnmarshalText(a[0]), y.UnmarshalText(a[1])); err != nil {
+				return "", err
+			}
 
 			return join(netutil.PreferIPv4(x, y), netutil.PreferIPv6(x, y)), nil
 		},

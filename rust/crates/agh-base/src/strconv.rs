@@ -274,7 +274,10 @@ fn parse_float_kind(
                 return Err(Syntax);
             }
 
-            decimal(&text).ok_or(Syntax)?
+            let n = decimal(&text).ok_or(Syntax)?;
+            cut_exponent(&text)
+                .map_or(Some(n), |t| decimal(&t))
+                .ok_or(Syntax)?
         }
         _ => return Err(Syntax),
     };
@@ -284,6 +287,42 @@ fn parse_float_kind(
     }
 
     Ok(sign * n)
+}
+
+/// Go stops counting a decimal exponent at 10000, which changes the value of a
+/// number with a long mantissa.  Rewrites a valid unsigned number with a long
+/// exponent or mantissa into one that means what Go reads, or returns `None` if
+/// there is no need.
+fn cut_exponent(text: &str) -> Option<String> {
+    let e = text.find(['e', 'E'])?;
+    let (mantissa, exp) = (&text[..e], &text[e + 1..]);
+    let (sign, exp) = match exp.as_bytes() {
+        [b'-', ..] => (-1, &exp[1..]),
+        [b'+', ..] => (1, &exp[1..]),
+        _ => (1, exp),
+    };
+    if exp.len() < 5 && mantissa.len() < 10_000 {
+        return None;
+    }
+
+    let exp = exp.bytes().fold(0_i64, |e, c| {
+        if e < 10_000 {
+            e * 10 + i64::from(c - b'0')
+        } else {
+            e
+        }
+    });
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{int}{frac}");
+    let significant = digits.trim_start_matches('0');
+    if significant.is_empty() {
+        return Some("0".to_owned());
+    }
+    // The place of the dot before the first significant digit.
+    let point = int.len() as i64 - (digits.len() - significant.len()) as i64 + sign * exp;
+
+    // Far beyond the range of floats, but small enough for the parser of Rust.
+    Some(format!("0.{significant}e{}", point.clamp(-10_000, 10_000)))
 }
 
 /// Parses a hexadecimal floating-point number without the sign and the prefix.
@@ -529,6 +568,17 @@ mod tests {
         assert_eq!(parse_uint("0x_1F", 0, 0), Ok(31));
         assert!(parse_uint("1_0", 10, 0).is_err());
         assert!(parse_uint("+1", 10, 0).is_err());
+    }
+
+    #[test]
+    fn long_mantissa_and_exponent() {
+        let number = |zeros, exp| format!("0.{}1e{exp}", "0".repeat(zeros));
+
+        // Go stops counting the exponent at 10000.
+        assert_eq!(parse_float(number(100_000, 100_001)), Ok(0.0));
+        assert_eq!(parse_float32(number(100_000, 100_001)), Ok(0.0));
+        assert_eq!(parse_float(number(9_990, 9_991)), Ok(1.0));
+        assert_eq!(parse_float(number(70_000, 70_001)), Ok(1.0));
     }
 
     #[test]

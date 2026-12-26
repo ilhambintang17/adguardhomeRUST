@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"testing/iotest"
 
 	"github.com/AdguardTeam/golibs/hostsfile"
 )
@@ -55,7 +57,9 @@ func init() {
 			data := a[2]
 
 			var r io.Reader = bytes.NewReader(data)
-			if srcName != "" {
+			if mode == "fail" {
+				r = io.MultiReader(bytes.NewReader(data), iotest.ErrReader(errors.New("reading error")))
+			} else if srcName != "" {
 				r = &namedBytesReader{name: srcName, r: bytes.NewReader(data)}
 			}
 

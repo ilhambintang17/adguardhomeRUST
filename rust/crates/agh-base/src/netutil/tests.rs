@@ -271,9 +271,12 @@ fn ips() {
     assert!(!is_valid_ip_prefix_string("::1%lo/64"));
 
     let v6 = Addr::V6_LOCALHOST;
-    let mut addrs = [Addr::INVALID, v6, Addr::INVALID, v4];
+    let mut addrs = [Addr::INVALID, v6.clone(), Addr::INVALID, v4.clone()];
     addrs.sort_by(prefer_ipv4);
-    assert_eq!(addrs, [v4, v6, Addr::INVALID, Addr::INVALID]);
+    assert_eq!(
+        addrs,
+        [v4.clone(), v6.clone(), Addr::INVALID, Addr::INVALID]
+    );
     addrs.sort_by(prefer_ipv6);
     assert_eq!(addrs, [v6, v4, Addr::INVALID, Addr::INVALID]);
 
@@ -439,8 +442,12 @@ fn check_networks(networks: &[&str], f: fn(Addr) -> bool) {
             *b |= (0xff_u32 >> (8 - host_bits)) as u8;
         }
         let last = Addr::from_slice(&last).unwrap();
-        for addr in [first, last, first.prev(), last.next()] {
-            assert_eq!(f(addr), set.contains(addr), "{addr} near {p}");
+        for addr in [first.clone(), last.clone(), first.prev(), last.next()] {
+            assert_eq!(
+                f(addr.clone()),
+                set.contains(addr.clone()),
+                "{addr} near {p}"
+            );
         }
     }
     assert!(!f(Addr::INVALID));

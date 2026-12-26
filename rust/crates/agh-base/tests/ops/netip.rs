@@ -1,7 +1,5 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use agh_base::Error;
-use agh_base::netip::{Addr, AddrPort, LONG_ZONES_LIMIT, Prefix};
+use agh_base::netip::{Addr, AddrPort, Prefix};
 
 use super::{arg, int, join, outcome};
 use crate::common::{Op, Rng};
@@ -61,24 +59,7 @@ const TOKENS: &[&str] = &[
 ];
 
 pub fn random_text(rng: &mut Rng) -> Vec<u8> {
-    let mut s = rng.mutate(ADDRS, TOKENS);
-    limit_long_zones(&mut s);
-
-    s
-}
-
-/// Cuts long zones after a while.  The port keeps only so many of them, see
-/// `LONG_ZONES_LIMIT`, and a long run would make more.
-pub fn limit_long_zones(s: &mut Vec<u8>) {
-    static SIZE: AtomicUsize = AtomicUsize::new(0);
-
-    let Some(i) = s.iter().position(|&b| b == b'%') else {
-        return;
-    };
-    let zone = s.len() - i - 1;
-    if zone > 15 && SIZE.fetch_add(zone + 100, Ordering::Relaxed) > LONG_ZONES_LIMIT / 2 {
-        s.truncate(i + 1 + 15);
-    }
+    rng.mutate(ADDRS, TOKENS)
 }
 
 /// A valid address, often close to the network of another.
@@ -140,34 +121,36 @@ fn ordering(o: std::cmp::Ordering) -> i32 {
 
 /// Like the function of the same name in the oracle.
 fn describe(ip: Addr) -> Vec<u8> {
-    let nums = |b: &[u8]| agh_base::quote::join_slice(b);
+    let nums = |b: &[u8]| agh_base::quote::join_slice(b).into_bytes();
+    let flag = |b: bool| b.to_string().into_bytes();
 
-    join!(
-        ip,
-        ip.to_string_expanded(),
-        ip.to_text(),
-        ip.is_valid(),
-        ip.is_4(),
-        ip.is_6(),
-        ip.is_4_in_6(),
-        ip.is_link_local_unicast(),
-        ip.is_loopback(),
-        ip.is_multicast(),
-        ip.is_interface_local_multicast(),
-        ip.is_link_local_multicast(),
-        ip.is_global_unicast(),
-        ip.is_private(),
-        ip.is_unspecified(),
-        ip.bit_len(),
-        agh_base::ByteString::from(ip.zone()),
-        ip.unmap(),
-        ip.next(),
-        ip.prev(),
-        ip.with_zone(""),
-        ip.with_zone("a long name of a zone"),
+    [
+        ip.to_bytes().to_vec(),
+        ip.to_string_expanded().to_vec(),
+        ip.to_text().to_vec(),
+        flag(ip.is_valid()),
+        flag(ip.is_4()),
+        flag(ip.is_6()),
+        flag(ip.is_4_in_6()),
+        flag(ip.is_link_local_unicast()),
+        flag(ip.is_loopback()),
+        flag(ip.is_multicast()),
+        flag(ip.is_interface_local_multicast()),
+        flag(ip.is_link_local_multicast()),
+        flag(ip.is_global_unicast()),
+        flag(ip.is_private()),
+        flag(ip.is_unspecified()),
+        arg(ip.bit_len()),
+        ip.zone().to_vec(),
+        ip.unmap().to_bytes().to_vec(),
+        ip.next().to_bytes().to_vec(),
+        ip.prev().to_bytes().to_vec(),
+        ip.with_zone("").to_bytes().to_vec(),
+        ip.with_zone("a long name of a zone").to_bytes().to_vec(),
         nums(&ip.octets()),
         nums(&ip.as_16()),
-    )
+    ]
+    .join(&b'|')
 }
 
 pub fn ops() -> Vec<Op> {
@@ -176,13 +159,13 @@ pub fn ops() -> Vec<Op> {
             name: "addr",
             run: |a| {
                 let res = Addr::parse(&a[0]);
-                assert_eq!(res.as_ref().ok().copied(), Addr::try_parse(&a[0]));
+                assert_eq!(res.as_ref().ok().cloned(), Addr::try_parse(&a[0]));
 
                 outcome(res, describe)
             },
             random: |r| {
                 vec![if r.chance(3) {
-                    arg(random_valid(r))
+                    random_valid(r).to_bytes().to_vec()
                 } else {
                     random_text(r)
                 }]
@@ -207,29 +190,49 @@ pub fn ops() -> Vec<Op> {
 
                 Ok(join!(ordering(x.cmp(&y)), x == y))
             },
-            random: |r| vec![arg(random_valid(r)), arg(random_valid(r))],
+            random: |r| {
+                vec![
+                    random_valid(r).to_bytes().to_vec(),
+                    random_valid(r).to_bytes().to_vec(),
+                ]
+            },
         },
         Op {
             name: "addr_prefix",
             run: |a| {
                 let (ip, bits) = (addr(&a[0]), int(&a[1]) as i32);
-                let from = Prefix::from_addr(ip, bits);
+                let from = Prefix::from_addr(ip.clone(), bits);
 
                 outcome(ip.prefix(bits), |p| {
                     join!(p, from, from.bits(), from.to_text())
                 })
             },
-            random: |r| vec![arg(random_valid(r)), arg(r.below(135) as i32 - 2)],
+            random: |r| {
+                vec![
+                    random_valid(r).to_bytes().to_vec(),
+                    arg(r.below(135) as i32 - 2),
+                ]
+            },
         },
         Op {
             name: "addr_port",
             run: |a| {
                 outcome(AddrPort::parse(&a[0]), |ap| {
-                    join!(ap, ap.addr(), ap.port(), ap.to_text())
+                    [
+                        ap.to_bytes().to_vec(),
+                        ap.addr().to_bytes().to_vec(),
+                        arg(ap.port()),
+                        ap.to_text().to_vec(),
+                    ]
+                    .join(&b'|')
                 })
             },
             random: |r| match r.below(3) {
-                0 => vec![arg(AddrPort::new(random_valid(r), r.number() as u16))],
+                0 => vec![
+                    AddrPort::new(random_valid(r), r.number() as u16)
+                        .to_bytes()
+                        .to_vec(),
+                ],
                 1 => vec![random_text(r)],
                 _ => vec![r.mutate(
                     &[
@@ -255,11 +258,15 @@ pub fn ops() -> Vec<Op> {
             },
             random: |r| {
                 let x = random_valid(r);
-                let y = if r.chance(2) { x } else { random_valid(r) };
+                let y = if r.chance(2) {
+                    x.clone()
+                } else {
+                    random_valid(r)
+                };
 
                 vec![
-                    arg(AddrPort::new(x, r.below(3) as u16)),
-                    arg(AddrPort::new(y, r.below(3) as u16)),
+                    AddrPort::new(x, r.below(3) as u16).to_bytes().to_vec(),
+                    AddrPort::new(y, r.below(3) as u16).to_bytes().to_vec(),
                 ]
             },
         },
@@ -304,7 +311,7 @@ pub fn ops() -> Vec<Op> {
                     ordering(p.cmp(&q)),
                     p == q,
                     p.overlaps(q),
-                    p.contains(ip),
+                    p.contains(ip.clone()),
                     q.contains(ip),
                 ))
                 .map_err(|e| e.to_string().into_bytes())
@@ -323,7 +330,7 @@ pub fn ops() -> Vec<Op> {
                 };
                 let ip = if ip.is_valid() { ip } else { p.addr() };
 
-                vec![arg(p), arg(q), arg(ip)]
+                vec![arg(p), arg(q), ip.to_bytes().to_vec()]
             },
         },
     ]
