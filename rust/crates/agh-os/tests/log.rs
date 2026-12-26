@@ -145,48 +145,149 @@ fn panic_flushes() {
     assert_eq!(sink.text(), "[info] before the panic\n");
 }
 
+/// More logging tasks than workers, and more than the blocking threads of the
+/// runtime, while the output is stopped.
 #[test]
 fn stopped_output_does_not_stop_the_runtime() {
-    const LINES: usize = 3 * log::MAX_QUEUED / 1000;
+    const TASKS: usize = 2000;
+    const LINES: usize = 5;
 
     let sink = Sink::default();
     sink.set_stopped(true);
     let l = sink.logger();
 
     let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
+        .worker_threads(2)
+        .enable_time()
         .build()
         .unwrap();
+    let tasks: Vec<_> = (0..TASKS)
+        .map(|i| {
+            let l = l.clone();
+            rt.spawn(async move {
+                let text = "x".repeat(1000);
+                for _ in 0..LINES {
+                    log::info!(l, &text);
+                    tokio::task::yield_now().await;
+                }
+                if i % 100 == 0 {
+                    log::error!(l, "failure");
+                }
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(500));
+
     let (tx, rx) = mpsc::channel();
-    rt.spawn({
+    rt.spawn(async move {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+        tx.send(()).unwrap();
+    });
+    let res = rx.recv_timeout(Duration::from_secs(20));
+    let blocked = tasks.iter().filter(|t| !t.is_finished()).count();
+    sink.set_stopped(false);
+    assert!(res.is_ok(), "the runtime is stalled");
+    assert!(blocked > 0, "nothing waited for the output");
+
+    rt.block_on(async {
+        for task in tasks {
+            task.await.unwrap();
+        }
+    });
+    l.flush();
+    assert_counts(&sink, TASKS * LINES, TASKS / 100);
+}
+
+/// A runtime with one thread has nowhere to move its tasks, so lines wait in the
+/// queue.
+#[test]
+fn stopped_output_on_a_current_thread_runtime() {
+    const LINES: usize = 3 * log::MAX_QUEUED / 1000;
+
+    let sink = Sink::default();
+    sink.set_stopped(true);
+    let l = sink.logger();
+
+    let (tx, rx) = mpsc::channel();
+    let thread = std::thread::spawn({
         let l = l.clone();
 
-        async move {
-            let text = "x".repeat(1000);
-            for _ in 0..LINES {
-                log::info!(l, &text);
-            }
-            // An error waits only for a short time.
-            log::error!(l, "failure");
+        move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let text = "x".repeat(1000);
+                for _ in 0..LINES {
+                    log::info!(l, &text);
+                }
+                log::error!(l, "failure");
+            });
             tx.send(()).unwrap();
         }
     });
     let res = rx.recv_timeout(Duration::from_secs(20));
     sink.set_stopped(false);
-    assert!(res.is_ok(), "the worker is blocked");
+    assert!(res.is_ok(), "the runtime is blocked");
+    thread.join().unwrap();
     l.flush();
+    assert_counts(&sink, LINES, 1);
+}
 
+#[test]
+fn flush_returns_while_tasks_log() {
+    let sink = Sink::slow(Duration::from_millis(1));
+    let l = sink.logger();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .build()
+        .unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let tasks: Vec<_> = (0..8)
+        .map(|_| {
+            let (l, stop) = (l.clone(), Arc::clone(&stop));
+            rt.spawn(async move {
+                let text = "x".repeat(4000);
+                while !stop.load(Ordering::Relaxed) {
+                    log::info!(l, &text);
+                    tokio::task::yield_now().await;
+                }
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(100));
+
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn({
+        let l = l.clone();
+
+        move || {
+            log::info!(l, "marker");
+            // Flushes like the end of the process does.
+            drop(l.flush_guard());
+            tx.send(()).unwrap();
+        }
+    });
+    let res = rx.recv_timeout(Duration::from_secs(20));
+    let has_marker = sink.text().contains("marker");
+    stop.store(true, Ordering::Relaxed);
+    rt.block_on(async {
+        for task in tasks {
+            task.await.unwrap();
+        }
+    });
+
+    assert!(res.is_ok(), "flush hangs");
+    assert!(has_marker);
+}
+
+fn assert_counts(sink: &Sink, lines: usize, errors: usize) {
     let text = sink.text();
-    let written = text.lines().filter(|s| s.starts_with("[info] x")).count();
-    let dropped: usize = text
-        .lines()
-        .filter_map(|s| s.strip_prefix("[error] log: dropped ")?.split(' ').next())
-        .map(|n| n.parse::<usize>().unwrap())
-        .sum();
-    let errors = text.lines().filter(|s| *s == "[error] failure").count();
-
-    assert!(dropped > 0, "nothing was dropped");
-    assert_eq!(written + errors + dropped, LINES + 1);
+    let count = |prefix| text.lines().filter(|s| s.starts_with(prefix)).count();
+    assert_eq!(count("[info] x"), lines);
+    assert_eq!(count("[error] failure"), errors);
+    assert_eq!(text.lines().count(), lines + errors, "other lines");
 }
 
 /// Without a runtime there is nothing to protect, so no line is lost.

@@ -30,13 +30,16 @@
 //!
 //! A separate thread writes the lines, so a slow disk or terminal doesn't stop
 //! the async runtime.  The original writes each line before it goes on, and only
-//! the goroutine that logs waits for a blocked output.  A thread here serves many
-//! tasks, so:
+//! the goroutine that logs waits for a blocked output.  No line is dropped here
+//! either:
 //!
 //! - A message of [`Level::Error`] is written before the call returns.  In a
 //!   runtime the call waits for at most 100 ms.
-//! - When [`MAX_QUEUED`] bytes are waiting, a thread outside of a runtime waits.
-//!   A task drops its message, and the number of dropped messages is logged.
+//! - When [`MAX_QUEUED`] bytes are waiting, logging waits.  In a multi-thread
+//!   runtime the other tasks of the worker move to another thread.  A
+//!   current-thread runtime doesn't wait, and the queue grows.
+//! - Don't log inside a `LocalSet` of tokio, which can't move its tasks and
+//!   panics when it has to wait.
 //! - Messages below [`Level::Error`] that are still queued are lost if the
 //!   process is killed, aborts, or runs out of memory.
 //!
@@ -234,17 +237,11 @@ struct Shared {
 impl Logger {
     /// Creates a logger and starts its writing thread.
     pub fn new(conf: Config) -> io::Result<Self> {
-        let zone = local_time_zone();
-        let report = {
-            let (format, timestamps, zone) = (conf.format, conf.timestamps, zone.clone());
-
-            Box::new(move |count| format::drop_report(format, timestamps, &zone, count))
-        };
         let shared = Shared {
-            queue: Queue::new(conf.output, report)?,
+            queue: Queue::new(conf.output)?,
             format: conf.format,
             timestamps: conf.timestamps,
-            zone,
+            zone: local_time_zone(),
             pid: std::process::id(),
         };
 
