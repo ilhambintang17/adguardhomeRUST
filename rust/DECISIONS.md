@@ -84,3 +84,8 @@ Akibat: satu stack TLS (`rustls` + `aws-lc-rs`) untuk HTTPS, DoT, DoQ, dan DoH3 
 Konteks: membandingkan M1 (`agh-slice`, tanpa HTTP/querylog/stats) hanya dengan `bin/agh-go` penuh menyamarkan biaya `dnsproxy` + `urlfilter` murni (Temuan 12).
 Keputusan: membangun pembanding `rust/oracle/goslice` memakai `dnsproxy` + `urlfilter` saja dengan skenario dan daftar filter yang sama dengan `agh-slice`. Di M1, `agh-slice` wajib punya CPU per query, p50, p99, QPS, dan RSS lebih baik daripada `goslice` maupun `bin/agh-go` sebelum lanjut ke Scope 4.
 Akibat: perbaikan performa jalur panas DNS diuji langsung tanpa noise HTTP/logger.
+
+## ADR-020: Log tidak membuang baris dan tidak menghentikan runtime
+Konteks: Go menulis log secara sinkron, jadi output macet menahan goroutine yang mencatat, bukan seluruh proses. Keputusan pengguna (lewat koordinator): tidak boleh ada baris hilang dan runtime tokio tidak boleh macet.
+Keputusan: bila antrean 1 MiB penuh, pemanggil menunggu. Di runtime multi-thread lewat `tokio::task::block_in_place`, paling banyak 384 sekaligus (di bawah 512 thread blocking pool, di atas 300 query serentak bawaan). Selebihnya, dan runtime current-thread, menambah antrean tanpa menunggu.
+Akibat: output macet menahan query yang mencatat, seperti Go, sementara timer dan task lain tetap jalan. Di luar batas itu memori antrean tumbuh selama output macet. `LocalSet` tidak boleh dipakai untuk kode yang mencatat log.

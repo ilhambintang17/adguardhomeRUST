@@ -21,7 +21,9 @@ Aturan: `rust/AGENTS.md`. Crate selesai: port, oracle diferensial, dan tes Go.
 
 ## Log: kapan baris sampai ke output
 - `Level::Error` ditulis sebelum pemanggilan kembali. Di thread runtime tunggu maksimal 100 ms, lalu baris tetap di antrean.
-- Antrean penuh (1 MiB): thread biasa menunggu, thread runtime membuang baris; jumlahnya dicatat di log. Dipilih daripada `block_in_place`, yang habis setelah 512 thread bila output macet, lalu DNS ikut berhenti.
-- Ukuran (release, ke berkas, 1 juta baris beruntun): thread biasa 0 hilang; task runtime 1,1 juta baris/s, 38% dibuang. Penulis sanggup sekitar 700 ribu baris/s.
+- Antrean penuh (1 MiB): tidak ada baris yang dibuang, pemanggil menunggu (ADR-020). Maksimal 384 thread runtime menunggu sekaligus; selebihnya, dan runtime current-thread, menambah antrean melewati batas tanpa menunggu.
+- Ukuran (release, ke berkas, 1 juta baris beruntun): thread 1,37 s, satu task 1,29 s, delapan task 1,43 s, 0 hilang. Versi yang membuang: task 0,89 s dengan 38% hilang.
+- Output macet: sampai 384 thread tambahan dari blocking pool, dan `Drop` runtime menunggu output.
+- Jangan log di dalam `LocalSet` (panic bila harus menunggu).
 - Baris di bawah Error yang masih antre hilang bila proses di-kill, abort, atau OOM.
 - `main` (belum ada) harus memegang `Logger::flush_guard()`; `Logger::exit` sebagai ganti `process::exit`.

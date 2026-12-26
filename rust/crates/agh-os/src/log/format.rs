@@ -202,27 +202,6 @@ impl Line<'_> {
     }
 }
 
-/// Returns the line about messages that were dropped.
-pub(super) fn drop_report(
-    format: Format,
-    timestamps: Timestamps,
-    zone: &TimeZone,
-    count: u64,
-) -> Vec<u8> {
-    let mut line = String::new();
-    if timestamps != Timestamps::None {
-        append_time(&mut line, now(), zone, timestamps == Timestamps::Micros);
-    }
-
-    let level = match format {
-        Format::AdGuard => "[error]",
-        Format::GoDefault => "ERROR",
-    };
-    let _ = writeln!(line, "{level} log: dropped {count} messages");
-
-    line.into_bytes()
-}
-
 /// Appends an attribute, with a space before it if there is something in `out`
 /// after `start`.
 fn append_attr(out: &mut String, start: usize, (key, value): Attr<'_>, format: Format) {

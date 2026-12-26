@@ -16,7 +16,7 @@ jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 nix = { workspace = true, features = ["fs", "process", "resource", "user"] }
 notify.workspace = true
 parking_lot.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

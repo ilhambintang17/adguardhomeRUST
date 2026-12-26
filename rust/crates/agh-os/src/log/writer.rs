@@ -7,12 +7,19 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
+use tokio::runtime::{Handle, RuntimeFlavor};
 
 use super::Output;
 
 /// The number of bytes that may wait for the writing thread.  When there are
-/// more, threads wait, and tasks of a runtime drop their lines.
+/// more, logging waits.
 pub const MAX_QUEUED: usize = 1024 * 1024;
+
+/// How many threads of runtimes may wait at once.  Each one borrows a thread from
+/// the blocking pool of its runtime, which has 512 by default, and a runtime
+/// without a free one stops.  This is more than the 300 queries that AdGuard
+/// Home handles at once by default.
+const MAX_WAITING_IN_RUNTIME: usize = 384;
 
 /// How long a thread of a runtime waits for an urgent message.
 const SYNC_WAIT: Duration = Duration::from_millis(100);
@@ -25,9 +32,6 @@ const MAX_KEPT_BUFFER: usize = 64 * 1024;
 
 /// The name of the writing thread.
 pub(super) const THREAD_NAME: &str = "log";
-
-/// Makes the message about lines that were dropped.
-type Report = Box<dyn Fn(u64) -> Vec<u8> + Send>;
 
 /// Messages, one after the other.
 #[derive(Default)]
@@ -72,14 +76,20 @@ struct State {
     /// How many of them were written.
     written: u64,
 
-    /// How many messages did not fit since the last report.
-    dropped: u64,
+    /// How many threads of runtimes are waiting.
+    waiting_in_runtime: usize,
 
     /// Whether the output has made an urgent message wait for too long and has
     /// not made progress since.
     is_stalled: bool,
 
     is_closed: bool,
+}
+
+impl State {
+    fn is_full(&self) -> bool {
+        self.batch.data.len() >= MAX_QUEUED && !self.is_closed
+    }
 }
 
 #[derive(Default)]
@@ -124,12 +134,12 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    pub(super) fn new(output: Output, report: Report) -> io::Result<Self> {
+    pub(super) fn new(output: Output) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
         let thread = thread::Builder::new().name(THREAD_NAME.to_owned()).spawn({
             let shared = Arc::clone(&shared);
 
-            move || shared.write_all(output, &report)
+            move || shared.write_all(output)
         })?;
 
         Ok(Self {
@@ -138,44 +148,85 @@ impl Queue {
         })
     }
 
-    /// Adds a message.  An urgent one is also written before this returns, so
-    /// that it isn't lost if the process is killed.
+    /// Adds a message, after waiting if the queue is full.  No message is
+    /// dropped.  An urgent one is also written before this returns, so that it
+    /// isn't lost if the process is killed.
     ///
-    /// The threads of a runtime serve many tasks, so they never wait for the
-    /// output without a limit: a message that finds the queue full is dropped
-    /// and counted, and an urgent one stays in the queue after [`SYNC_WAIT`].
-    /// Other threads wait, like the goroutines of the original.
+    /// The original blocks only the goroutine that logs.  A worker of a runtime
+    /// hands its other tasks to another thread before it waits.  Where that
+    /// isn't possible, or too many are waiting already, the message joins the
+    /// queue beyond its limit, so that the runtime goes on.
     pub(super) fn push(&self, msg: &[u8], is_urgent: bool) {
-        let in_runtime = || tokio::runtime::Handle::try_current().is_ok();
         let mut state = self.shared.state.lock();
-        while state.batch.data.len() >= MAX_QUEUED && !state.is_closed {
-            if in_runtime() {
-                state.dropped += 1;
+        if !is_urgent && !state.is_full() {
+            self.append(&mut state, msg);
 
-                return;
-            }
-
-            self.shared.has_progress.wait(&mut state);
+            return;
         }
 
+        let flavor = Handle::try_current().ok().map(|h| h.runtime_flavor());
+        match flavor {
+            // Outside of a runtime there is nothing to keep running.
+            None => self.append_and_wait(&mut state, msg, is_urgent, None),
+            Some(RuntimeFlavor::MultiThread)
+                if state.waiting_in_runtime < MAX_WAITING_IN_RUNTIME =>
+            {
+                state.waiting_in_runtime += 1;
+                drop(state);
+
+                tokio::task::block_in_place(|| {
+                    let mut state = self.shared.state.lock();
+                    self.append_and_wait(&mut state, msg, is_urgent, Some(SYNC_WAIT));
+                    state.waiting_in_runtime -= 1;
+                });
+            }
+            Some(_) => {
+                let is_full = state.is_full();
+                self.append(&mut state, msg);
+                // Waiting for a moment is fine if the output works.
+                if is_urgent && !is_full && flavor == Some(RuntimeFlavor::CurrentThread) {
+                    self.wait_urgent(&mut state, Some(SYNC_WAIT));
+                }
+            }
+        }
+    }
+
+    fn append(&self, state: &mut State, msg: &[u8]) {
         let was_empty = state.batch.ends.is_empty();
         state.batch.push(msg);
         state.queued += 1;
         if was_empty {
             self.shared.has_work.notify_one();
         }
+    }
 
-        if !is_urgent {
+    fn append_and_wait(
+        &self,
+        state: &mut MutexGuard<'_, State>,
+        msg: &[u8],
+        is_urgent: bool,
+        limit: Option<Duration>,
+    ) {
+        while state.is_full() {
+            self.shared.has_progress.wait(state);
+        }
+
+        self.append(state, msg);
+        if is_urgent {
+            self.wait_urgent(state, limit);
+        }
+    }
+
+    /// Waits until the message that was just added is written.  With a limit, it
+    /// doesn't try while the output is known to be stuck.
+    fn wait_urgent(&self, state: &mut MutexGuard<'_, State>, limit: Option<Duration>) {
+        if limit.is_some() && state.is_stalled {
             return;
         }
 
         let count = state.queued;
-        let deadline = in_runtime().then(|| Instant::now() + SYNC_WAIT);
-        if deadline.is_some() && state.is_stalled {
-            return;
-        }
-
-        if !self.shared.wait_written(&mut state, count, deadline) {
+        let deadline = limit.map(|d| Instant::now() + d);
+        if !self.shared.wait_written(state, count, deadline) {
             state.is_stalled = true;
         }
     }
@@ -211,13 +262,13 @@ impl Drop for Queue {
 
 impl Shared {
     /// Writes messages until the queue is closed and empty.
-    fn write_all(&self, mut output: Output, report: &Report) {
+    fn write_all(&self, mut output: Output) {
         // If an output panics, don't let the loggers wait forever.
         let _guard = CloseOnDrop(self);
 
         let mut batch = Batch::default();
         loop {
-            let dropped = {
+            {
                 let mut state = self.state.lock();
                 while state.batch.ends.is_empty() {
                     if state.is_closed {
@@ -228,20 +279,12 @@ impl Shared {
                 }
 
                 mem::swap(&mut state.batch, &mut batch);
-
-                // These did not fit after the messages that were just taken.
-                mem::take(&mut state.dropped)
-            };
+            }
             self.has_progress.notify_all();
 
             output.write(&batch);
             let count = batch.ends.len() as u64;
             batch.clear();
-            if dropped > 0 {
-                batch.push(&report(dropped));
-                output.write(&batch);
-                batch.clear();
-            }
 
             let mut state = self.state.lock();
             state.written += count;
