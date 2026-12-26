@@ -26,9 +26,9 @@ Format berkas `go.etcd.io/bbolt` v1.5.1 dan nilai gob `unitDB` dari `stats.db`. 
 - `cargo test -p agh-bbolt` pada `aa89592f` lolos 19 tes. Cakupan mencakup skrip acak Go/Rust, `tx.Check()` Go pada tulisan Rust, proses dibunuh saat menulis (40 kali), meta page robek, berkas tanpa freelist, freelist lebih dari 0xFFFF halaman, bucket bersarang, berkas rusak, dan gob dua arah.
 - `src/faults.rs`: setiap write dan sync dalam commit digagalkan (juga dua commit berturut-turut) lalu diperiksa `tx.Check()` Go, urutan data, sync, meta, sync, dan branch selalu beranak dua atau lebih.
 - `cargo test -p agh-bbolt --lib exhausted_transaction_id_leaves_the_database_readable` awalnya gagal karena commit menulis ID yang tidak dapat dibaca ulang. Setelah guard ditambahkan, tes lolos dan memastikan penolakan tidak menulis ke disk.
-- `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --tests -- --nocapture --test-threads=2` sedang dijalankan pada `aa89592f`. `scripts_same_as_go` dan `decode_same_as_go` membandingkan hasil Go dan Rust. `damaged_files_do_not_panic` memeriksa ketahanan Rust pada mutasi berkas buatan Go.
-- `AGH_STATS_DB=<path absolut>/stats.db cargo test -p agh-bbolt --test gob real_stats_db -- --ignored --nocapture` pada `aa89592f` lolos dengan 5 unit dari `bin/ageddata`.
-- `cargo fmt --check` pada worktree `s-bbolt` lolos.
+- Fuzz pada `aa89592f` tidak menghasilkan laporan akhir. Ulangan `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture` pada `2734430f` dihentikan saat pengguna meminta stop dan keluar 143. Jalankan lagi tes tersebut dan `cargo test -p agh-bbolt --test gob decode_same_as_go -- --exact --nocapture` dengan setelan fuzz yang sama. `damaged_files_do_not_panic` menguji ketahanan parser. Review independen atas perubahan sampai `2734430f` masih diperlukan.
+- `AGH_STATS_DB=<path absolut>/stats.db cargo test -p agh-bbolt --test gob real_stats_db -- --ignored --nocapture` pada `2734430f` lolos dengan 5 unit dari `bin/ageddata` pada masing-masing ukuran halaman 4096, 8192, 16384, dan 65536 byte. Fixture disalin oleh Go ke berkas baru memakai `bbolt.Options.PageSize`, lalu ditulis ulang Rust dan diperiksa Go.
+- `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, dan `cargo check --workspace --target aarch64-unknown-linux-gnu` pada `2734430f` lolos untuk worktree `s-bbolt`.
 - Tes `internal/stats/unit_internal_test.go` menguji logika `stats` (scope 9) dan `sessionstorage_test.go` logika `aghuser` (scope 4), jadi belum di-port di sini.
 
 ## Belum diuji / batasan
@@ -36,6 +36,6 @@ Format berkas `go.etcd.io/bbolt` v1.5.1 dan nilai gob `unitDB` dari `stats.db`. 
 - Angka ditulis dan dibaca little-endian. Target hanya x86_64 dan aarch64; di mesin big-endian berkas Go tidak akan terbaca.
 
 - Mati listrik sungguhan (urutan `fsync` diuji hanya lewat proses yang dibunuh dan meta page yang dirusak).
-- Ukuran halaman selain 4096 (dibaca dari berkas, 128 sampai 65536), aarch64 hanya `cargo check`.
+- Ukuran halaman selain empat ukuran yang diuji, aarch64 hanya `cargo check`.
 - Nilai gob yang dilewati dibatasi 500 tingkat (Go lebih dalam).
 - Bucket bersarang bisa dibaca dan dihapus, tidak bisa diubah.
