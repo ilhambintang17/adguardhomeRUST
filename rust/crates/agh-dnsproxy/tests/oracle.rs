@@ -1,0 +1,807 @@
+#![allow(clippy::unwrap_used)]
+
+use std::fmt::Write as _;
+use std::io::Write;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use agh_base::netip::Prefix;
+use agh_dnsmsg::{
+    Edns0, Msg, RCODE_NAME_ERROR, RData, Record, Soa, Subnet, TYPE_A, TYPE_AAAA, TYPE_ANY,
+    TYPE_CNAME, TYPE_PTR, TYPE_SOA,
+};
+use agh_dnsproxy::{
+    Config, ListenerConfig, PlainUpstream, Proxy, RateLimitConfig, Routes, Upstream, UpstreamMode,
+};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::task::JoinSet;
+use tokio::time::timeout;
+
+const LOOPBACK: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+
+fn hex(bytes: &[u8]) -> String {
+    let mut result = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(result, "{byte:02x}").unwrap();
+    }
+    result
+}
+
+fn question(id: u16, name: &[u8], kind: u16, edns: u16) -> Msg {
+    let mut msg = Msg::default();
+    msg.set_question(name.to_vec(), kind);
+    msg.id = id;
+    if edns != 0 {
+        msg.set_edns0(edns, id & 4 != 0);
+    }
+    msg
+}
+
+fn reverse_ipv6_name(address: Ipv6Addr) -> Vec<u8> {
+    let octets = address.octets();
+    let mut name = Vec::with_capacity(9 + 128);
+    for byte in octets.iter().rev() {
+        for nibble in [byte & 0x0f, byte >> 4] {
+            name.push(b"0123456789abcdef"[usize::from(nibble)]);
+            name.push(b'.');
+        }
+    }
+    name.extend_from_slice(b"ip6.arpa.");
+    name
+}
+
+#[derive(Clone, Copy)]
+struct StubBehavior {
+    delay: Duration,
+    fail: bool,
+    unspecified: bool,
+    octet: u8,
+}
+
+impl Default for StubBehavior {
+    fn default() -> Self {
+        Self {
+            delay: Duration::ZERO,
+            fail: false,
+            unspecified: false,
+            octet: 1,
+        }
+    }
+}
+
+fn stub_reply(req: &Msg, udp: bool, behavior: StubBehavior) -> Msg {
+    let mut response = Msg {
+        recursion_available: true,
+        authenticated_data: true,
+        authoritative: true,
+        ..Msg::default()
+    };
+    response.set_reply(req);
+    let q = &req.question[0];
+    if udp && q.name.starts_with(b"truncated.") {
+        response.truncated = true;
+        return response;
+    }
+    if q.name.starts_with(b"nxdomain.") {
+        response.rcode = RCODE_NAME_ERROR;
+        response.ns.push(Record::new(
+            q.name.clone(),
+            TYPE_SOA,
+            120,
+            RData::Soa(Box::new(Soa {
+                ns: b"ns.example.".to_vec(),
+                mbox: b"admin.example.".to_vec(),
+                serial: 1,
+                refresh: 60,
+                retry: 60,
+                expire: 60,
+                minttl: 80,
+            })),
+        ));
+        return response;
+    }
+    if q.qtype == TYPE_PTR {
+        let target = if behavior.octet == 2 {
+            b"local.example.test.".to_vec()
+        } else {
+            b"global.example.test.".to_vec()
+        };
+        response.answer.push(Record::new(
+            q.name.clone(),
+            TYPE_PTR,
+            120,
+            RData::Ptr(target),
+        ));
+        return response;
+    }
+    if q.name.starts_with(b"soa.") && q.qtype == TYPE_AAAA {
+        response.ns.push(Record::new(
+            q.name.clone(),
+            TYPE_SOA,
+            50,
+            RData::Soa(Box::new(Soa {
+                ns: b"ns.example.test.".to_vec(),
+                mbox: b"admin.example.test.".to_vec(),
+                serial: 1,
+                refresh: 60,
+                retry: 60,
+                expire: 60,
+                minttl: 50,
+            })),
+        ));
+        return response;
+    }
+    if q.name.starts_with(b"cname.") {
+        let target = b"terminal.example.test.".to_vec();
+        response.answer.push(Record::new(
+            q.name.clone(),
+            TYPE_CNAME,
+            3600,
+            RData::Cname(target.clone()),
+        ));
+        if q.qtype == TYPE_A {
+            response.answer.push(Record::new(
+                target,
+                TYPE_A,
+                3600,
+                RData::A(Some(Ipv4Addr::new(192, 0, 2, 1))),
+            ));
+        }
+        return response;
+    }
+    if q.name.starts_with(b"filtered.") {
+        if q.qtype == TYPE_AAAA {
+            response.answer.push(Record::new(
+                q.name.clone(),
+                TYPE_AAAA,
+                120,
+                RData::Aaaa(Some(Ipv6Addr::from([
+                    0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 5, 6, 7, 8,
+                ]))),
+            ));
+            response.answer.push(Record::new(
+                q.name.clone(),
+                TYPE_CNAME,
+                120,
+                RData::Cname(b"another.example.test.".to_vec()),
+            ));
+        }
+        return response;
+    }
+    if q.qtype != TYPE_A {
+        return response;
+    }
+    let count = if q.name.starts_with(b"large.") { 50 } else { 1 };
+    for octet in 1..=count {
+        response.answer.push(Record::new(
+            q.name.clone(),
+            TYPE_A,
+            120,
+            RData::A(Some(if octet == 1 && behavior.unspecified {
+                Ipv4Addr::UNSPECIFIED
+            } else {
+                Ipv4Addr::new(192, 0, 2, if octet == 1 { behavior.octet } else { octet })
+            })),
+        ));
+    }
+    if let Some(opt) = req.edns0() {
+        response.set_edns0(opt.udp_size(), opt.do_bit());
+        if q.name.starts_with(b"ecs.")
+            && let RData::Opt(options) = &opt.data
+        {
+            for option in options {
+                if let Edns0::Subnet(subnet) = option
+                    && let Some(opt) = response.edns0_mut()
+                    && let RData::Opt(resp_options) = &mut opt.data
+                {
+                    let mut echo = subnet.clone();
+                    echo.source_scope = 16;
+                    resp_options.push(Edns0::Subnet(echo));
+                }
+            }
+        }
+    }
+    response.compress = true;
+    response
+}
+
+async fn exchange(server: SocketAddr, packet: &[u8], udp: bool) -> String {
+    let mut receive = vec![0; 65_535];
+    let result = timeout(Duration::from_millis(350), async {
+        if udp {
+            let conn = UdpSocket::bind(LOOPBACK).await.unwrap();
+            conn.connect(server).await.unwrap();
+            conn.send(packet).await.unwrap();
+            let n = conn.recv(&mut receive).await.unwrap();
+            receive.truncate(n);
+        } else {
+            let mut conn = TcpStream::connect(server).await.unwrap();
+            conn.write_u16(u16::try_from(packet.len()).unwrap())
+                .await
+                .unwrap();
+            conn.write_all(packet).await.unwrap();
+            let size = usize::from(conn.read_u16().await.unwrap());
+            receive.truncate(size);
+            conn.read_exact(&mut receive).await.unwrap();
+        }
+    })
+    .await;
+    if udp && result.is_err() {
+        return String::from("timeout");
+    }
+    result.unwrap();
+    hex(&receive)
+}
+
+struct Stub {
+    address: SocketAddr,
+    udp: Arc<AtomicU64>,
+    tcp: Arc<AtomicU64>,
+    _tasks: JoinSet<()>,
+}
+
+impl Stub {
+    async fn start(behavior: StubBehavior) -> Self {
+        let mut pair = None;
+        for _ in 0..32 {
+            let udp_socket = UdpSocket::bind(LOOPBACK).await.unwrap();
+            let address = udp_socket.local_addr().unwrap();
+            match TcpListener::bind(address).await {
+                Ok(listener) => {
+                    pair = Some((listener, udp_socket, address));
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {}
+                Err(error) => panic!("binding TCP side of localhost stub: {error}"),
+            }
+        }
+        let (listener, udp_socket, address) = match pair {
+            Some(pair) => pair,
+            None => panic!("could not reserve a free localhost UDP/TCP port pair"),
+        };
+        let udp = Arc::new(AtomicU64::new(0));
+        let tcp = Arc::new(AtomicU64::new(0));
+        let mut tasks = JoinSet::new();
+        let count = udp.clone();
+        tasks.spawn(async move {
+            let mut buf = vec![0; 65_535];
+            loop {
+                let (n, addr) = udp_socket.recv_from(&mut buf).await.unwrap();
+                let req = Msg::unpack(&buf[..n]).unwrap();
+                count.fetch_add(1, Ordering::Relaxed);
+                tokio::time::sleep(behavior.delay).await;
+                let resp = stub_reply(&req, true, behavior).pack().unwrap();
+                udp_socket.send_to(&resp, addr).await.unwrap();
+            }
+        });
+        let count = tcp.clone();
+        tasks.spawn(async move {
+            let mut buf = vec![0; 65_535];
+            loop {
+                let (mut conn, _) = listener.accept().await.unwrap();
+                let len = usize::from(conn.read_u16().await.unwrap());
+                conn.read_exact(&mut buf[..len]).await.unwrap();
+                let req = Msg::unpack(&buf[..len]).unwrap();
+                count.fetch_add(1, Ordering::Relaxed);
+                if behavior.fail {
+                    continue;
+                }
+                tokio::time::sleep(behavior.delay).await;
+                let resp = stub_reply(&req, false, behavior).pack().unwrap();
+                conn.write_u16(u16::try_from(resp.len()).unwrap())
+                    .await
+                    .unwrap();
+                conn.write_all(&resp).await.unwrap();
+            }
+        });
+        Self {
+            address,
+            udp,
+            tcp,
+            _tasks: tasks,
+        }
+    }
+
+    async fn shutdown(mut self) {
+        self._tasks.shutdown().await;
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Options {
+    cache_size: usize,
+    use_tcp: bool,
+    refuse_any: bool,
+    dns64: bool,
+    max_ttl: u32,
+    rate_limit: usize,
+    allowlisted: bool,
+    ecs: bool,
+    dnssec: bool,
+    upstream_case: &'static str,
+    concurrent: bool,
+}
+
+async fn run_script(
+    oracle: &mut impl Write,
+    options: Options,
+    queries: Vec<(bool, Msg)>,
+) -> String {
+    let mut behavior = StubBehavior::default();
+    let mut other_behavior = StubBehavior {
+        octet: 2,
+        ..StubBehavior::default()
+    };
+    match options.upstream_case {
+        "parallel" | "pending" => behavior.delay = Duration::from_millis(100),
+        "fastest" => {
+            behavior.unspecified = true;
+            other_behavior.delay = Duration::from_millis(30);
+        }
+        "fallback" => behavior.fail = true,
+        _ => {}
+    }
+    let stub = Stub::start(behavior).await;
+    let deadline = Duration::from_millis(300);
+    let upstream = if options.use_tcp || behavior.fail {
+        PlainUpstream::tcp(stub.address, deadline)
+    } else {
+        PlainUpstream::udp(stub.address, deadline)
+    };
+    let mut config = Config {
+        upstreams: vec![Arc::new(upstream)],
+        cache_size: options.cache_size,
+        ecs: options.ecs,
+        dnssec: options.dnssec,
+        rate_limit: (options.rate_limit > 0).then(|| RateLimitConfig {
+            requests_per_second: options.rate_limit,
+            ipv4_prefix: 24,
+            ipv6_prefix: 56,
+            allow: options
+                .allowlisted
+                .then(|| Prefix::parse("127.0.0.1/32").unwrap())
+                .into_iter()
+                .collect(),
+        }),
+        refuse_any: options.refuse_any,
+        dns64: options
+            .dns64
+            .then_some(Prefix::parse("64:ff9b::/96").unwrap())
+            .into_iter()
+            .collect(),
+        cache_max_ttl: options.max_ttl,
+        pending_requests: options.upstream_case == "pending",
+        ..Config::default()
+    };
+    let other = if matches!(
+        options.upstream_case,
+        "fastest" | "parallel" | "fallback" | "routes" | "dns64-ptr"
+    ) {
+        let other = Stub::start(other_behavior).await;
+        let upstream = Arc::new(PlainUpstream::udp(other.address, deadline));
+        match options.upstream_case {
+            "fastest" => {
+                config.mode = UpstreamMode::FastestAddr;
+                config.upstreams.push(upstream);
+            }
+            "parallel" => {
+                config.mode = UpstreamMode::Parallel;
+                config.upstreams.push(upstream);
+            }
+            "fallback" => config.fallbacks.push(upstream),
+            "routes" => {
+                let primary = stub.address.to_string();
+                let (routes, errors) = Routes::parse(
+                    &[
+                        primary.clone(),
+                        format!("[/*.example.test/]{}", other.address),
+                        "[/excepted.example.test/]#".into(),
+                    ],
+                    |address| -> Result<Arc<dyn Upstream>, agh_dnsproxy::Error> {
+                        Ok(Arc::new(PlainUpstream::udp(
+                            address.parse().unwrap(),
+                            deadline,
+                        )))
+                    },
+                );
+                assert!(errors.is_empty());
+                config.routes = routes;
+            }
+            "dns64-ptr" => {
+                let address = other.address.to_string();
+                let (routes, errors) = Routes::parse(
+                    &[address],
+                    |address| -> Result<Arc<dyn Upstream>, agh_dnsproxy::Error> {
+                        Ok(Arc::new(PlainUpstream::udp(
+                            address.parse().unwrap(),
+                            deadline,
+                        )))
+                    },
+                );
+                assert!(errors.is_empty());
+                config.private_routes = Some(routes);
+            }
+            _ => unreachable!(),
+        }
+        Some(other)
+    } else {
+        None
+    };
+    let proxy = Arc::new(Proxy::new(config).unwrap());
+    let running = proxy
+        .listen(ListenerConfig {
+            udp: vec![LOOPBACK],
+            tcp: vec![LOOPBACK],
+            ..ListenerConfig::default()
+        })
+        .await
+        .unwrap();
+    let mut replies = Vec::new();
+    let mut args = Vec::new();
+    let mut parallel = JoinSet::new();
+    let expected_parallel_requests =
+        (options.upstream_case == "parallel").then_some(queries.len() as u64);
+    for (i, (udp, request)) in queries.into_iter().enumerate() {
+        let wire = request.pack().unwrap();
+        let protocol = if udp { "udp" } else { "tcp" };
+        args.push(format!(
+            "{{\"network\":\"{protocol}\",\"wire\":\"{}\"}}",
+            hex(&wire)
+        ));
+        let addr = if udp { running.udp[0] } else { running.tcp[0] };
+        if options.concurrent {
+            replies.push(String::new());
+            parallel.spawn(async move { (i, exchange(addr, &wire, udp).await) });
+        } else {
+            replies.push(format!("\"{}\"", exchange(addr, &wire, udp).await));
+        }
+    }
+    while let Some(reply) = parallel.join_next().await {
+        let (i, reply) = reply.unwrap();
+        replies[i] = format!("\"{reply}\"");
+    }
+    if let (Some(expected), Some(other)) = (expected_parallel_requests, other.as_ref()) {
+        assert!(
+            timeout(Duration::from_secs(2), async {
+                while stub.udp.load(Ordering::Relaxed) < expected
+                    || other.udp.load(Ordering::Relaxed) < expected
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .is_ok(),
+            "parallel upstream requests did not reach both stubs"
+        );
+    }
+    let counts = (
+        stub.udp.load(Ordering::Relaxed),
+        stub.tcp.load(Ordering::Relaxed),
+        other
+            .as_ref()
+            .map_or(0, |stub| stub.udp.load(Ordering::Relaxed)),
+        other
+            .as_ref()
+            .map_or(0, |stub| stub.tcp.load(Ordering::Relaxed)),
+    );
+    running.shutdown().await;
+    stub.shutdown().await;
+    if let Some(other) = other {
+        other.shutdown().await;
+    }
+    // Stop Rust's sockets before asking the Go oracle to bind its own
+    // ephemeral localhost ports. Otherwise the two sides can race while
+    // reusing the same TCP port for a UDP socket.
+    writeln!(
+        oracle,
+        "{{\"cache_size\":{},\"use_tcp_upstream\":{},\"refuse_any\":{},\"dns64\":{},\"max_ttl\":{},\"rate_limit\":{},\"allowlisted\":{},\"ecs\":{},\"dnssec\":{},\"upstream_case\":\"{}\",\"concurrent\":{},\"queries\":[{}]}}",
+        options.cache_size,
+        options.use_tcp,
+        options.refuse_any,
+        options.dns64,
+        options.max_ttl,
+        options.rate_limit,
+        options.allowlisted,
+        options.ecs,
+        options.dnssec,
+        options.upstream_case,
+        options.concurrent,
+        args.join(",")
+    )
+    .unwrap();
+    format!(
+        "{{\"ok\":{{\"replies\":[{}],\"udp\":{},\"tcp\":{},\"other_udp\":{},\"other_tcp\":{}}}}}",
+        replies.join(","),
+        counts.0,
+        counts.1,
+        counts.2,
+        counts.3,
+    )
+}
+
+struct Oracle(std::path::PathBuf);
+
+impl Oracle {
+    fn build() -> Self {
+        let crate_path = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let repo = crate_path.ancestors().nth(3).unwrap();
+        let path = repo.join(format!(
+            "rust/target/dnsproxy-oracle-{}",
+            std::process::id()
+        ));
+        assert!(
+            Command::new("go")
+                .current_dir(repo)
+                .args(["build", "-o"])
+                .arg(&path)
+                .arg("./rust/oracle/dnsproxy")
+                .status()
+                .unwrap()
+                .success()
+        );
+        Self(path)
+    }
+
+    fn spawn(&self) -> std::process::Child {
+        Command::new(&self.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+}
+
+struct OracleChild(std::process::Child);
+
+impl Drop for OracleChild {
+    fn drop(&mut self) {
+        if self.0.try_wait().ok().flatten().is_none() {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+impl Drop for Oracle {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[tokio::test]
+async fn plain_proxy_go() {
+    let oracle = Oracle::build();
+    let mut oracle = OracleChild(oracle.spawn());
+    let mut oracle_input = oracle.0.stdin.take().unwrap();
+    let mut oracle_output = std::io::BufReader::new(oracle.0.stdout.take().unwrap());
+    let ecs_query = |id, ip| {
+        let mut query = question(id, b"ecs.example.test.", TYPE_A, 1232);
+        if let Some(opt) = query.edns0_mut()
+            && let RData::Opt(options) = &mut opt.data
+        {
+            options.push(Edns0::Subnet(Subnet {
+                family: 1,
+                source_netmask: 24,
+                source_scope: 0,
+                address: Some(Ipv4Addr::new(192, 0, ip, 0).into()),
+            }));
+        }
+        query
+    };
+    let dns64_ptr = reverse_ipv6_name("64:ff9b::c000:201".parse().unwrap());
+    let fixed = [
+        (
+            Options {
+                upstream_case: "parallel",
+                ..Options::default()
+            },
+            vec![(true, question(51, b"example.test.", TYPE_A, 0))],
+        ),
+        (
+            Options {
+                upstream_case: "fastest",
+                ..Options::default()
+            },
+            vec![(false, question(52, b"example.test.", TYPE_A, 0))],
+        ),
+        (
+            Options {
+                upstream_case: "fallback",
+                ..Options::default()
+            },
+            vec![(true, question(53, b"example.test.", TYPE_A, 0))],
+        ),
+        (
+            Options {
+                upstream_case: "routes",
+                ..Options::default()
+            },
+            vec![
+                (true, question(54, b"example.test.", TYPE_A, 0)),
+                (true, question(55, b"child.example.test.", TYPE_A, 0)),
+                (false, question(56, b"excepted.example.test.", TYPE_A, 0)),
+            ],
+        ),
+        (
+            Options {
+                upstream_case: "pending",
+                concurrent: true,
+                cache_size: 65536,
+                ..Options::default()
+            },
+            vec![
+                (true, question(57, b"Same.example.test.", TYPE_A, 0)),
+                (true, question(58, b"Same.example.test.", TYPE_A, 0)),
+                (false, question(59, b"Same.example.test.", TYPE_A, 0)),
+            ],
+        ),
+        (
+            Options::default(),
+            vec![
+                (true, question(10, b"example.test.", TYPE_A, 0)),
+                (false, question(11, b"case.Example.test.", TYPE_A, 1232)),
+                (true, question(12, b"truncated.example.test.", TYPE_A, 0)),
+                (true, question(13, b"nxdomain.example.test.", TYPE_A, 1232)),
+                (
+                    true,
+                    Msg {
+                        id: 14,
+                        ..Msg::default()
+                    },
+                ),
+            ],
+        ),
+        (
+            Options {
+                use_tcp: true,
+                refuse_any: true,
+                ..Options::default()
+            },
+            vec![
+                (true, question(15, b"large.example.test.", TYPE_A, 0)),
+                (true, question(16, b"large.example.test.", TYPE_A, 1232)),
+                (false, question(17, b"large.example.test.", TYPE_A, 0)),
+                (true, question(18, b"example.test.", TYPE_ANY, 0)),
+            ],
+        ),
+        (
+            Options {
+                cache_size: 65536,
+                max_ttl: 96,
+                ..Options::default()
+            },
+            vec![
+                (true, question(19, b"Example.test.", TYPE_A, 0)),
+                (true, question(20, b"example.test.", TYPE_A, 0)),
+                (false, question(21, b"example.test.", TYPE_A, 0)),
+                (true, question(22, b"nxdomain.example.test.", TYPE_A, 0)),
+                (true, question(23, b"nxdomain.example.test.", TYPE_A, 0)),
+            ],
+        ),
+        (
+            Options {
+                rate_limit: 1,
+                ..Options::default()
+            },
+            vec![
+                (true, question(31, b"example.test.", TYPE_A, 0)),
+                (true, question(32, b"example.test.", TYPE_A, 0)),
+                (false, question(33, b"example.test.", TYPE_A, 0)),
+            ],
+        ),
+        (
+            Options {
+                rate_limit: 1,
+                allowlisted: true,
+                ..Options::default()
+            },
+            vec![
+                (true, question(31, b"example.test.", TYPE_A, 0)),
+                (true, question(32, b"example.test.", TYPE_A, 0)),
+            ],
+        ),
+        (
+            Options {
+                cache_size: 65536,
+                ecs: true,
+                dnssec: true,
+                ..Options::default()
+            },
+            vec![
+                (true, ecs_query(34, 1)),
+                (true, ecs_query(35, 2)),
+                (true, ecs_query(36, 4)),
+                (false, question(37, b"example.test.", TYPE_A, 0)),
+            ],
+        ),
+        (
+            Options {
+                dns64: true,
+                ..Options::default()
+            },
+            vec![(true, question(24, b"example.test.", TYPE_AAAA, 0))],
+        ),
+        (
+            Options {
+                dns64: true,
+                ..Options::default()
+            },
+            vec![(true, question(61, b"soa.example.test.", TYPE_AAAA, 0))],
+        ),
+        (
+            Options {
+                dns64: true,
+                ..Options::default()
+            },
+            vec![(true, question(62, b"cname.example.test.", TYPE_AAAA, 0))],
+        ),
+        (
+            Options {
+                dns64: true,
+                ..Options::default()
+            },
+            vec![(true, question(63, b"filtered.example.test.", TYPE_AAAA, 0))],
+        ),
+        (
+            Options {
+                dns64: true,
+                upstream_case: "dns64-ptr",
+                ..Options::default()
+            },
+            vec![
+                (true, question(64, &dns64_ptr, TYPE_PTR, 0)),
+                (true, question(65, b"8.8.8.8.in-addr.arpa.", TYPE_PTR, 0)),
+            ],
+        ),
+    ];
+    use std::io::BufRead as _;
+    let mut got = String::new();
+    let mut exact = 0;
+    for (opts, queries) in fixed {
+        let details = format!("{opts:?} {queries:?}");
+        let expected = run_script(&mut oracle_input, opts, queries).await;
+        got.clear();
+        oracle_output.read_line(&mut got).unwrap();
+        assert_eq!(got.trim_end(), expected, "{details}");
+        exact += 1;
+    }
+    let fuzz_secs: u64 = std::env::var("AGH_FUZZ_SECS")
+        .map(|n| n.parse().unwrap())
+        .unwrap_or(3);
+    let deadline = Instant::now() + Duration::from_secs(fuzz_secs);
+    let seed_start = std::env::var("AGH_FUZZ_SEED")
+        .map(|seed| seed.parse().unwrap())
+        .unwrap_or(0x1829_3644_194b_715bu64);
+    let mut seed = seed_start;
+    while Instant::now() < deadline {
+        let mut queries = Vec::with_capacity(24);
+        let opts = Options {
+            use_tcp: seed & 4 != 0,
+            ..Options::default()
+        };
+        for i in 0..24 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let name = format!("{:x}.example.test.", seed >> 32);
+            let kind = [TYPE_A, TYPE_AAAA, TYPE_ANY][(seed % 3) as usize];
+            let edns = [0, 128, 512, 1232][(seed as usize >> 4) & 3];
+            queries.push((seed & 8 != 0, question(i, name.as_bytes(), kind, edns)));
+        }
+        let expected = run_script(&mut oracle_input, opts, queries).await;
+        got.clear();
+        oracle_output.read_line(&mut got).unwrap();
+        assert_eq!(got.trim_end(), expected, "seed {seed:#x}");
+        exact += 1;
+    }
+    drop(oracle_input);
+    assert!(oracle.0.wait().unwrap().success());
+    eprintln!(
+        "{exact} scripts, 0 differences, seed {seed_start} ({seed_start:#x}), random phase {fuzz_secs}s"
+    );
+}
