@@ -130,14 +130,17 @@ func TestHTTPRouteCalls(t *testing.T) {
 			{Method: "POST", Path: "/control/dhcp/reset_leases"},
 			{Method: "POST", Path: "/control/dhcp/add_static_lease", Body: "{"},
 			{Method: "GET", Path: "/control/dhcp/add_static_lease"},
+			{Method: "POST", Path: "/control/dhcp/set_config", Body: `{"enabled":false,"interface_name":"test0","v4":{"gateway_ip":"192.0.2.1","range_start":"192.0.2.100","range_end":"192.0.2.200","subnet_mask":"255.255.255.0","lease_duration":86400}}`},
+			{Method: "POST", Path: "/control/dhcp/reset"},
+			{Method: "GET", Path: "/control/dhcp/status"},
 		},
 	})
 	require.Empty(t, res.Err)
 	var got httpResult
 	require.NoError(t, json.Unmarshal(res.OK, &got))
-	require.Len(t, got.Calls, 8)
+	require.Len(t, got.Calls, 11)
 	require.Equal(t, []int{
-		200, 200, 200, 200, 200, 200, 400, 405,
+		200, 200, 200, 200, 200, 200, 400, 405, 200, 200, 200,
 	}, []int{
 		got.Calls[0].Status,
 		got.Calls[1].Status,
@@ -147,6 +150,9 @@ func TestHTTPRouteCalls(t *testing.T) {
 		got.Calls[5].Status,
 		got.Calls[6].Status,
 		got.Calls[7].Status,
+		got.Calls[8].Status,
+		got.Calls[9].Status,
+		got.Calls[10].Status,
 	})
 	require.Contains(t, got.Calls[3].Body, "client-updated")
 	require.Contains(t, got.Calls[3].Body, "192.0.2.102")
