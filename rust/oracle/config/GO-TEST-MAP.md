@@ -94,7 +94,7 @@ parity evidence.
 
 | Go test | Oracle case | Status and note |
 |---|---|---|
-| `TestConfigFilePath` | — | blocked by the edit boundary: `configFilePath` is unexported and has no exported `home` API that the oracle can call. Do not duplicate its logic in the oracle. |
+| `TestConfigFilePath` | — | blocked by the edit boundary: `configFilePath` is unexported, and no exported API directly exposes its return value. Do not duplicate its logic in the oracle. |
 | `TestAuth_UsersList`, `TestWeb_HandleGetProfile`, `TestWeb_HandlePutProfile` | — | not applicable to scope 4: HTTP/auth/profile behavior belongs to scope 12. |
 | `TestParseVerbose`, `TestParseConfigFilename`, `TestParseWorkDir`, `TestParseBindAddr`, `TestParseLogfile`, `TestParsePidfile`, `TestParseCheckConfig`, `TestParseDisableUpdate`, `TestParsePerformUpdate`, `TestParseService`, `TestParseGLInet`, `TestParseUnknown`, `TestOptsToArgs`, `TestFilterNoOpOpts` | — | not applicable to scope 4: CLI parsing is scope 12. |
 | `TestAuthMiddlewareGLiNet`, `TestAuthMiddlewareDefault`, `TestAuthMiddlewareDefault_public`, `TestAuth_ServeHTTP_firstRun`, `TestAuth_ServeHTTP_auth`, `TestAuth_ServeHTTP_logout`, `TestRealIP`, `TestAuthRateLimiter_Cleanup`, `TestAuthRateLimiter_Check`, `TestAuthRateLimiter_Inc`, `TestAuthRateLimiter_Remove` | — | not applicable to scope 4: HTTP authentication and middleware are scope 12. |
