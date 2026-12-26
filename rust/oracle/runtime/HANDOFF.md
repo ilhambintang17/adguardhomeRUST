@@ -45,6 +45,24 @@ This follow-up is still Go-only. The five scope folders now have dedicated `case
 
 Fixed case counts: filtering 9; client 4; querylog 6; stats 2; dnsforward 2. Additional scope-local Go tests cover loopback rule-list replacement, ARP refresh, local rDNS/WHOIS processing, a 50,101-entry querylog file (50,100 newer filler rows around the old match), 12,000 stats updates, stats close/reopen persistence, and DNSForward `ServeDNS` querylog/stats capture. Nine-stage `ServeDNS` order remains explicitly NOT_REPRESENTABLE because the public handler has no stage observer; upstream HTTPS/SVCB hint mutation remains open because the existing DNS stub only constructs A/AAAA/CNAME/RCode records.
 
+The DNS-forward map separates two formerly grouped entries. `TestServer_timeout` is a deterministic custom/default timeout assertion after `Server.Prepare` (`internal/dnsforward/dnsforward_internal_test.go:451–492`), but `dnsforward_script` exposes request results and cannot inspect private effective `Server.conf`, so no exact config-output case was added. `TestServerRace` is marked skipped because the upstream body calls `t.Skip` at `internal/dnsforward/dnsforward_internal_test.go:572`. Neither correction closes the nine-stage trace or HTTPS/SVCB hint filtering.
+
+Revalidation after this map-only correction used TMPDIR `/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/runtime-map-review-0d76fa46-20261226`, which was removed after the run:
+
+```text
+rtk proxy env TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/runtime-map-review-0d76fa46-20261226 go test -count=1 ./rust/oracle/filtering ./rust/oracle/client ./rust/oracle/querylog ./rust/oracle/stats ./rust/oracle/dnsforward ./rust/oracle/runtime ./internal/filtering/... ./internal/client ./internal/whois ./internal/querylog ./internal/stats ./internal/dnsforward
+PASS: all 16 listed Go packages
+
+rtk proxy env TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/runtime-map-review-0d76fa46-20261226 go vet ./rust/oracle/filtering ./rust/oracle/client ./rust/oracle/querylog ./rust/oracle/stats ./rust/oracle/dnsforward ./rust/oracle/runtime ./internal/filtering/... ./internal/client ./internal/whois ./internal/querylog ./internal/stats ./internal/dnsforward
+PASS: exit 0, no diagnostics
+
+rtk proxy gofmt -l rust/oracle/filtering/*.go rust/oracle/client/*.go rust/oracle/querylog/*.go rust/oracle/stats/*.go rust/oracle/dnsforward/*.go rust/oracle/runtime/*.go
+PASS: no files listed
+
+rtk git diff --check
+PASS: clean
+```
+
 The complete current Go suite ran from the repository root with the following exact command and result:
 
 ```text
