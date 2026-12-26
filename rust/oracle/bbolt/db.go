@@ -133,3 +133,17 @@ func dbNested(a []string) (res []byte, err error) {
 		return b.SetSequence(77)
 	})
 }
+
+// held is the database of dbHold.
+var held *bbolt.DB
+
+// dbHold opens the database and keeps its lock until dbRelease.
+func dbHold(a []string) (res []byte, err error) {
+	held, err = open(string(unhex(a[0])))
+
+	return nil, err
+}
+
+func dbRelease(_ []string) (res []byte, err error) {
+	return nil, held.Close()
+}

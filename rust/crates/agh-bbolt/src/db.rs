@@ -10,6 +10,7 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::disk::Disk;
 use crate::page::{self, BUCKET, Branch, Child, Node};
 use crate::{Error, Result};
 
@@ -100,9 +101,14 @@ fn fnv(b: &[u8]) -> u64 {
 /// An open database.  Other processes are locked out until it is dropped.
 #[derive(Debug)]
 pub struct Db {
-    file: File,
+    pub(crate) disk: Disk,
     meta: Meta,
     free: BTreeSet<u64>,
+    /// A commit failed while it wrote the meta page, which may be in the file
+    /// but not yet on disk.
+    unsynced: bool,
+    /// The file could not be read after that, so nothing may be written.
+    lost: bool,
 }
 
 impl Db {
@@ -123,9 +129,11 @@ impl Db {
 
         let meta = read_meta(&file)?;
         let mut db = Self {
-            file,
+            disk: Disk::new(file),
             meta,
             free: BTreeSet::new(),
+            unsynced: false,
+            lost: false,
         };
         db.free = db.read_freelist()?;
 
@@ -148,8 +156,39 @@ impl Db {
         })
     }
 
+    /// The tree of a bucket in the file.
+    #[cfg(test)]
+    pub(crate) fn root_of(&self, name: &[u8]) -> Result<Child> {
+        let (_, value) = self
+            .find(&Child::Disk(self.meta.root), name, 0)?
+            .ok_or(Error::BucketNotFound)?;
+
+        Ok(Bucket::parse(&value)?.root)
+    }
+
     fn page_size(&self) -> usize {
         self.meta.page_size as usize
+    }
+
+    fn write_meta(&mut self, meta: &Meta) -> std::io::Result<()> {
+        let offset = meta.txid % 2 * u64::from(meta.page_size);
+        self.disk.write(&meta.page(), offset)?;
+
+        self.disk.sync()
+    }
+
+    /// Takes the state that the file has after a failed write of a meta page,
+    /// which may be the one before or after it, like the rollback of Go.
+    fn reload(&mut self) {
+        self.unsynced = true;
+        let state = read_meta(&self.disk.file).and_then(|meta| {
+            self.meta = meta;
+            self.read_freelist()
+        });
+        match state {
+            Ok(free) => self.free = free,
+            Err(_) => self.lost = true,
+        }
     }
 
     /// Reads a page and the ones that overflow from it.
@@ -162,14 +201,17 @@ impl Db {
         // `read_meta` checked that all pages below `pgid` are in the file.
         let offset = id * u64::from(self.meta.page_size);
         let mut data = vec![0; self.page_size()];
-        self.file.read_exact_at(&mut data, offset)?;
+        self.disk.file.read_exact_at(&mut data, offset)?;
+        if page::u64_at(&data, 0) != id {
+            return Err(Error::Corrupt("wrong page number"));
+        }
         let pages = u64::from(page::u32_at(&data, 12)) + 1;
         if pages > self.meta.pgid - id {
             return Err(BAD);
         }
         if pages > 1 {
             data.resize(pages as usize * self.page_size(), 0);
-            self.file.read_exact_at(
+            self.disk.file.read_exact_at(
                 &mut data[self.page_size()..],
                 offset + self.page_size() as u64,
             )?;
@@ -179,7 +221,7 @@ impl Db {
     }
 
     /// Returns the node and the number of its pages.
-    fn read_node(&self, id: u64) -> Result<(Node, u64)> {
+    pub(crate) fn read_node(&self, id: u64) -> Result<(Node, u64)> {
         let data = self.read_page(id)?;
 
         Ok((page::parse(&data)?, (data.len() / self.page_size()) as u64))
@@ -646,6 +688,16 @@ impl Tx<'_> {
         if self.failed {
             return Err(Error::Corrupt("transaction failed before"));
         }
+        if self.db.lost {
+            return Err(Error::Corrupt("unknown state after a failed commit"));
+        }
+        // The pages that the meta page before this one uses must not be
+        // written over until this one is surely on disk.
+        if self.db.unsynced {
+            let meta = self.db.meta;
+            self.db.write_meta(&meta)?;
+            self.db.unsynced = false;
+        }
         let page_size = self.db.page_size();
 
         for (name, mut bucket) in std::mem::take(&mut self.buckets) {
@@ -709,13 +761,14 @@ impl Tx<'_> {
             ..self.db.meta
         };
         for (id, data) in &self.pages.writes {
-            self.db.file.write_all_at(data, id * page_size as u64)?;
+            self.db.disk.write(data, id * page_size as u64)?;
         }
-        self.db.file.sync_data()?;
-        self.db
-            .file
-            .write_all_at(&meta.page(), meta.txid % 2 * page_size as u64)?;
-        self.db.file.sync_data()?;
+        self.db.disk.sync()?;
+        if let Err(e) = self.db.write_meta(&meta) {
+            self.db.reload();
+
+            return Err(e.into());
+        }
         self.db.meta = meta;
         self.db.free = free;
 
@@ -856,7 +909,11 @@ fn merge(db: &Db, pages: &mut Pages, node: &mut Node) -> Result<()> {
                 items.remove(i);
                 continue;
             }
-            Child::Mem(child) => child.size() < db.page_size() / 4,
+            // A branch with one child has to go, however long its key is.
+            Child::Mem(child) => {
+                child.size() < db.page_size() / 4
+                    || matches!(&**child, Node::Branch(b) if b.len() < 2)
+            }
             Child::Disk(_) => false,
         };
         if !small || items.len() < 2 {
@@ -868,18 +925,18 @@ fn merge(db: &Db, pages: &mut Pages, node: &mut Node) -> Result<()> {
         load(db, pages, &mut items[left].child)?;
         load(db, pages, &mut items[left + 1].child)?;
         let right = items.remove(left + 1);
-        match (load(db, pages, &mut items[left].child)?, right.child) {
-            (Node::Leaf(a), Child::Mem(b)) if matches!(*b, Node::Leaf(_)) => {
-                if let Node::Leaf(b) = *b {
+        let into = load(db, pages, &mut items[left].child)?;
+        match right.child {
+            Child::Mem(from) => match (&mut *into, *from) {
+                (Node::Leaf(a), Node::Leaf(b)) => a.extend(b),
+                (Node::Branch(a), Node::Branch(b)) => {
                     a.extend(b);
+                    // A lone child of either side now has neighbors.
+                    merge(db, pages, into)?;
                 }
-            }
-            (Node::Branch(a), Child::Mem(b)) if matches!(*b, Node::Branch(_)) => {
-                if let Node::Branch(b) = *b {
-                    a.extend(b);
-                }
-            }
-            _ => return Err(Error::Corrupt("uneven tree")),
+                _ => return Err(Error::Corrupt("uneven tree")),
+            },
+            Child::Disk(_) => return Err(Error::Corrupt("page not loaded")),
         }
         i = left;
     }

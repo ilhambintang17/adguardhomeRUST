@@ -157,7 +157,9 @@ impl UnitDb {
         };
         let id = dec.type_sequence(false)?;
         let mut plans = Plans::default();
-        let plan = dec.compile(id, Target::Unit)?;
+        // The types that have been found to be skippable.
+        let mut checked = HashSet::new();
+        let plan = dec.compile(id, Target::Unit, &mut checked)?;
         // A value of a type with no field in common is a mistake.
         if plan.iter().all(|a| matches!(a, Action::Skip(_)))
             && dec
@@ -167,7 +169,7 @@ impl UnitDb {
         {
             return Err(DecodeError("type mismatch: no fields matched"));
         }
-        dec.compile_slices(&plan, id, &mut plans)?;
+        dec.compile_slices(&plan, id, &mut plans, &mut checked)?;
 
         dec.unit(&plan, &plans)
     }
@@ -521,7 +523,7 @@ impl<'a> Decoder<'a> {
 
     /// Matches the fields of a struct type of the stream with those of the
     /// target.
-    fn compile(&self, id: i32, target: Target) -> Result<Vec<Action>> {
+    fn compile(&self, id: i32, target: Target, checked: &mut HashSet<i32>) -> Result<Vec<Action>> {
         let fields: Vec<(&[u8], i32)> = if (1..=LAST_BUILTIN).contains(&id) {
             let fields = builtin_fields(id).ok_or(DecodeError("want struct type"))?;
             fields.iter().map(|&(n, i)| (n.as_bytes(), i)).collect()
@@ -554,7 +556,7 @@ impl<'a> Decoder<'a> {
                     Target::Pair => &["Name", "Count"],
                 };
                 let Some(n) = local.iter().position(|l| l.as_bytes() == name) else {
-                    self.check_skip(fw)?;
+                    self.check_skip(fw, checked)?;
 
                     return Ok(Action::Skip(fw));
                 };
@@ -578,7 +580,13 @@ impl<'a> Decoder<'a> {
     }
 
     /// Compiles the reader of the pairs from the first field that has them.
-    fn compile_slices(&self, plan: &[Action], id: i32, plans: &mut Plans) -> Result<()> {
+    fn compile_slices(
+        &self,
+        plan: &[Action],
+        id: i32,
+        plans: &mut Plans,
+        checked: &mut HashSet<i32>,
+    ) -> Result<()> {
         let types: Vec<i32> = match self.types.get(&id).and_then(|w| w.fields.as_ref()) {
             Some(fields) => fields.iter().map(|f| f.1).collect(),
             None => builtin_fields(id)
@@ -592,7 +600,7 @@ impl<'a> Decoder<'a> {
                 && plans.pair.is_none()
             {
                 let elem = self.slice_elem(fw).ok_or(BAD_TYPE)?;
-                plans.pair = Some(self.compile(elem, Target::Pair)?);
+                plans.pair = Some(self.compile(elem, Target::Pair, checked)?);
             }
         }
 
@@ -601,11 +609,10 @@ impl<'a> Decoder<'a> {
 
     /// Checks that a value of the type can be skipped: all types that it is
     /// made of are described.
-    fn check_skip(&self, id: i32) -> Result<()> {
-        let mut seen = HashSet::new();
+    fn check_skip(&self, id: i32, checked: &mut HashSet<i32>) -> Result<()> {
         let mut todo = vec![id];
         while let Some(id) = todo.pop() {
-            if (BOOL..=INTERFACE).contains(&id) || !seen.insert(id) {
+            if (BOOL..=INTERFACE).contains(&id) || !checked.insert(id) {
                 continue;
             }
             let wire = self.types.get(&id).ok_or(DecodeError("undefined type"))?;

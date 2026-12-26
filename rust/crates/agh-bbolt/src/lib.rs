@@ -7,8 +7,14 @@
 //! changed.  [`UnitDb`] is the `encoding/gob` value of `stats.db`.
 
 mod db;
+mod disk;
 mod gob;
 mod page;
+
+#[cfg(test)]
+extern crate self as agh_bbolt;
+#[cfg(test)]
+mod faults;
 
 use std::fmt;
 use std::io;

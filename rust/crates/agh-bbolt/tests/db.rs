@@ -227,6 +227,36 @@ fn open_errors() {
     }
 }
 
+/// The lock of a Go process is waited for, and then given up.
+#[test]
+fn go_holds_the_lock() {
+    let dir = TempDir::new("golock");
+    let path = dir.file("db");
+    let name = path.as_os_str().as_encoded_bytes();
+    let mut go = Oracle::start();
+    go.call("hold", &[name]).unwrap();
+    let start = Instant::now();
+    let err = common::open(&path).map(drop).unwrap_err();
+    assert_eq!(err.to_string(), "timeout");
+    assert!(start.elapsed() >= Duration::from_millis(900));
+    go.call("release", &[]).unwrap();
+    common::open(&path).unwrap();
+}
+
+/// A page that does not carry its own number is not trusted.
+#[test]
+fn page_with_a_wrong_number_is_an_error() {
+    let dir = TempDir::new("wrongid");
+    let path = dir.file("db");
+    drop(common::open(&path).unwrap());
+    let mut data = std::fs::read(&path).unwrap();
+    // The root of a new database is page 3.
+    data[3 * 4096] = 9;
+    std::fs::write(&path, data).unwrap();
+    let err = common::dump(&path).unwrap_err();
+    assert_eq!(err.to_string(), "corrupt database: wrong page number");
+}
+
 /// A torn write of the newest meta page leaves the state before it.
 #[test]
 fn torn_meta_falls_back() {

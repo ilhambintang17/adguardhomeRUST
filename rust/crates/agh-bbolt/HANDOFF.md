@@ -10,6 +10,11 @@ Format berkas `go.etcd.io/bbolt` v1.5.1 dan nilai gob `unitDB` dari `stats.db`. 
 - `UnitDb::encode` / `UnitDb::decode`, `CountPair`. Nama memakai `Vec<u8>`.
 - `Error`: teks sama dengan `bbolt/errors`. `Corrupt` untuk berkas yang membuat Go panic.
 
+## Commit yang gagal
+
+- Gagal menulis atau sync halaman data: state tidak berubah, transaksi berikutnya boleh jalan.
+- Gagal menulis atau sync meta: meta dan freelist dibaca ulang dari berkas (seperti rollback Go). Commit berikutnya menulis ulang dan sync meta itu dulu; selama gagal, tidak ada halaman data yang ditulis. Kalau pembacaan ulang gagal, commit ditolak sampai berkas dibuka lagi.
+
 ## Untuk scope berikutnya
 
 - Scope 9 (`stats`): `get` pada bucket yang tidak ada memberi `BucketNotFound` (Go: bucket `nil`). Go `deleteOldUnits` menghapus sambil `ForEach` dan tetap mengunjungi semua bucket: kumpulkan `buckets()` dulu, lalu hapus. Urutan pasangan saat hitungannya sama mengikuti map Go (acak). Pesan `gob decode` hanya masuk log, dan teksnya tidak sama persis.
@@ -18,11 +23,14 @@ Format berkas `go.etcd.io/bbolt` v1.5.1 dan nilai gob `unitDB` dari `stats.db`. 
 ## Bukti
 
 - `cargo test -p agh-bbolt`: skrip acak di Go dan Rust (juga bergantian pada satu berkas), `tx.Check()` Go pada tulisan Rust, proses dibunuh saat menulis (40 kali), meta page robek, berkas tanpa freelist, freelist lebih dari 0xFFFF halaman, bucket bersarang, berkas rusak, gob dua arah dan aliran yang dimutasi.
+- `src/faults.rs`: setiap write dan sync dalam commit digagalkan (juga dua commit berturut-turut) lalu diperiksa `tx.Check()` Go, urutan data, sync, meta, sync, dan branch selalu beranak dua atau lebih.
 - `AGH_FUZZ_SECS=600` untuk `scripts_same`, `damaged_files`, `decode_same`.
 - `stats.db` dari `bin/ageddata`: `AGH_STATS_DB=<berkas> cargo test -p agh-bbolt --test gob real_stats -- --ignored`.
 - Tes `internal/stats/unit_internal_test.go` menguji logika `stats` (scope 9) dan `sessionstorage_test.go` logika `aghuser` (scope 4), jadi belum di-port di sini.
 
 ## Belum diuji / batasan
+
+- Angka ditulis dan dibaca little-endian. Target hanya x86_64 dan aarch64; di mesin big-endian berkas Go tidak akan terbaca.
 
 - Mati listrik sungguhan (urutan `fsync` diuji hanya lewat proses yang dibunuh dan meta page yang dirusak).
 - Ukuran halaman selain 4096 (dibaca dari berkas, 128 sampai 65536), aarch64 hanya `cargo check`.

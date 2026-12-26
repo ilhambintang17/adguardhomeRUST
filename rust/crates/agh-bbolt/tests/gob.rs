@@ -240,6 +240,48 @@ fn deep_values_do_not_overflow_the_stack() {
     assert!(UnitDb::decode(&data).is_err());
 }
 
+/// Many unknown fields of one large type are checked once, not once each.
+#[test]
+fn large_types_are_checked_once() {
+    const FIELDS: usize = 20_000;
+
+    let uint = |out: &mut Vec<u8>, v: usize| {
+        if v < 128 {
+            out.push(v as u8);
+        } else {
+            out.extend([0xfd, (v >> 16) as u8, (v >> 8) as u8, v as u8]);
+        }
+    };
+    // The description of a struct with FIELDS fields of one type.
+    let def = |id: i64, of: i64| {
+        let mut m = vec![];
+        uint(&mut m, (id * 2 - 1) as usize);
+        // StructT, then no CommonType but Field.
+        m.extend([3, 2]);
+        uint(&mut m, FIELDS);
+        for _ in 0..FIELDS {
+            m.extend([1, 1, b'x', 1]);
+            uint(&mut m, (of * 2) as usize);
+            m.push(0);
+        }
+        m.extend([0, 0]);
+        m
+    };
+    let mut value = vec![];
+    uint(&mut value, 65 * 2);
+    value.push(0);
+    let mut data = vec![];
+    for m in [def(65, 66), def(66, 3), value] {
+        uint(&mut data, m.len());
+        data.extend(m);
+    }
+    let start = Instant::now();
+    // No field matches, which is an error after all of them are checked.
+    let err = UnitDb::decode(&data).unwrap_err();
+    assert_eq!(err.to_string(), "gob: type mismatch: no fields matched");
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+}
+
 /// Units that Go wrote, from the file in `AGH_STATS_DB`, read and written back.
 #[test]
 #[ignore = "needs a stats.db written by AdGuard Home"]

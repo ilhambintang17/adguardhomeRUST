@@ -16,7 +16,9 @@ import (
 var funcs = map[string]func(a []string) (res []byte, err error){
 	"apply":   dbApply,
 	"dump":    dbDump,
+	"hold":    dbHold,
 	"nested":  dbNested,
+	"release": dbRelease,
 	"dec":     gobDecode,
 	"enc":     gobEncode,
 	"samples": gobSamples,

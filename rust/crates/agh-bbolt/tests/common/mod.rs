@@ -11,6 +11,11 @@ use agh_bbolt::{Db, UnitDb};
 /// The Go error text on failure.
 pub type Outcome = Result<Vec<u8>, String>;
 
+/// Cargo sets the directory only for tests outside the library.
+fn target_tmp() -> PathBuf {
+    option_env!("CARGO_TARGET_TMPDIR").map_or_else(std::env::temp_dir, PathBuf::from)
+}
+
 pub struct Oracle {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -43,8 +48,7 @@ impl Oracle {
             .ancestors()
             .nth(3)
             .unwrap();
-        let exe = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("oracle-bbolt-{}-{n}", std::process::id()));
+        let exe = target_tmp().join(format!("oracle-bbolt-{}-{n}", std::process::id()));
         let status = Command::new("go")
             .current_dir(root)
             .args(["build", "-o"])
@@ -115,7 +119,7 @@ pub struct TempDir(pub PathBuf);
 
 impl TempDir {
     pub fn new(name: &str) -> Self {
-        Self::under(Path::new(env!("CARGO_TARGET_TMPDIR")), name)
+        Self::under(&target_tmp(), name)
     }
 
     /// In the temporary directory of the system, which is usually in memory,

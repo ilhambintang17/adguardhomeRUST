@@ -143,11 +143,11 @@ pub(crate) fn parse(data: &[u8]) -> Result<Node> {
         return Err(BAD);
     }
     // Elements of a real page do not overlap.
-    let mut total = 0;
+    let mut total = 0usize;
     let mut bytes = |from: usize, len: u32| {
         let len = len as usize;
         let to = from.checked_add(len).filter(|&to| to <= data.len());
-        total += len;
+        total = total.checked_add(len).ok_or(BAD)?;
         match to {
             Some(to) if total <= data.len() => Ok(data[from..to].to_vec()),
             _ => Err(BAD),
@@ -158,10 +158,11 @@ pub(crate) fn parse(data: &[u8]) -> Result<Node> {
     match flags {
         LEAF => elements
             .map(|at| {
-                let from = at + u32_at(data, at + 4) as usize;
+                let from = at.checked_add(u32_at(data, at + 4) as usize).ok_or(BAD)?;
                 let ksize = u32_at(data, at + 8);
                 let key = bytes(from, ksize)?;
-                let value = bytes(from + ksize as usize, u32_at(data, at + 12))?;
+                let after = from.checked_add(ksize as usize).ok_or(BAD)?;
+                let value = bytes(after, u32_at(data, at + 12))?;
 
                 Ok(Entry {
                     flags: u32_at(data, at),
@@ -173,7 +174,7 @@ pub(crate) fn parse(data: &[u8]) -> Result<Node> {
             .map(Node::Leaf),
         BRANCH if count > 0 => elements
             .map(|at| {
-                let from = at + u32_at(data, at) as usize;
+                let from = at.checked_add(u32_at(data, at) as usize).ok_or(BAD)?;
 
                 Ok(Branch {
                     key: bytes(from, u32_at(data, at + 4))?,
