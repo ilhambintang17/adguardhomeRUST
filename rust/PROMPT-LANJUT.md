@@ -39,8 +39,8 @@ Snapshot ini diverifikasi pada repo saat prompt dibuat. Periksa ulang sebelum be
 | Worktree | Branch / commit | Status dan langkah berikut |
 |---|---|---|
 | `.worktrees/s-bbolt` | `s-bbolt` / `c837be3` (after `290a7cd1`) | P2 fixed: `real_stats_db` keeps direct open of original fixture plus four repage sizes; targeted test PASS (5 original units + 5 each page size). Gob fuzz/gates on base commit PASS per worktree; reviewer recheck of fix and merge pending. |
-| `.worktrees/s2-urlfilter` | `s2-urlfilter` / `36f6c944` | Final fuzz lulus 600,0013s: 5.837 fixed + 3.625.536 generated, seed 2026122601, 0 beda. fmt/clippy/crate tests/aarch64 lulus; workspace test gagal pada `uid_map` tanpa skip. Review dan benchmark per-rule masih perlu. |
-| `.worktrees/s3-dnsproxy` | `s3-dnsproxy` / `6f16077d` | Fuzz lulus 601,66s / 15.865 scripts / 0 beda, seed 2026122601. Behaviour 10 cases, oracle 92 scripts, dan repro race 10s (277 scripts/0 beda) lulus. Agen membekukan commit; gate dan review bbolt read-only sedang berjalan. |
+| `.worktrees/s2-urlfilter` | `s2-urlfilter` / `36f6c944` | Final fuzz/gates lulus kecuali workspace uid_map. Review tak menemukan source mismatch, tetapi test-by-test Go mapping dan per-rule memory measurement belum terbukti; mapping Go sedang ditulis, benchmark solo koordinator. |
+| `.worktrees/s3-dnsproxy` | `s3-dnsproxy` / `856af40f` | Fuzz/gates lulus kecuali workspace uid_map. Review P2 meminta fixed tests DNS64 SOA TTL/CNAME/excluded AAAA/PTR stripping dan fuzz ulang 600s; W2 sedang menutup temuan. |
 | `.worktrees/s5-dnscrypt` | `s5-dnscrypt` / `6a109702` | Oracle Go dan parser DNS stamp ada; certificate/client/server belum lengkap. Port DNSCrypt v0.0.3 dan uji interoperabilitas dua arah. |
 | `.worktrees/prep-config` | `prep-config` / `63d3d6d6` | Persiapan Go disebut lolos untuk bootstrap, sessions.db, TLS reload, dan migrasi langsung v1..v34 → 35. Verifikasi ulang output sebelum merge. |
 | `.worktrees/prep-runtime` | `prep-runtime` / `a8d63bbf` | Oracle Go + `rust/spec/runtime.md` untuk filtering/client/querylog/stats/dnsforward; go test 4 suite dan vet dilaporkan lolos. Verifikasi sebelum merge. |
