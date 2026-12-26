@@ -6,7 +6,7 @@ Snapshot historis saat pengguna meminta stop pada 2026-12-27 WIB; bukti baru dar
 
 | Syarat | Bukti saat ini |
 |---|---|
-| [ ] Semua baris fitur lulus | `python3 rust/tools/features.py` menghasilkan **0/447**. Scope awal memberi bukti tingkat crate. |
+| [ ] Semua baris fitur lulus | Main branch `python3 rust/tools/features.py`: **0/447**. Unmerged harness branch `f8e8d5eb` marks 3 directly evidenced rows (`app:permcheck`, `file:pidfile`, `file:stats.db`), output **3/447**; 444 remain unmarked and the branch is not integrated. |
 | [ ] Padanan tes Go lengkap | Tes crate awal tersedia. Daftar padanan dan pengecualian semua scope belum lengkap. |
 | [ ] ≥1 juta query, 0 beda, semua protokol | Binary Rust lengkap belum tersedia. Pada `harness` `143119c0`, uji Go lawan Go untuk `fastest-addr` dan `aged-data` mencatat 0 perbedaan tetap dan 0 paket hilang di tiap sisi. `aged-data` mencatat satu selisih TTL sementara. |
 | [ ] App replay 100%, gate, installdiff, authdiff | Hasil Rust lengkap belum tersedia. |

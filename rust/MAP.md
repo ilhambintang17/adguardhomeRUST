@@ -5,7 +5,7 @@ Keputusan: `DECISIONS.md`. Istilah: `GLOSSARY.md`. Fitur: `FEATURES.md`. Posisi 
 
 | # | Scope | Crate | Status |
 |---|---|---|---|
-| 0 | Pembanding | `oracle/`, `app-inputs/`, `app-cases/` | selesai, diverifikasi 2026-12-26 (Go lawan Go 0 beda di 12 skenario; `agh-mut` ketahuan) |
+| 0 | Pembanding | `oracle/`, `app-inputs/`, `app-cases/` | Go-Go awal 0 beda di 12 skenario; `agh-mut` ketahuan. Follow-up `harness` `f8e8d5eb` verifies `fastest-addr`/`aged-data` 0 diffs and marks 3/447 directly evidenced features; no `dnsdiff` source changed and positive multi-candidate probe remains BLOCKED by Go hardcoded ports 80/443. Merge pending. |
 | 1 | Dasar | `agh-base`, `agh-json`, `agh-os` | selesai 2026-12-26: direview, temuan diperbaiki, sudah di `rust-rewrite` (`f546816d`) |
 | 1b | Codec DNS (prasyarat Scope 2 & 3) | `agh-dnsmsg` | selesai 2026-12-26, sudah di `rust-rewrite` |
 | 2 | Mesin filter | `agh-urlfilter` | `s2-urlfilter` `fc88ab46`: 96-row Go map; exact DNS boundary/tag/client cases; 5,848 fixed oracle inputs; fuzz PASS 600.005s/3,743,328 generated/0 beda. Go test/vet, all-target, fmt/clippy/aarch64 PASS; source review found no matcher/order/badfilter/rewrite/regex mismatch. Review also found the 5,837-vs-5,848 corpus-count mismatch, 16 missing explicit badfilter pairs and two missing quoted-empty client inputs; oracle follow-up is running. Per-rule release memory measured 155.32 bytes/rule; full application benchmark open. Workspace PASS via native namespace adapter; direct RootlessKit uid_map blocked.
