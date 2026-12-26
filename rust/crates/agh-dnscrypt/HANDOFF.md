@@ -44,6 +44,19 @@ oracle is unchanged.
 
 ## Go test audit notes
 
+- Full upstream test-by-test map is in
+  [`rust/oracle/dnscrypt/GO-TEST-MAP.md`](../../oracle/dnscrypt/GO-TEST-MAP.md):
+  19 of 27 top-level tests mapped, 7 partial, and 1 not applicable. Exact
+  remaining cases are listed there; they include the refused certificate-query
+  path, direct client-level bad-nonce exchange, original OpenDNS fixture,
+  complete config-created stamp assertions, the XSalsa display-string
+  assertion, XChaCha response tamper rejection, and exact address-candidate
+  fallback behavior. Go's unknown construction value has no safe Rust enum
+  equivalent.
+- Upstream module `github.com/AdguardTeam/dnscrypt@v0.0.3` verification:
+  `go test ./...` PASS (56 tests, 7 packages); `go vet ./...` PASS (exit 0,
+  no output). No Cargo or fuzz command was run during this audit.
+
 - Ported coverage includes certificate marshal/decode/signature/date, config
   generation and stamps, key hex helpers, construction text, TXT escaping,
   certificate priority/invalid candidates, packet encryption/decryption,
@@ -76,7 +89,10 @@ verification.
 
 ## Review/merge status
 
-No push or merge has happened. W1's TCP read-deadline and client timeout/address
-candidate findings were fixed in a local follow-up. The final 600-second fuzz
-and W1's independent re-review of this follow-up are pending. Benchmarking was
-not run; it is held for the coordinator's solo M1/final benchmark slots.
+No push or merge has happened. W1's TCP read-deadline and overall client timeout
+findings were fixed in a local follow-up. The test audit found that address
+fallback currently also retries after a successful connection's certificate
+exchange fails; Go only retries while dialing, so this mismatch needs a code
+fix and regression test. The final 600-second fuzz and W1's independent
+re-review are pending. Benchmarking was not run; it is held for the
+coordinator's solo M1/final benchmark slots.
