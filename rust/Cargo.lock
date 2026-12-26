@@ -14,6 +14,9 @@ version = "0.108.0"
 
 [[package]]
 name = "agh-dnsmsg"
+
+[[package]]
+name = "agh-bbolt"
 version = "0.108.0"
 
 [[package]]

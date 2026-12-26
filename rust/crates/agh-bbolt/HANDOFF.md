@@ -1,0 +1,62 @@
+# agh-bbolt
+
+Format berkas `go.etcd.io/bbolt` v1.5.1 dan nilai gob `unitDB` dari `stats.db`. Tanpa dependensi, tanpa `unsafe`.
+
+## API
+
+- `Db::open(path, mode, timeout: Option<Duration>)`: `None` menunggu kunci selamanya (seperti `stats`), `sessions.db` memakai 1 detik.
+- `Db::begin() -> Tx`; tanpa `commit`, drop berarti rollback. Satu penulis: `begin` butuh `&mut`, jadi pemakai membungkusnya dengan `Mutex`.
+- `Tx`: `buckets`, `entries`, `get`, `put`, `delete`, `create_bucket_if_not_exists`, `delete_bucket`, `commit`.
+- `UnitDb::encode` / `UnitDb::decode`, `CountPair`. Nama memakai `Vec<u8>`.
+- `Error`: teks sama dengan `bbolt/errors`. `Corrupt` untuk berkas yang membuat Go panic.
+
+## Commit yang gagal
+
+- Gagal menulis atau sync halaman data: state tidak berubah, transaksi berikutnya boleh jalan.
+- Gagal menulis atau sync meta: meta dan freelist dibaca ulang dari berkas (seperti rollback Go). Commit berikutnya menulis ulang dan sync meta itu dulu; selama gagal, tidak ada halaman data yang ditulis. Kalau pembacaan ulang gagal, commit ditolak sampai berkas dibuka lagi.
+- Jika ID transaksi sudah mencapai `u64::MAX - 1`, commit berikutnya ditolak sebelum menulis. ID yang terakhir ditulis tetap bisa dibuka kembali.
+
+## Untuk scope berikutnya
+
+- Scope 9 (`stats`): `get` pada bucket yang tidak ada memberi `BucketNotFound` (Go: bucket `nil`). Go `deleteOldUnits` menghapus sambil `ForEach` dan tetap mengunjungi semua bucket: kumpulkan `buckets()` dulu, lalu hapus. Urutan pasangan saat hitungannya sama mengikuti map Go (acak). Pesan `gob decode` hanya masuk log, dan teksnya tidak sama persis.
+- Scope 4 (`aghuser`): format nilai sesi (4 byte expire, 2 byte panjang, login) belum di-port; itu logika `aghuser`, bukan format berkas. `ForEach` = `entries`.
+
+## Bukti
+
+- `cargo test -p agh-bbolt` pada `aa89592f` lolos 19 tes. Cakupan mencakup skrip acak Go/Rust, `tx.Check()` Go pada tulisan Rust, proses dibunuh saat menulis (40 kali), meta page robek, berkas tanpa freelist, freelist lebih dari 0xFFFF halaman, bucket bersarang, berkas rusak, dan gob dua arah.
+- `src/faults.rs`: setiap write dan sync dalam commit digagalkan (juga dua commit berturut-turut) lalu diperiksa `tx.Check()` Go, urutan data, sync, meta, sync, dan branch selalu beranak dua atau lebih.
+- `cargo test -p agh-bbolt --lib exhausted_transaction_id_leaves_the_database_readable` awalnya gagal karena commit menulis ID yang tidak dapat dibaca ulang. Setelah guard ditambahkan, tes lolos dan memastikan penolakan tidak menulis ke disk.
+- `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture` lolos pada kode akhir (`dad33293` / `2734430f`): `567 files, 1203595 script lines, seed 2026122601, 0 differences` (`602.19s`).
+- `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --test gob decode_same_as_go -- --exact --nocapture` lolos pada worktree `cd2cfe78`: 600.30s, 14.016.855 random streams, seed `2026122601`, 0 beda.
+- Setelah P2 review, `bin/ageddata -out rust/target/bbolt-p2-fixture` dan dari `rust/`: `AGH_STATS_DB=target/bbolt-p2-fixture/stats.db TMPDIR=target/bbolt-p2-tmp RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo test -p agh-bbolt --test gob real_stats_db -- --ignored --nocapture` lulus (1 passed, 0.27s). Output membuktikan direct-open fixture asli (`5 units`) dan empat repage (`4096`, `8192`, `16384`, `65536`; masing-masing 5 units). `go test -count=1 ./rust/oracle/bbolt` lulus (`[no test files]`; oracle dipanggil oleh tes Rust). Fixture dan TMPDIR sementara sudah dibersihkan.
+- `cargo test -p agh-bbolt --all-targets` lolos: 9 unit, 11 DB, 4 gob lulus; `real_stats_db` di-ignore pada run umum dan lulus pada perintah di atas.
+- `cargo fmt --check`, `gofmt -d rust/oracle/bbolt/main.go rust/oracle/bbolt/db.go`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace --target aarch64-unknown-linux-gnu`, dan `cargo test --workspace` lolos pada perubahan saat ini di worktree `s-bbolt`.
+- Audit upstream: `go test ./internal/common ./internal/freelist` dari modul cache `go.etcd.io/bbolt@v1.5.1` — 68 passed di 2 package.
+- Tes `internal/stats/unit_internal_test.go` menguji logika `stats` (scope 9) dan `sessionstorage_test.go` logika `aghuser` (scope 4), jadi belum di-port di sini.
+
+## Belum diuji / batasan
+
+- Angka ditulis dan dibaca little-endian. Target hanya x86_64 dan aarch64; di mesin big-endian berkas Go tidak akan terbaca.
+
+- Mati listrik sungguhan (urutan `fsync` diuji hanya lewat proses yang dibunuh dan meta page yang dirusak).
+- Ukuran halaman selain empat ukuran yang diuji, aarch64 hanya `cargo check`.
+- Nilai gob yang dilewati dibatasi 500 tingkat (Go lebih dalam).
+- Bucket bersarang bisa dibaca dan dihapus, tidak bisa diubah.
+
+## Audit padanan tes upstream bbolt v1.5.1
+
+Audit dilakukan terhadap `internal/common/page_test.go` dan seluruh tes di `internal/freelist/{array,hashmap,freelist}_test.go`.
+
+| Tes Go | Padanan Rust / alasan pengecualian |
+|---|---|
+| `TestPage_typ`, `TestPage_dump` | Helper debug internal Go; Rust tidak mengekspos formatter/hexdump halaman. Tidak memengaruhi format berkas atau API AdGuard. |
+| `TestPgids_merge`, `TestPgids_merge_quick` | Rust memakai `BTreeSet<u64>` untuk himpunan halaman, bukan slice `Pgids`; urutan halaman yang dibaca/ditulis dan kesetaraan Go↔Rust diuji lewat `scripts_same_as_go`, `reads_and_rewrites_go_files`, serta tes alokasi tambahan. |
+| `TestFreelistArray_allocate`, `TestFreelistHashmap_allocate`, `TestFreelistHashmap_mergeWithExist`, `TestFreelistHashmap_GetFreePageIDs` | Dua backend Go adalah detail implementasi; Rust hanya punya allocator `BTreeSet`. Padanan: `allocation_uses_first_contiguous_free_run_then_appends`, `committed_pending_pages_join_adjacent_free_pages`, plus urutan set/file yang diuji oleh oracle. |
+| `TestInvalidArrayAllocation`, `TestFreelistHashmap_init_panics` | Internal Go menolak input backend tertentu. Rust menerima satu set terurut otomatis; saat membaca file, `read_freelist` menolak ID reserved 0/1, duplikat, out-of-range, dan page-list sendiri (`freelist_rejects_reserved_duplicate_out_of_range_and_self_pages`). |
+| `Test_Freelist_Array_Rollback`, `Test_Freelist_Hashmap_Rollback` | Kedua backend Go memiliki state pending/alloc internal berbeda. Rust menggunakan transaksi eksklusif, dan kesetaraan rollback diperiksa lewat `scripts_same_as_go`. |
+| `TestFreelist_free`, `TestFreelist_free_overflow`, `TestFreelist_free_double_free_panics`, `TestFreelist_free_meta_panics`, `TestFreelist_free_freelist`, `TestFreelist_free_freelist_alloctx` | Padanan range, overflow, reuse, dan duplikasi diuji oleh tes `Pages` serta fuzz file Go↔Rust. Parser freelist menolak halaman reserved/duplikat; tidak ada API publik `Free(Page)` yang menerima objek halaman. |
+| `TestFreelist_release`, `TestFreelist_releaseRange`, `TestFreelist_E2E_Rollbacks`, `TestFreelist_E2E_RollbackPanics` | Rust tidak menyimpan antrean pending multi-txid untuk pembaca. Satu transaksi eksklusif memakai set `pending`; drop berarti rollback. Ini diliput `scripts_same_as_go`, tes fault, dan tes BTreeSet release. |
+| `TestFreeList_init`, `TestFreeList_reload`, `TestTxidSorting` | Init/reopen diuji melalui buka DB, kehilangan freelist, dan crash/fault. Urutan txid pending tidak berlaku pada desain satu transaksi eksklusif; guard max txid diuji eksplisit. |
+| `TestFreelist_read`, `TestFreelist_read_panics`, `TestFreelist_write`, `TestFreelist_E2E_HappyPath`, `TestFreelist_E2E_MultiSpanOverflows`, `TestFreelist_E2E_Reload`, `TestFreelist_E2E_SerDe_HappyPath`, `TestFreelist_E2E_SerDe_AcrossImplementations`, `Test_freelist_ReadIDs_and_getFreePageIDs` | Format baca/tulis lintas implementasi diuji oleh `scripts_same_as_go` dan `reads_and_rewrites_go_files`; tes terakhir menghasilkan 70.000 halaman bebas (melewati ambang `0xFFFF`) lalu Go membaca/check hasil Rust. `real_stats_db` menguji database stats pada empat ukuran halaman. |
+
+Tes dua allocator spesifik Go tidak diterapkan satu per satu karena Rust sengaja memakai satu struktur data berbeda. Padanan yang terlihat dari luar diuji melalui DB file dan hasil operasi yang sama; tes langsung allocator/parser baru lulus. Review independen tetap wajib sebelum merge.

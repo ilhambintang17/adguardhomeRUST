@@ -29,6 +29,7 @@
 | miekg/dns `NSEC3.len` | Panjang record dihitung dua oktet lebih besar daripada yang ditulis | `agh_dnsmsg` `rdata` (`wire_len`) |
 | miekg/dns `EDNS0_TCP_KEEPALIVE.String` | `timeout * 100` dihitung dalam uint16 sehingga melimpah | `agh_dnsmsg::Edns0` |
 | miekg/dns `Msg.Truncate` | Kalau OPT lebih besar daripada ukuran minta, sisa ukuran menjadi negatif dan semua record dibuang | `agh_dnsmsg::Msg::truncate` |
+| `encoding/gob` (decoder) | Pembaca elemen `[]countPair` dibuat dari field pertama yang memakainya, lalu dipakai untuk semua field lain walau aliran memberi tipe berbeda untuk field itu | `agh_bbolt::gob` |
 | golibs `netutil.PreferIPv4`, `PreferIPv6` | Dari dua alamat tidak sah, yang pertama selalu dianggap lebih besar, jadi ini bukan urutan total | `agh_base::netutil::prefer_ipv4` |
 | `strconv.ParseFloat` | Eksponen desimal berhenti dihitung di 10000, sehingga angka dengan mantisa sangat panjang bernilai salah (`0.` + 100000 nol + `1e100001` menjadi 0) | `agh_base::strconv::parse_float` |
 | `ossvc.manager.restart`, `start`, `stop` | Di System V, kalau perintah gagal tetapi skrip init.d berhasil, error pertama tetap dikembalikan | `agh_sys::ossvc::Manager` |
