@@ -1,6 +1,6 @@
 # Serah terima
 
-Diperbarui saat pekerjaan dilanjutkan. Maksimal tiga subagen aktif: satu agen memetakan semua tes Go urlfilter, satu menambah coverage DNS64 di dnsproxy, dan satu mengimplementasikan DNSCrypt. Wave 1 belum di-merge; bbolt fix masih menunggu re-review.
+Diperbarui saat pekerjaan dilanjutkan. Maksimal tiga subagen aktif: W1 meninjau DNSCrypt secara baca-saja, W2 menjalankan fuzz DNSProxy, W3 membekukan DNSCrypt setelah fuzz/gate. `agh-bbolt` sudah tergabung di `98137bf`; tes workspace utama menunggu slot Rust berat kosong.
 Prompt penerus terbaru: [PROMPT-LANJUT.md](PROMPT-LANJUT.md). Pengguna meminta maksimal **3 subagen aktif** di luar koordinator. Jaga batas build/fuzz agar host RAM 12 GB tidak thrash; benchmark hanya saat semua pekerjaan build/fuzz berhenti. Aturan penuh ada di `../../PROMPT.md` dan bukti ada di [REPORT.md](REPORT.md).
 
 ## Posisi
@@ -13,7 +13,7 @@ Branch `rust-rewrite`. Tidak ada push.
 | 1 | `agh-base`, `agh-json`, `agh-os` | selesai, direview, tergabung |
 | 1b | `agh-dnsmsg` | selesai, direview, tergabung |
 | 11 | `agh-sys` | selesai, direview, tergabung |
-| 3b | `agh-bbolt` | `s-bbolt` `c837be3` WIP. P2 direct-open fixture + empat repage ditutup; targeted `real_stats_db` lulus (5 unit asli + 5 per page size). Gob fuzz 600,30s/14.016.855/0 beda; fmt/clippy/workspace/aarch64 dan 68 tes Go dilaporkan lulus. Re-review fix independen PASS; siap merge dan tes integrasi utama masih perlu. |
+| 3b | `agh-bbolt` | Sumber `s-bbolt` `c837be3` tergabung di `rust-rewrite` merge `98137bf`. P2 direct-open fixture + empat repage ditutup; targeted `real_stats_db` lulus (5 unit asli + 5 per page size). Gob fuzz 600,30s/14.016.855/0 beda; fmt/clippy/aarch64 dan 68 tes Go dilaporkan lulus. Re-review fix independen PASS; tes workspace integrasi utama menunggu W2. |
 | 2 | `agh-urlfilter` | `s2-urlfilter` `36f6c944` + audit `1e65f144` + regressions `141ef665` + evidence `03b80c71`, worktree bersih. Five exact DNS cases added (empty engine, whitelist, important, IP, agh1950); Go suites/vet PASS. Previous 600s fuzz predates them, so final 600s rerun pending. Web/API exceptions need review; per-rule memory solo remains. |
 | 3 | `agh-dnsproxy` | `s3-dnsproxy` `856af40f` + WIP belum commit. Review P2 ditanggapi dengan empat fixed cases (SOA TTL, CNAME chain, excluded AAAA, PTR local/global); focused Go parity lulus, fmt/clippy/all-target/fuzz 600s dan re-review sedang berjalan. Workspace sebelumnya berhenti hanya di `agh-sys` uid_map EPERM tanpa skip. |
 | 5 (DNSCrypt) | `agh-dnscrypt` | `s5-dnscrypt` `e03c399f` WIP commit. Certificate/framing/packet/client/server added; Go↔Rust interop 4 UDP/TCP direction/construction combinations PASS, 17 unit tests + 98.348 short differential inputs PASS; fmt/clippy PASS. Parser fuzz PASS 600,40s/29.148.428 generated/0 beda (seed `1879181995`); aarch64 workspace check PASS 30,97s. Workspace test remains BLOCKED only at rootlesskit uid_map setup; independent review in progress. Cargo.lock direct-edge diff remains coordinator-owned. |
@@ -24,7 +24,7 @@ Branch `rust-rewrite`. Tidak ada push.
 
 ## Yang belum terbukti
 
-- `agh-bbolt`: commit `c837be3` menutup P2 direct-open fixture; W2 re-review PASS. Gob fuzz/gates dari `290a7cd1` plus targeted fix test pass. Siap merge; tes workspace di branch utama tetap perlu direkonsiliasi dengan rootlesskit blocker.
+- `agh-bbolt`: commit `c837be3` menutup P2 direct-open fixture; W2 re-review PASS; tergabung pada `98137bf`. Gob fuzz/gates dari `290a7cd1` plus targeted fix test pass. Tes workspace di branch utama masih pending sampai slot W2 bebas; rootlesskit uid_map tetap blocker yang tidak di-skip.
 - `agh-urlfilter`: implementation `36f6c944`, mapping `1e65f144`, regression `141ef665` bersih. Five exact partial DNS cases added; Go tests/vet pass. Final corpus fuzz 600s pending. Remaining web/API partials/exceptions need review; per-rule memory solo remains; workspace UID-map blocked without skip.
 - `agh-dnsproxy`: commit `856af40f` punya fuzz/gates PASS (15.865 scripts, 0 beda; workspace hanya uid_map block). Review P2 ditanggapi dengan focused tests untuk SOA TTL, CNAME chain, excluded AAAA, PTR local/global; focused Go parity lulus. W2 menjalankan gate/fuzz ulang dan commit; re-review lalu benchmark solo masih perlu.
 - Fuzz 600 s `agh-base` terbukti lulus dengan zero diff, 21 kasus tetap dan 29.987.400 acak (`seed 2026122601`). `agh-os` dan `agh-sys` 600s fuzz masih dalam antrean setelah `rust-rewrite` stabil.
