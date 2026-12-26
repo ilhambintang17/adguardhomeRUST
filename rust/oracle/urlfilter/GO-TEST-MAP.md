@@ -15,8 +15,8 @@ belongs to the coordinator's solo benchmark slot.
   Its fixed groups include rule parsing and modifiers, hosts records, client
   and GeoIP restrictions, badfilter, DNS types, public-suffix wildcards,
   rewrite parsing/selection/exceptions, regex syntax and Unicode, invalid
-  bytes, and list IDs. The final recorded run is 5,837 fixed inputs plus
-  3,625,536 generated inputs, seed `2026122601`, 0 differences in 600 s.
+  bytes, and list IDs. The final recorded run is 5,866 fixed inputs plus
+  3,752,928 generated inputs, seed `2026122601`, 0 differences in 600 s.
 - **M** — `rust/crates/agh-urlfilter/tests/matches.rs::hostname_rules_and_hosts_families`.
 - **A** — `rust/crates/agh-urlfilter/tests/matches.rs::network_allow_overrides_hosts`.
 - **W** — `rust/crates/agh-urlfilter/tests/matches.rs::shortcut_collisions_change_rewrite_order`.
@@ -102,8 +102,8 @@ called out in the row. Entries marked not applicable state their scope reason.
 | `TestParseCTags` | partial | O compares the exact `phone|pc|~printer`, `device_pc0123`, and invalid `pc|~phone|bad.` forms using parser results and DNS match outcomes. The Go test's internal sorted-set contents are not exposed by the Rust API. |
 | `TestNetworkRule_cTagRules` | mapped | O's ctag fixed groups cover selection, exclusion and badfilter interactions. |
 | `TestParseClients` | partial | O covers all eight exact Go inputs (single/multiple IPs, allow plus restriction, quoted Frank/Mary IDs, and mixed Kids/Mom/Dad IDs) through DNS match outcomes. Internal Go client-set contents have no Rust API counterpart. |
-| `TestParseClients_invalid` | mapped | O `Input::Rule` fixed cases include empty and malformed client values and compare parse errors. |
-| `TestNetworkRule_negatesBadfilter` | mapped | O's badfilter fixed matrices compare effective basic rule and all matched network rules. |
+| `TestParseClients_invalid` | mapped | O `Input::Rule` includes all four exact invalid inputs: empty, `''`, `~''`, and `~`; the Go and Rust parse errors are compared. |
+| `TestNetworkRule_negatesBadfilter` | mapped | O has 16 DNS-visible counterparts for the direct Go pairs and compares all matched rules and selected basic rules. DNS type restrictions stand in for web-only `image`, and negative domains stand in for positive source-domain restrictions because DNS requests have no source domain; ctag/client equality, order, and subnet normalization cases retain their distinctions. |
 | `TestCompareFold` | partial | The Go helper test covers ASCII fold/equality/order/length cases; the helper itself is not a Rust API. O compares observable ASCII and Unicode hostname/regex matching. |
 | `TestNewMatchingResult` | partial | DNS basic/badfilter selection is covered by O; document/source result fields are outside the DNS-only result type. |
 | `TestMatchingResult_GetCosmeticOption` | not applicable | Cosmetic result-option bit logic is outside this crate. |

@@ -481,6 +481,8 @@ fn fixed() -> Vec<Input> {
         "$client=",
         "$client=foo||bar",
         "$client=~'Mary\\'s\\, phone'|127.0.0.0/24",
+        "||client-empty-quoted.example^$client=''",
+        "||client-empty-restricted.example^$client=~''",
         "||example.org^$respgeo=AS123|US|~GB",
         "$respgeo=--|AS--",
         "$respgeo=ASnot-a-number",
@@ -1379,6 +1381,210 @@ fn fixed() -> Vec<Input> {
         "||ctag-invalid.example^$ctag=pc|~phone|bad.",
         &["ctag-invalid.example"],
     ));
+
+    // DNS-visible counterparts for all cases in
+    // rules/network_internal_test.go::TestNetworkRule_negatesBadfilter.
+    // DNS type restrictions stand in for web-only image requests, and
+    // negative domain restrictions stand in for positive source-domain
+    // restrictions, since DNS requests have no source domain.
+    let badfilter_cases = [
+        (
+            "||bf-success.example^$dnstype=A,domain=~excluded.example",
+            "||bf-success.example^$dnstype=A,domain=~excluded.example,badfilter",
+            query("bf-success.example", "", "", 0, 1, &[], &[], false),
+        ),
+        (
+            "||bf-dnstype-mismatch.example^$dnstype=A,domain=~excluded.example",
+            "||bf-dnstype-mismatch.example^$dnstype=AAAA,domain=~excluded.example,badfilter",
+            query("bf-dnstype-mismatch.example", "", "", 0, 1, &[], &[], false),
+        ),
+        (
+            "||bf-option-order.example^$dnstype=A,domain=~excluded.example",
+            "||bf-option-order.example^$dnstype=A,badfilter,domain=~excluded.example",
+            query("bf-option-order.example", "", "", 0, 1, &[], &[], false),
+        ),
+        (
+            "||bf-domain-subset.example^$dnstype=A,domain=~excluded.example|~other.example",
+            "||bf-domain-subset.example^$dnstype=A,domain=~excluded.example,badfilter",
+            query("bf-domain-subset.example", "", "", 0, 1, &[], &[], false),
+        ),
+        (
+            "@@||bf-whitelist-success.example^$dnstype=A",
+            "@@||bf-whitelist-success.example^$dnstype=A,badfilter",
+            query(
+                "bf-whitelist-success.example",
+                "",
+                "",
+                0,
+                1,
+                &[],
+                &[],
+                false,
+            ),
+        ),
+        (
+            "@@||bf-whitelist-mismatch.example^$dnstype=A",
+            "||bf-whitelist-mismatch.example^$dnstype=A,badfilter",
+            query(
+                "bf-whitelist-mismatch.example",
+                "",
+                "",
+                0,
+                1,
+                &[],
+                &[],
+                false,
+            ),
+        ),
+        (
+            "||bf-ctag-different.example^$ctag=phone",
+            "||bf-ctag-different.example^$ctag=pc,badfilter",
+            query(
+                "bf-ctag-different.example",
+                "",
+                "",
+                0,
+                0,
+                &["phone"],
+                &[],
+                false,
+            ),
+        ),
+        (
+            "||bf-ctag-order.example^$ctag=phone|pc",
+            "||bf-ctag-order.example^$ctag=pc|phone,badfilter",
+            query(
+                "bf-ctag-order.example",
+                "",
+                "",
+                0,
+                0,
+                &["phone"],
+                &[],
+                false,
+            ),
+        ),
+        (
+            "||bf-client-different.example^$client=127.0.0.1",
+            "||bf-client-different.example^$client=127.0.0.2,badfilter",
+            query(
+                "bf-client-different.example",
+                "127.0.0.1",
+                "",
+                0,
+                0,
+                &[],
+                &[],
+                false,
+            ),
+        ),
+        (
+            "||bf-client-same.example^$client=127.0.0.1",
+            "||bf-client-same.example^$client=127.0.0.1,badfilter",
+            query(
+                "bf-client-same.example",
+                "127.0.0.1",
+                "",
+                0,
+                0,
+                &[],
+                &[],
+                false,
+            ),
+        ),
+        (
+            "||bf-client-order.example^$client=::|127.0.0.1",
+            "||bf-client-order.example^$client=127.0.0.1|::,badfilter",
+            query(
+                "bf-client-order.example",
+                "127.0.0.1",
+                "",
+                0,
+                0,
+                &[],
+                &[],
+                false,
+            ),
+        ),
+        (
+            "||bf-client-subnet-order.example^$client=127.0.0.1/8|10.0.0.0/8",
+            "||bf-client-subnet-order.example^$client=10.0.0.0/8|127.0.0.1/8,badfilter",
+            query(
+                "bf-client-subnet-order.example",
+                "127.0.0.1",
+                "",
+                0,
+                0,
+                &[],
+                &[],
+                false,
+            ),
+        ),
+        (
+            "||bf-client-ipv6-normalized.example^$client=::",
+            "||bf-client-ipv6-normalized.example^$client=0:0000::0,badfilter",
+            query(
+                "bf-client-ipv6-normalized.example",
+                "::",
+                "",
+                0,
+                0,
+                &[],
+                &[],
+                false,
+            ),
+        ),
+        (
+            "||bf-client-ipv4-subnet-order.example^$client=127.0.0.1/24|127.0.0.1/16",
+            "||bf-client-ipv4-subnet-order.example^$client=127.0.0.1/16|127.0.0.1/24,badfilter",
+            query(
+                "bf-client-ipv4-subnet-order.example",
+                "127.0.0.1",
+                "",
+                0,
+                0,
+                &[],
+                &[],
+                false,
+            ),
+        ),
+        (
+            "||bf-client-mixed-subnet-order.example^$client=fe01::/16|127.0.0.1|1::/16",
+            "||bf-client-mixed-subnet-order.example^$client=127.0.0.1|1::/16|fe01::/16,badfilter",
+            query(
+                "bf-client-mixed-subnet-order.example",
+                "127.0.0.1",
+                "",
+                0,
+                0,
+                &[],
+                &[],
+                false,
+            ),
+        ),
+        (
+            "||bf-client-ipv6-prefix-length.example^$client=::/64",
+            "||bf-client-ipv6-prefix-length.example^$client=::/63,badfilter",
+            query(
+                "bf-client-ipv6-prefix-length.example",
+                "::1",
+                "",
+                0,
+                0,
+                &[],
+                &[],
+                false,
+            ),
+        ),
+    ];
+    cases.extend(
+        badfilter_cases
+            .into_iter()
+            .map(|(normal, badfilter, query)| Input::Match {
+                lists: vec![(1, format!("{normal}\n{badfilter}").into_bytes())],
+                queries: vec![query],
+            }),
+    );
     cases
 }
 

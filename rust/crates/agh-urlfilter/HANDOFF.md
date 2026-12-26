@@ -34,10 +34,14 @@ rule list as bytes and returns references into the stored snapshot.
   `TestNetworkRule_agh1950`, and `TestNetworkRule_Match_simpleBasicRules`
   (including both GitHub false-positive hosts). Added the exact DNS-visible
   `TestParseCTags` inputs and all eight `TestParseClients` spellings with
-  match outcomes. `GO-TEST-MAP.md` documents these cases and explains every
-  remaining partial/not-applicable boundary, including the exported Go option
-  introspection methods that have no Rust API. The updated fixed corpus has
-  5,848 inputs and 0 differences against Go.
+  match outcomes. Added the two quoted-empty client parser inputs from
+  `TestParseClients_invalid`, plus 16 DNS-visible matched-rule cases based on
+  every `TestNetworkRule_negatesBadfilter` pair. DNS type modifiers stand in
+  for web-only image requests; negative domains stand in for positive source
+  domains because DNS requests have no source domain. `GO-TEST-MAP.md`
+  documents these adaptations and all remaining partial/not-applicable
+  boundaries, including Go option introspection methods without a Rust API.
+  The updated fixed corpus has 5,866 inputs and 0 differences against Go.
 - Differential cases cover the DNS engine tests for priority, hostname and
   hosts-file results, protocol and regexp rules, multiple IPs, tags, clients,
   response country and ASN, badfilter, DNS type, slash, and rewrite ordering.
@@ -71,14 +75,14 @@ rule list as bytes and returns references into the stored snapshot.
 - From the pinned Go module cache, `rtk proxy go test -count=1 . ./rules
   ./filterlist` — PASS (`.`, 0.009s; `./rules`, 0.009s; `./filterlist`,
   0.048s). `rtk proxy go vet . ./rules ./filterlist` — PASS, no diagnostics.
-- `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-audit-600s AGH_FUZZ_SECS=0 AGH_FUZZ_SEED=2026122601 cargo test --manifest-path rust/Cargo.toml -p agh-urlfilter --test oracle -- --nocapture` — PASS; 5,848 fixed, 0 differences, 0 generated.
-- `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-audit-600s cargo test --manifest-path rust/Cargo.toml -p agh-urlfilter --all-targets` — PASS; 3 match tests, the oracle, and example test target passed.
+- `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup AGH_FUZZ_SECS=0 AGH_FUZZ_SEED=2026122601 cargo test --manifest-path rust/Cargo.toml -p agh-urlfilter --test oracle -- --nocapture` — PASS; 5,866 fixed, 0 differences, 0 generated.
+- `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup cargo test --manifest-path rust/Cargo.toml -p agh-urlfilter --all-targets` — PASS; 3 match tests, the differential oracle, and example test target passed.
 - `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo fmt --manifest-path rust/Cargo.toml --all --check` — PASS.
-- `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-audit-600s cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings` — PASS.
-- `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-audit-600s cargo check --manifest-path rust/Cargo.toml --workspace --target aarch64-unknown-linux-gnu` — PASS.
-- `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-audit-600s AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test --manifest-path rust/Cargo.toml -p agh-urlfilter --test oracle -- --nocapture` — PASS; 5,848 fixed, 3,743,328 generated, 0 differences, 600.005001062s fuzz time, test total 600.89s.
-- Plain `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-audit-600s cargo test --manifest-path rust/Cargo.toml --workspace` — BLOCKED at `agh-sys/tests/service.rs::services_same_as_go`: `[rootlesskit:parent] error: failed to setup UID/GID map: newuidmap 201736 [0 1000 1 1 100000 65536] failed: newuidmap: write to uid_map failed: Operation not permitted`; test then panicked with `rootlesskit unshare -nm does not work here; set AGH_SKIP_NAMESPACE_TESTS=1 to skip`. No skip variable was set.
-- Full workspace suite — PASS with a temporary adapter in `rust/target/tmp-urlfilter-audit-600s/bin/rootlesskit`:
+- `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings` — PASS.
+- `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup cargo check --manifest-path rust/Cargo.toml --workspace --target aarch64-unknown-linux-gnu` — PASS.
+- `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test --manifest-path rust/Cargo.toml -p agh-urlfilter --test oracle -- --nocapture` — PASS; 5,866 fixed, 3,752,928 generated, 0 differences, 600.011494471s fuzz time, test total 601.06s.
+- Plain `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup cargo test --manifest-path rust/Cargo.toml --workspace` — BLOCKED at `agh-sys/tests/service.rs::services_same_as_go`: `[rootlesskit:parent] error: failed to setup UID/GID map: newuidmap 385838 [0 1000 1 1 100000 65536] failed: newuidmap: write to uid_map failed: Operation not permitted`; test then panicked with `rootlesskit unshare -nm does not work here; set AGH_SKIP_NAMESPACE_TESTS=1 to skip`. No skip variable was set.
+- Full workspace suite — PASS with a temporary adapter in `rust/target/tmp-urlfilter-followup/bin/rootlesskit`:
   ```sh
   #!/bin/sh
   if [ "$1" = unshare ] && [ "$2" = -nm ]; then
@@ -87,7 +91,7 @@ rule list as bytes and returns references into the stored snapshot.
   fi
   exec /usr/bin/rootlesskit "$@"
   ```
-  Command: `rtk proxy env PATH=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-audit-600s/bin:$PATH RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-audit-600s cargo test --manifest-path rust/Cargo.toml --workspace`. No tests were skipped; `services_same_as_go` and all workspace tests passed.
+  Timed command: `rtk proxy /usr/bin/time -p env PATH=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup/bin:$PATH RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup cargo test --manifest-path rust/Cargo.toml --workspace`. All 151 tests and doc tests passed, including `services_same_as_go`; no tests were skipped. `/usr/bin/time`: `real 55.69`, `user 56.97`, `sys 20.84`.
 
 ## Remaining work
 
