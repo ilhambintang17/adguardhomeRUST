@@ -12,13 +12,13 @@ Keputusan: `DECISIONS.md`. Istilah: `GLOSSARY.md`. Fitur: `FEATURES.md`. Posisi 
 | 3 | Proxy DNS dasar | `agh-dnsproxy` | `s3-dnsproxy` `856af40f` + WIP. Focused Go parity menambah SOA TTL, CNAME chain, excluded AAAA, PTR local/global cases dan lulus. fmt/clippy/all-target/fuzz 600s dan re-review sedang berjalan; workspace sebelumnya UID-map block; benchmark masih terbuka. |
 | M1 | Irisan tipis dan benchmark | `agh-slice` | terbuka |
 | 3b | Penyimpanan bbolt (prasyarat Scope 4) | `agh-bbolt` | `s-bbolt` `c837be3` WIP. P2 direct-open fixture diperbaiki; targeted test lulus. Gob fuzz 600,30s/14.016.855/0 beda, page-size, Go common/freelist, fmt/clippy/workspace/aarch64 dilaporkan lulus. Re-review independen/merge wajib. |
-| 4 | Config | `agh-config`, `agh-net`, `agh-user` | Oracle migrasi+bootstrap+session+tls `prep-config` `63d3d6d6` (siap), port menunggu M1 dan `agh-bbolt`. |
+| 4 | Config | `agh-config`, `agh-net`, `agh-user` | Oracle `prep-config` `63d3d6d6` + audit `caa086ca`: 7 Go packages tests + vet PASS; residual API cases listed in oracle HANDOFF. Rust port menunggu M1 dan `agh-bbolt`. |
 | 5 | DNS terenkripsi | `agh-dnsproxy`, `agh-dnscrypt` | `s5-dnscrypt` `6a109702` + WIP: certificate/framing/packet/client/server; Go↔Rust interop 4 UDP/TCP client/server combinations pass; parser short run 93.404/0. Fuzz 600s, full Go test audit, gate/review masih terbuka. |
 | 6 | DHCP | `agh-dhcp` | Oracle `prep-dhcp` `9e36a917`: frame v4/v6, route, config validation dan pemetaan tes Go; 660 tes/3 paket + vet lulus. Port Rust, parity, dan veth namespace masih terbuka; implementasi menunggu config. |
-| 7 | Filtering | `agh-filtering` | Oracle `prep-runtime` `a8d63bbf` siap (`go test` lolos); implementasi Rust menunggu M1 & config. |
-| 8 | Klien | `agh-client` | Oracle `prep-runtime` `a8d63bbf` siap; implementasi Rust terbuka. |
-| 9 | Log dan statistik | `agh-querylog`, `agh-stats` | Oracle `prep-runtime` `a8d63bbf` siap; implementasi Rust terbuka. |
-| 10 | Pipeline DNS | `agh-dnsforward` | Oracle `prep-runtime` `a8d63bbf` siap; implementasi Rust terbuka. |
+| 7 | Filtering | `agh-filtering` | Oracle `prep-runtime` `a8d63bbf` + audit `4b92f01c`: 11 Go packages tests + vet PASS; residual cases listed in HANDOFF. Rust implementation menunggu M1/config. |
+| 8 | Klien | `agh-client` | Oracle/runtime Go audit PASS; client parity cases, Rust implementation terbuka. |
+| 9 | Log dan statistik | `agh-querylog`, `agh-stats` | Oracle/runtime Go audit PASS; querylog/stats parity cases, Rust implementation terbuka. |
+| 10 | Pipeline DNS | `agh-dnsforward` | Oracle/runtime Go audit PASS; full nine-stage parity tests, Rust implementation terbuka. |
 | 11 | Sistem | `agh-sys` | selesai 2026-12-26: direview, temuan diperbaiki, sudah di `rust-rewrite`; fuzz 600 s belum diulang sesudah ubahan `run` |
 | 12 | Web dan API | `agh-home` | terbuka |
 | 13 | Integrasi | semua | terbuka |

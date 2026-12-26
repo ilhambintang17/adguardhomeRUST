@@ -42,8 +42,8 @@ Snapshot ini diverifikasi pada repo saat prompt dibuat. Periksa ulang sebelum be
 | `.worktrees/s2-urlfilter` | `s2-urlfilter` / `36f6c944` + map `1e65f144` + exact cases `141ef665` | Five exact DNS partial cases added after last 600s fuzz; Go tests/vet pass. Final corpus fuzz 600s queued after DNSCrypt/DNSProxy idle; prior crate gates PASS except workspace uid_map. Review found no source mismatch; web/API exceptions and per-rule memory still need closure. |
 | `.worktrees/s3-dnsproxy` | `s3-dnsproxy` / `856af40f` | Fuzz/gates lulus kecuali workspace uid_map. Review P2 meminta fixed tests DNS64 SOA TTL/CNAME/excluded AAAA/PTR stripping dan fuzz ulang 600s; W2 sedang menutup temuan. |
 | `.worktrees/s5-dnscrypt` | `s5-dnscrypt` / `6a109702` + WIP | Certificate/framing/packet/client/server first pass; TXT escape regression fixed. Go↔Rust client/server interop passes 4 UDP/TCP combinations; short parser run 93.404/0. Go audit, 600s fuzz, gates/review pending. |
-| `.worktrees/prep-config` | `prep-config` / `63d3d6d6` | Persiapan Go disebut lolos untuk bootstrap, sessions.db, TLS reload, dan migrasi langsung v1..v34 → 35. Verifikasi ulang output sebelum merge. |
-| `.worktrees/prep-runtime` | `prep-runtime` / `a8d63bbf` | Oracle Go + `rust/spec/runtime.md` untuk filtering/client/querylog/stats/dnsforward; go test 4 suite dan vet dilaporkan lolos. Verifikasi sebelum merge. |
+| `.worktrees/prep-config` | `prep-config` / `caa086ca` | Go `test -count=1` passed 7 packages + vet 0 diagnostics; HANDOFF maps tests/oracle/spec and lists uncovered config helper cases. No Rust parity. |
+| `.worktrees/prep-runtime` | `prep-runtime` / `4b92f01c` | Go `test -count=1` passed 11 packages + vet 0 diagnostics; HANDOFF maps oracle operations and lists unrepresented cases/fuzz/bench/platform tests. No Rust parity. |
 | `.worktrees/prep-dhcp` | `prep-dhcp` / `9e36a917` | Oracle Go frame v4/v6, routes, config/legacy validation dan `GO-TEST-MAP.md` lengkap; `go test` 660 passed/3 packages + vet lulus. Rust parity dan veth namespace masih scope implementasi/bukti berikutnya. |
 | `.worktrees/harness` | `harness` / `143119c0` | `go test ./rust/oracle/dnsdiff` compile-only, tanpa test cases. Upstream Go `internal/fastip` 4 tests lulus dengan ping port tinggi dinamis; aplikasi meng-hardcode TCP probe 80/443, jadi probe integrasi positif multi-kandidat BLOCKED oleh aturan larangan port <1024. Jangan mencoba bind/akses port tersebut. |
 
@@ -71,7 +71,7 @@ Setelah penulis membekukan commit dan melapor, rotasikan tiga slot, jangan menam
 - Reviewer harus subagent berbeda dari penulis crate, read-only, dan memeriksa Go, Rust, tes, batas error, serta hasil fuzz. Agen A/B/C dapat saling meninjau crate yang bukan mereka tulis.
 - Review gelombang 1 yang wajib: bbolt, urlfilter, dnsproxy, DNSCrypt. Jadwalkan segera setelah penulis masing-masing selesai; tutup semua temuan sebelum merge.
 - Slot bebas berikutnya mulai `s5-dnscrypt` setelah salah satu pekerjaan awal siap dibekukan; penulisnya A/B/C yang bukan reviewer crate tersebut. Slot ringan mengerjakan `prep-dhcp` dan audit `harness` (oracle Go, tanpa build Rust berat).
-- `prep-config` dan `prep-runtime` dapat ditinjau/diintegrasikan setelah gelombang awal. Koordinator boleh mengerjakan integrasi dan spesifikasi, tetapi jangan mengedit crate yang sedang menjadi milik penulis.
+- `prep-config` dan `prep-runtime` Go audit sudah terverifikasi (`caa086ca`/`4b92f01c`), tetapi mappings list residual cases; review dan integrasi setelah wave1. Koordinator menangani integrasi, tanpa mengedit crate milik penulis.
 - Untuk scope berikutnya, terus rotasikan 3 subagent mengikuti dependensi di bagian 5. Satu agen dapat berganti tugas hanya sesudah commit dan handoff tugas sebelumnya. Tidak ada self-review.
 
 ### Brief wajib untuk setiap subagent
@@ -116,7 +116,7 @@ Sertakan semua butir berikut pada setiap tugas:
 
 - `prep-dhcp`: oracle matrix dan spec sudah commit `9e36a917`; verifikasi independen sebelum merge. Scope Rust `agh-dhcp` masih perlu port/parity dan smoke test DHCP v4/v6 veth memakai `rootlesskit unshare -nm` saat namespace bisa berjalan.
 - `harness`: Go package tidak punya test functions; catat hasil compile dan uji upstream fastip high-port. Pertahankan skenario Go-Go satu-kandidat. Jangan mencoba positive probe yang mengakses port 80/443 karena prompt §7 melarang port <1024; tandai integration probe BLOCKED dan jangan ubah rekaman agar hasil cocok.
-- Verifikasi ulang `prep-config` dan `prep-runtime` sebelum merge. Jalankan Go test/vet dan catat output.
+- Config/runtime Go tests + vet sudah dijalankan dan dicatat pada branch audit commits. Sebelum merge, review residual mappings dan pastikan Rust parity work later closes every in-scope row.
 
 Merge hanya sesudah review bersih, urutan: **bbolt → urlfilter → dnsproxy → DNSCrypt → prep-config/prep-runtime/prep-dhcp/harness**. Sesudah setiap merge, periksa konflik, jalankan `cargo test --workspace`, lalu gate integrasi sebelum merge selanjutnya. Perbarui HANDOFF/MAP/FEATURES/REPORT dengan keadaan dan bukti nyata.
 
