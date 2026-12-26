@@ -1,0 +1,5 @@
+# Fixed cases: the operation and its arguments, see common/mod.rs.
+version
+show 
+show LoadState=loaded%0AActiveState=active%0A
+show not_a_key_value_line%0A

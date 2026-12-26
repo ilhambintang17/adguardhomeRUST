@@ -26,3 +26,11 @@
 | golibs `hostsfile.DefaultStorage.Add` | Record tanpa nama tetap membuat entri kosong untuk alamatnya, sehingga ikut terlihat di `RangeNames` dan `Equal` | `agh_base::hostsfile::DefaultStorage::add` |
 | golibs `netutil.PreferIPv4`, `PreferIPv6` | Dari dua alamat tidak sah, yang pertama selalu dianggap lebih besar, jadi ini bukan urutan total | `agh_base::netutil::prefer_ipv4` |
 | `strconv.ParseFloat` | Eksponen desimal berhenti dihitung di 10000, sehingga angka dengan mantisa sangat panjang bernilai salah (`0.` + 100000 nol + `1e100001` menjadi 0) | `agh_base::strconv::parse_float` |
+| `ossvc.manager.restart`, `start`, `stop` | Di System V, kalau perintah gagal tetapi skrip init.d berhasil, error pertama tetap dikembalikan | `agh_sys::ossvc::Manager` |
+| `ossvc` skrip System V, OpenWrt, rcS, procd | Argumen masuk `cmd="..."` di antara kutip yang saling menutup: `$()` dan backtick di argumen dijalankan shell sebagai root, dan argumen berspasi dijalankan sebagai perintah lain | `agh_sys::ossvc` |
+| `ossvc` skrip System V, rcS | Direktori kerja masuk `cd '...'` tanpa escape: kutip tunggal di namanya keluar dari kutip dan sisanya dijalankan sebagai root | `agh_sys::ossvc` |
+| `ossvc` skrip System V, OpenWrt, rcS, upstart | Path binary tidak di-escape: path berspasi terpecah saat `$cmd` atau `exec` dijalankan | `agh_sys::ossvc` |
+| `kardianos/service` skrip OpenRC | `command=` memakai `\x20` untuk spasi, yang di shell menjadi teks `x20`, sehingga path berspasi salah. Argumen masuk `command_args="..."` tanpa escape, jadi `$()` dan backtick dijalankan | `agh_sys::ossvc` |
+| `ossvc.manager.reload` | Berkas PID rusak tidak ditolak: kernel memakai 32 bit bawah, jadi `4294967295` menjadi `-1` (`SIGHUP` ke semua proses) dan `4294967296` menjadi `0` (grup proses sendiri). Angka negatif selain `-1` mengirim ke grup proses | `agh_sys::ossvc::Manager::reload` |
+| `permcheck` `Migrate` | `chmod` mengikuti symlink, sehingga link di direktori data mengubah izin berkas tujuannya | `agh_sys::permcheck` |
+| `kardianos/service` `run` | stderr di-pipe tetapi tidak dibaca: perintah yang menulis lebih dari isi buffer pipe ke stderr macet selamanya | `agh_sys::ossvc::HostRunner` |
