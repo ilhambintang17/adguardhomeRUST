@@ -38,8 +38,8 @@ Snapshot ini diverifikasi pada repo saat prompt dibuat. Periksa ulang sebelum be
 
 | Worktree | Branch / commit | Status dan langkah berikut |
 |---|---|---|
-| `.worktrees/s-bbolt` | `s-bbolt` / `c837be3` (after `290a7cd1`) | P2 fixed: `real_stats_db` keeps direct open of original fixture plus four repage sizes; targeted test PASS (5 original units + 5 each page size). Gob fuzz/gates on base commit PASS per worktree; reviewer recheck of fix and merge pending. |
-| `.worktrees/s2-urlfilter` | `s2-urlfilter` / `36f6c944` + map `1e65f144` + exact cases `141ef665` | Five exact DNS partial cases added after last 600s fuzz; Go tests/vet pass. Final corpus fuzz 600s queued after DNSCrypt/DNSProxy idle; prior crate gates PASS except workspace uid_map. Review found no source mismatch; web/API exceptions and per-rule memory still need closure. |
+| `.worktrees/s-bbolt` | `s-bbolt` / `c837be3` (after `290a7cd1`) | P2 fixed: direct-open original fixture plus four repage sizes; targeted PASS (5 original units + 5 each size). W2 re-review PASS. Merge and main workspace recheck pending. |
+| `.worktrees/s2-urlfilter` | `s2-urlfilter` / `36f6c944` + `1e65f144`, `141ef665`, `03b80c71` | Five exact DNS partial cases added after last 600s fuzz; Go tests/vet pass with exact output recorded. Final corpus fuzz 600s queued after DNSCrypt/DNSProxy idle; prior crate gates PASS except workspace uid_map. Web/API exceptions and per-rule memory still need closure. |
 | `.worktrees/s3-dnsproxy` | `s3-dnsproxy` / `856af40f` | Fuzz/gates lulus kecuali workspace uid_map. Review P2 meminta fixed tests DNS64 SOA TTL/CNAME/excluded AAAA/PTR stripping dan fuzz ulang 600s; W2 sedang menutup temuan. |
 | `.worktrees/s5-dnscrypt` | `s5-dnscrypt` / `6a109702` + WIP | Certificate/framing/packet/client/server first pass; TXT escape regression fixed. Go↔Rust client/server interop passes 4 UDP/TCP combinations; short parser run 93.404/0. Go audit, 600s fuzz, gates/review pending. |
 | `.worktrees/prep-config` | `prep-config` / `caa086ca` | Go `test -count=1` passed 7 packages + vet 0 diagnostics; HANDOFF maps tests/oracle/spec and lists uncovered config helper cases. No Rust parity. |
