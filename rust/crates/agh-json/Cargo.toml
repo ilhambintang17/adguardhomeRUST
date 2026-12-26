@@ -11,4 +11,4 @@ workspace = true
 
 [dependencies]
 agh-base.workspace = true
-jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+jiff.workspace = true

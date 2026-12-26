@@ -1,6 +1,5 @@
 //! Conversion of checked JSON text to typed values.
 
-use std::any::Any;
 use std::borrow::Cow;
 
 use crate::error::Error;
@@ -113,16 +112,6 @@ pub struct Reader<'a> {
     path: Vec<Step<'a>>,
     root: &'static str,
     err: Option<Error>,
-    leftovers: Vec<Leftover>,
-}
-
-/// Elements that a shorter array has cut off a slice, in reverse order.
-///
-/// Go only lowers the length of the slice.  When the same object repeats the
-/// member once more, the new elements are merged into the old ones.
-struct Leftover {
-    addr: usize,
-    elems: Box<dyn Any>,
 }
 
 /// Decodes the valid JSON text `src` into `v`.
@@ -133,7 +122,6 @@ pub(crate) fn decode_valid<T: Decode>(src: &[u8], v: &mut T) -> Result<(), Error
         path: Vec::new(),
         root: T::name(),
         err: None,
-        leftovers: Vec::new(),
     };
     v.decode(&mut r);
 
@@ -434,37 +422,5 @@ impl<'a> Reader<'a> {
             *v = Vec::new();
         }
         *len = n;
-    }
-
-    /// Reads an array into `slice`.  The next value must be an array.
-    pub(crate) fn slice<T: Decode + Default + 'static>(&mut self, slice: &mut Vec<T>) {
-        let addr = std::ptr::from_ref(slice).addr();
-        let mut spare: Vec<T> = Vec::new();
-        if let Some(i) = self.leftovers.iter().position(|l| l.addr == addr) {
-            // An empty slice has a new backing array.
-            let old = self.leftovers.swap_remove(i).elems.downcast();
-            spare = old.map_or_else(|_| Vec::new(), |old| *old);
-            spare.truncate(if slice.is_empty() { 0 } else { spare.len() });
-        }
-
-        let mut len = 0;
-        self.elements(|r, i| {
-            if i == slice.len() {
-                slice.push(spare.pop().unwrap_or_default());
-            }
-            slice[i].decode(r);
-            len = i + 1;
-        });
-
-        if len > 0 && len < slice.len() {
-            spare.extend(slice.drain(len..).rev());
-        }
-        slice.truncate(len);
-        if len > 0 && !spare.is_empty() {
-            self.leftovers.push(Leftover {
-                addr,
-                elems: Box::new(spare),
-            });
-        }
     }
 }

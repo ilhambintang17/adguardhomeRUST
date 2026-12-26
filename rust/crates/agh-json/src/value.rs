@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::encode::{self, Encode, OmitEmpty};
 use crate::error::Error;
+use crate::nilable::GoSlice;
 use crate::reader::{Decode, GoType, Kind, Reader};
 
 /// Any JSON value, which is `any` in Go.
@@ -37,7 +38,7 @@ impl Decode for Value {
             Kind::Bool => Self::Bool(decoded(r)),
             Kind::Number => Self::Number(decoded(r)),
             Kind::String => Self::String(decoded(r)),
-            Kind::Array => Self::Array(decoded(r)),
+            Kind::Array => Self::Array(decoded::<GoSlice<Self>>(r).into_vec().unwrap_or_default()),
             Kind::Object => Self::Object(decoded(r)),
         };
     }

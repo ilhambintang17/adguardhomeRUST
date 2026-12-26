@@ -16,6 +16,9 @@ Finished; ready for review and merge.
 - `AGH_FUZZ_SECS=600 cargo test -p agh-json --test oracle -- --nocapture`: 4/4 passed; `fixed` 7,003 cases, `random_encode` 20,047,000 cases, `random_decode` 6,026,000 cases, 0 differences.
 - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo check --target aarch64-unknown-linux-gnu`: passed.
 
+## For later scopes
+- dhcpd (`dataLeases`) and updater (the map of its version data): an independent review flagged them (finding 5). No code is needed in `agh-json`; check their decoding when those packages are ported.
+
 ## Untested
 - `tests/schedule.rs` has no timed fuzz; it runs fixed and seeded inputs only.
 - On aarch64 only compilation is checked.
@@ -26,6 +29,7 @@ Finished; ready for review and merge.
     AGH_FUZZ_SECS=600 cargo test -p agh-json --test oracle -- --nocapture
 
 ## Findings
-- `EST5EDT` is absent from `/usr/share/zoneinfo` on this host: Go falls back to `$GOROOT/lib/time/zoneinfo.zip` (historical LMT/1940 transitions) while Rust uses `jiff`'s bundled database; timestamps from 2007+ match Go, pre-2007 differ when `/usr/share/zoneinfo/EST5EDT` is missing.
+- `build.rs` decodes `$GOROOT/src/time/tzdata/zzipdata.go`, which is what `time/tzdata` puts into the Go program (408 KB; `jiff`'s 207 KB database is no longer linked). On this host it differs from `lib/time/zoneinfo.zip` in the zip headers. Building needs Go, or `GOROOT`.
+- `Vec<T>` has no `Decode` impl: decode JSON arrays into `GoSlice<T>`, which keeps Go's spare capacity when the outer slice grows.
 - Go `time.LoadLocation` (`zoneinfo.go:687`) shadows `err` inside `if z, err := LoadLocationFromTZData(...)`, unlike `loadLocation` (`zoneinfo_read.go:535`).
 - Go 1.27 `UnmarshalTypeError.Error()` prints `"Go struct field "` whenever the last segment of `Field` is non-numeric (`PP.Ts.2.Y` -> `"Go struct field PP.Ts.2.Y"`), and omits `"Go struct field "` when the last segment is numeric (`".2"` at top-level slice).

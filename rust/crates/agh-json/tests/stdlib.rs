@@ -319,6 +319,10 @@ fn test_unmarshal_type_error_and_syntax() {
     let mut s = String::new();
     let err = unmarshal(br#"{"user": "name"}"#, &mut s).unwrap_err();
     assert!(matches!(err, Error::Type(_)));
+    assert_eq!(
+        err.to_string(),
+        "json: cannot unmarshal object into Go value of type string"
+    );
 
     for (input, want) in [
         (b"".as_slice(), "unexpected end of JSON input"),
@@ -364,7 +368,12 @@ fn test_unmarshal_max_depth() {
         let mut dst: isize = 0;
         let res = unmarshal(arr.as_bytes(), &mut dst);
         if should_ok {
-            assert!(matches!(res, Err(Error::Type(_))));
+            let err = res.unwrap_err();
+            assert!(matches!(err, Error::Type(_)));
+            assert_eq!(
+                err.to_string(),
+                "json: cannot unmarshal object into Go value of type int"
+            );
         } else {
             assert_eq!(res.unwrap_err().to_string(), "exceeded max depth");
         }
@@ -372,7 +381,12 @@ fn test_unmarshal_max_depth() {
         let obj = format!("{}{}{}", "{\"a\":", "{\"a\":".repeat(n), "0") + &"}".repeat(n + 1);
         let res = unmarshal(obj.as_bytes(), &mut dst);
         if should_ok {
-            assert!(matches!(res, Err(Error::Type(_))));
+            let err = res.unwrap_err();
+            assert!(matches!(err, Error::Type(_)));
+            assert_eq!(
+                err.to_string(),
+                "json: cannot unmarshal object into Go value of type int"
+            );
         } else {
             assert_eq!(res.unwrap_err().to_string(), "exceeded max depth");
         }
@@ -433,15 +447,33 @@ fn test_prefilled_and_slice_spare_capacity() {
     let mut strs = GoSlice::from(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]);
     unmarshal(br#"["x"]"#, &mut strs).unwrap();
     assert_eq!(&*strs, &["x"]);
-    assert!(unmarshal(b"[1, 2, 3]", &mut strs).is_err());
+    assert_eq!(
+        unmarshal(b"[1, 2, 3]", &mut strs).unwrap_err().to_string(),
+        "json: cannot unmarshal number into .0 of type string"
+    );
     assert_eq!(&*strs, &["x", "b", "c"]);
 
     // Empty JSON array discards spare capacity.
     unmarshal(b"[]", &mut strs).unwrap();
     assert!(!strs.is_nil());
     assert!(strs.is_empty());
-    assert!(unmarshal(b"[1, 2]", &mut strs).is_err());
+    assert_eq!(
+        unmarshal(b"[1, 2]", &mut strs).unwrap_err().to_string(),
+        "json: cannot unmarshal number into .0 of type string"
+    );
     assert_eq!(&*strs, &["", ""]);
+}
+
+#[test]
+fn test_nested_spare_capacity_survives_growth() {
+    let mut v: GoSlice<GoSlice<String>> = GoSlice::NIL;
+    unmarshal(br#"[["a","b"]]"#, &mut v).unwrap();
+    unmarshal(br#"[["x"]]"#, &mut v).unwrap();
+    // The outer slice moves to a larger buffer.
+    let grow = b"[[null],[null],[null],[null],[null],[null],[null],[null],[null]]";
+    unmarshal(grow, &mut v).unwrap();
+    unmarshal(b"[[null,null]]", &mut v).unwrap();
+    assert_eq!(marshal(&v).unwrap(), br#"[["x","b"]]"#);
 }
 
 #[test]

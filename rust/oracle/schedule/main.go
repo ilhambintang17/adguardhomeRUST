@@ -4,13 +4,23 @@
 package main
 
 import (
+	"archive/zip"
 	"bufio"
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/aghalg"
@@ -105,6 +115,28 @@ func handle(req *request) (any, error) {
 		}
 
 		return locResponse(loc, req.Unix), nil
+	case "tzdata":
+		return []byte(tzdata()), nil
+	case "tzdata_names":
+		names := []string{}
+		for _, f := range tzdataZip().File {
+			names = append(names, f.Name)
+		}
+
+		return names, nil
+	case "load_embedded":
+		data, err := fs.ReadFile(tzdataZip(), req.Name)
+		if err != nil {
+			return nil, err
+		}
+		loc, err := time.LoadLocationFromTZData(req.Name, data)
+		if err != nil {
+			return nil, err
+		}
+
+		return locResponse(loc, req.Unix), nil
+	case "errno":
+		return syscall.Errno(req.Unix[0]).Error(), nil
 	case "local":
 		return locResponse(time.Local, req.Unix), nil
 	case "weekly_config":
@@ -146,6 +178,40 @@ func handle(req *request) (any, error) {
 		panic(fmt.Errorf("bad op %q", req.Op))
 	}
 }
+
+// tzdata returns the database that package time/tzdata puts into a program.
+var tzdata = sync.OnceValue(func() string {
+	path := filepath.Join(build.Default.GOROOT, "src/time/tzdata/zzipdata.go")
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		panic(err)
+	}
+
+	spec := file.Decls[0].(*ast.GenDecl).Specs[0].(*ast.ValueSpec)
+	var data strings.Builder
+	ast.Inspect(spec.Values[0], func(n ast.Node) bool {
+		if lit, ok := n.(*ast.BasicLit); ok {
+			part, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				panic(err)
+			}
+			data.WriteString(part)
+		}
+
+		return true
+	})
+
+	return data.String()
+})
+
+var tzdataZip = sync.OnceValue(func() *zip.Reader {
+	r, err := zip.NewReader(strings.NewReader(tzdata()), int64(len(tzdata())))
+	if err != nil {
+		panic(err)
+	}
+
+	return r
+})
 
 func locResponse(loc *time.Location, unix []int64) any {
 	points := make([]locPoint, 0, len(unix))

@@ -19,10 +19,10 @@ import (
 
 	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/dhcpd"
 	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/dnsforward"
+	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/extra"
 	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/filtering"
 	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/home"
 	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/querylog"
-	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/extra"
 	"github.com/AdguardTeam/AdGuardHome/rust/oracle/json/stats"
 )
 

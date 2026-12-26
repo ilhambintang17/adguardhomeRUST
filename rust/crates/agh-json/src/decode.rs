@@ -108,26 +108,6 @@ impl<T: Decode + Default> Decode for Option<T> {
     }
 }
 
-impl<T: GoType> GoType for Vec<T> {
-    fn write_type(out: &mut String) {
-        out.push_str("[]");
-        T::write_type(out);
-    }
-}
-
-impl<T: Decode + Default + 'static> Decode for Vec<T> {
-    fn decode(&mut self, r: &mut Reader<'_>) {
-        match r.kind() {
-            Kind::Null => {
-                r.raw();
-                self.clear();
-            }
-            Kind::Array => r.slice(self),
-            _ => r.mismatch::<Self>(),
-        }
-    }
-}
-
 impl<V: GoType> GoType for BTreeMap<String, V> {
     fn write_type(out: &mut String) {
         out.push_str("map[string]");

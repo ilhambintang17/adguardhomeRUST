@@ -179,14 +179,6 @@ impl<C> Nilable<C> {
     }
 }
 
-impl<T> Deref for Nilable<Vec<T>> {
-    type Target = [T];
-
-    fn deref(&self) -> &[T] {
-        self.0.as_deref().unwrap_or_default()
-    }
-}
-
 impl<C> From<C> for Nilable<C> {
     fn from(c: C) -> Self {
         Self(Some(c))
@@ -203,10 +195,6 @@ impl<C: GoType> GoType for Nilable<C> {
 pub trait Container: Decode + Default {
     /// Kind of the JSON value that makes the container.
     const KIND: Kind;
-}
-
-impl<T: Decode + Default + 'static> Container for Vec<T> {
-    const KIND: Kind = Kind::Array;
 }
 
 impl<V: Decode + Default> Container for BTreeMap<String, V> {

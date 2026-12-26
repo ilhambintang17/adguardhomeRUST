@@ -11,7 +11,7 @@ use agh_base::duration::Duration;
 use agh_json::collections::{SortedMap, UniqChecker, coalesce_slice};
 use agh_json::location::Location;
 use agh_json::schedule::{DayRange, Weekly};
-use agh_json::{Base64, GoSlice, NullBool, json_struct, marshal, unmarshal};
+use agh_json::{Base64, GoSlice, NullBool, Value, json_struct, marshal, unmarshal};
 use jiff::Timestamp;
 
 mod common;
@@ -315,11 +315,94 @@ fn location_load_and_errors() {
 
     check_locations(&mut oracle, &names, &unix);
 
-    // Without /usr/share/zoneinfo/EST5EDT on the host, Go falls back to
-    // $GOROOT/lib/time/zoneinfo.zip (historical LMT/1940 rules) while Rust uses
-    // jiff's bundled database; modern timestamps (2007+) match.
-    let modern_unix: Vec<_> = unix.into_iter().filter(|&u| u >= 1_200_000_000).collect();
-    check_locations(&mut oracle, &["EST5EDT".to_owned()], &modern_unix);
+    // Hosts without this file use the database in the program.
+    check_locations(&mut oracle, &["EST5EDT".to_owned()], &unix);
+}
+
+#[test]
+fn location_embedded_matches_go() {
+    let mut oracle = Oracle::start("schedule", &[]);
+
+    // The database in the program is the one that the Go program has inside.
+    let req = SchedReq {
+        op: "tzdata",
+        ..SchedReq::default()
+    };
+    compare(
+        &mut oracle,
+        &[req],
+        |r| marshal(r).unwrap(),
+        |_| ok_json(Base64(Location::embedded_database().to_vec())),
+        |_| "the database".to_owned(),
+    );
+
+    let answer = oracle
+        .ask(&[br#"{"op":"tzdata_names"}"#.to_vec()])
+        .remove(0);
+    let mut names = Value::Null;
+    agh_json::unmarshal(&answer, &mut names).unwrap();
+    let Value::Object(names) = names else {
+        panic!("bad answer");
+    };
+    let Some(Value::Array(names)) = names.get("ok") else {
+        panic!("bad answer");
+    };
+    assert!(names.len() > 500);
+
+    // Every 37 days and 7 hours from 1900 to 2100, and a time when some
+    // releases of the database differ.
+    let mut unix = sample_unix_points();
+    unix.extend((-2_208_988_800..4_102_444_800).step_by(37 * 86_400 + 7 * 3_600));
+    unix.push(1_793_663_308);
+    let reqs: Vec<_> = names
+        .iter()
+        .map(|name| {
+            let Value::String(name) = name else {
+                panic!("bad name");
+            };
+
+            SchedReq {
+                op: "load_embedded",
+                name: name.clone(),
+                unix: unix.clone(),
+                ..SchedReq::default()
+            }
+        })
+        .collect();
+    for reqs in reqs.chunks(50) {
+        compare(
+            &mut oracle,
+            reqs,
+            |r| marshal(r).unwrap(),
+            |r| location_answer(&Location::load_embedded(&r.name).unwrap(), &r.unix),
+            |r| format!("load_embedded {:?}", r.name),
+        );
+    }
+    assert!(Location::load_embedded("europe/rome").is_none());
+}
+
+#[test]
+fn location_errno_texts() {
+    let mut oracle = Oracle::start("schedule", &[]);
+    let reqs: Vec<_> = (1..=133)
+        .map(|n| SchedReq {
+            op: "errno",
+            unix: vec![n],
+            ..SchedReq::default()
+        })
+        .collect();
+
+    compare(
+        &mut oracle,
+        &reqs,
+        |r| marshal(r).unwrap(),
+        |r| {
+            let err = std::io::Error::from_raw_os_error(i32::try_from(r.unix[0]).unwrap());
+
+            ok_json(Location::errno_text(&err))
+        },
+        |r| format!("errno {}", r.unix[0]),
+    );
 }
 
 #[test]
@@ -352,6 +435,11 @@ fn location_local_tz_env() {
                 "Europe/Brussels".to_owned(),
                 "America/New_York".to_owned(),
                 "Missing/Zone".to_owned(),
+                "Custom/Loop".to_owned(),
+                "Custom/Huge".to_owned(),
+                "Custom/Compressed".to_owned(),
+                "Nope/Zone".to_owned(),
+                "Cuba".to_owned(),
                 "../escape".to_owned(),
             ];
             check_locations(&mut oracle, &names, &unix);
@@ -397,6 +485,48 @@ fn location_local_tz_env() {
     }
 }
 
+/// Makes a zip file of files with their compression methods.
+fn zip(files: &[(&str, &[u8], u16)]) -> Vec<u8> {
+    let len = |n: usize| u32::try_from(n).unwrap().to_le_bytes();
+    let short = |n: usize| u16::try_from(n).unwrap().to_le_bytes();
+
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for &(name, data, method) in files {
+        let off = out.len();
+        out.extend_from_slice(b"PK\x03\x04\x14\0\0\0");
+        out.extend_from_slice(&method.to_le_bytes());
+        out.extend_from_slice(&[0; 8]);
+        out.extend_from_slice(&len(data.len()));
+        out.extend_from_slice(&len(data.len()));
+        out.extend_from_slice(&short(name.len()));
+        out.extend_from_slice(&[0; 2]);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+
+        central.extend_from_slice(b"PK\x01\x02\x14\0\x14\0\0\0");
+        central.extend_from_slice(&method.to_le_bytes());
+        central.extend_from_slice(&[0; 8]);
+        central.extend_from_slice(&len(data.len()));
+        central.extend_from_slice(&len(data.len()));
+        central.extend_from_slice(&short(name.len()));
+        central.extend_from_slice(&[0; 12]);
+        central.extend_from_slice(&len(off));
+        central.extend_from_slice(name.as_bytes());
+    }
+
+    let off = out.len();
+    out.extend_from_slice(&central);
+    out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+    out.extend_from_slice(&short(files.len()));
+    out.extend_from_slice(&short(files.len()));
+    out.extend_from_slice(&len(central.len()));
+    out.extend_from_slice(&len(off));
+    out.extend_from_slice(&[0; 2]);
+
+    out
+}
+
 #[test]
 fn location_zoneinfo_env() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("agh_zoneinfo_test");
@@ -420,8 +550,37 @@ fn location_zoneinfo_env() {
     // Corrupt Europe/Brussels in ZONEINFO must fall back to system zoneinfo.
     fs::write(dir.join("Europe/Brussels"), b"not a tzif").unwrap();
 
+    std::os::unix::fs::symlink("Loop", dir.join("Custom/Loop")).unwrap();
+    fs::write(dir.join("Custom/Huge"), vec![0; (10 << 20) + 1]).unwrap();
+
+    // ZONEINFO may also name an uncompressed zip file.
+    let utc = fs::read("/usr/share/zoneinfo/UTC").unwrap();
+    let rome = fs::read("/usr/share/zoneinfo/Europe/Rome").unwrap();
+    let good = zip(&[
+        ("Custom/Rome", &rome, 0),
+        ("Europe/Rome", &utc, 0),
+        ("Europe/Brussels", b"not a tzif", 0),
+        ("Custom/Compressed", &rome, 8),
+    ]);
+    fs::write(dir.join("good.zip"), &good).unwrap();
+    fs::write(dir.join("garbage.zip"), b"not a zip file, only some text").unwrap();
+    fs::write(dir.join("short.zip"), b"PK").unwrap();
+    fs::write(dir.join("cut.zip"), &good[good.len() - 22..]).unwrap();
+    fs::create_dir(dir.join("folder.zip")).unwrap();
+
+    let goroot = Command::new("go").args(["env", "GOROOT"]).output().unwrap();
+    let goroot = String::from_utf8(goroot.stdout).unwrap();
+    let mut sources = vec![
+        dir.clone(),
+        "/nonexistent/zoneinfo_dir".into(),
+        Path::new(goroot.trim()).join("lib/time/zoneinfo.zip"),
+    ];
+    for name in ["good", "garbage", "short", "cut", "folder", "missing"] {
+        sources.push(dir.join(format!("{name}.zip")));
+    }
+
     let exe = std::env::current_exe().unwrap();
-    for zinfo in [dir.to_str().unwrap(), "/nonexistent/zoneinfo_dir"] {
+    for zinfo in &sources {
         let out = Command::new(&exe)
             .arg("--exact")
             .arg("location_local_tz_env")
@@ -432,7 +591,7 @@ fn location_zoneinfo_env() {
             .unwrap();
         assert!(
             out.status.success(),
-            "ZONEINFO={zinfo} failed:\nstdout: {}\nstderr: {}",
+            "ZONEINFO={zinfo:?} failed:\nstdout: {}\nstderr: {}",
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr),
         );
