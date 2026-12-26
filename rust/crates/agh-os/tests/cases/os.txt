@@ -1,0 +1,47 @@
+# Each line is a function of the oracle and its arguments, separated by spaces.
+# %XX stands for a byte.
+exec 100 true
+exec 100 false
+exec 100 sh -c exit%203
+exec 100 sh -c echo%20out;%20echo%20err%20%3E&2;%20exit%203
+exec 3 sh -c echo%20out;%20echo%20error%20%3E&2;%20exit%203
+exec 100 sh -c kill%20-9%20$$
+exec 100 sh -c kill%20-15%20$$
+exec 100 sh -c kill%20-31%20$$
+exec 100 sh -c kill%20-40%20$$
+exec 100 nonexistent-agh-command
+exec 100 /nonexistent/command
+exec 100 /etc/passwd
+exec 100 /etc
+exec 100 
+maybe_write new 420 data
+maybe_write new 511 data
+maybe_write new 384 
+maybe_write loose 384 data
+maybe_write strict 420 data
+maybe_write link 420 data
+maybe_write dir 420 data
+maybe_write dir/new 420 data
+maybe_write none/new 420 data
+maybe_write loose/new 420 data
+pending_write new 384 data 
+pending_write loose 384 data 
+pending_write strict 420 data 
+pending_write link 384 data 
+pending_write dir 384 data 
+pending_write none/new 384 data 
+pending_write new 384 data write%20failed
+pending_write loose 384 data write%20failed
+log_rotate 1 0 0 false  10 20
+log_rotate 1 0 0 false  600000 600000 600000
+log_rotate 1 0 1 false  600000 600000 600000
+log_rotate 1 0 0 true  600000 600000 600000
+log_rotate 1 0 1 true  600000 600000 600000
+log_rotate 1 0 0 false  2000000 10
+log_rotate 1 0 0 false  1048567 1 1
+log_rotate 1 0 0 false agh.log:100 10
+log_rotate 1 0 0 false agh.log:1048000 1000
+log_rotate 0 0 0 false agh.log:1048576 1000
+log_rotate 1 3 0 false agh.log:10%20agh-2020-01-02T03-04-05.678.log:5%20agh-2020-01-02T03-04-05.678.log.gz:5%20agh-other.log:5%20agh-2020-01-02T3-04-05,678.log:5%20agh-2020-13-02T03-04-05.678.log:5 10
+log_rotate 1 0 2 false agh.log:10%20agh-2020-01-02T03-04-05.678.log:5%20agh-2020-01-02T03-04-05.678.log.gz:5%20agh-2020-01-03T03-04-05.678.log:5%20agh-2020-01-04T03-04-05.678.log:5 10
+log_rotate 1 0 0 true agh.log:10%20agh-2020-01-02T03-04-05.678.log:5%20agh-2020-01-03T03-04-05.678.log.gz:5 10

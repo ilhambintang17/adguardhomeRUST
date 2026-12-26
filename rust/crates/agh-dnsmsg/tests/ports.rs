@@ -54,6 +54,11 @@ fn large_srvs(n: u32) -> Vec<Record> {
         .collect()
 }
 
+/// The number of answer, authority, and additional records.
+fn counts(m: &Msg) -> [usize; 3] {
+    [m.answer.len(), m.ns.len(), m.extra.len()]
+}
+
 #[test]
 fn truncate_answer_and_extra() {
     let m = question(LARGE, TYPE_SRV);
@@ -67,12 +72,16 @@ fn truncate_answer_and_extra() {
         r.truncate(MIN_MSG_SIZE);
         assert!(r.wire_len() <= MIN_MSG_SIZE);
         assert!(r.truncated);
+        let want = if extra { [0, 0, 8] } else { [8, 0, 0] };
+        assert_eq!(counts(&r), want);
     }
 }
 
 #[test]
 fn truncate_keeps_opt_last() {
-    for (size, answers, extras) in [(4096_u16, 0, 200), (2048, 33, 33)] {
+    for (size, answers, extras, want) in
+        [(4096_u16, 0, 200, [0, 0, 72]), (2048, 33, 33, [32, 0, 12])]
+    {
         let mut m = question(LARGE, TYPE_SRV);
         m.set_edns0(size, true);
         let mut r = reply(&m);
@@ -89,6 +98,7 @@ fn truncate_keeps_opt_last() {
         r.truncate(size.into());
         assert!(r.wire_len() <= usize::from(size));
         assert!(r.truncated);
+        assert_eq!(counts(&r), want);
         assert_eq!(r.extra.last().unwrap().rtype, TYPE_OPT);
     }
 }
@@ -127,6 +137,17 @@ fn truncation() {
         copy.set_reply(&m);
         copy.truncate(size.into());
         assert!(copy.wire_len() <= usize::from(size), "{size}");
+        // The additional section includes the OPT record.
+        let want = match size {
+            1024 => Some([16, 0, 0]),
+            2044 => Some([32, 0, 0]),
+            3064 => Some([49, 0, 0]),
+            4096 => Some([61, 5, 5]),
+            _ => None,
+        };
+        if let Some(want) = want {
+            assert_eq!(counts(&copy), want, "{size}");
+        }
     }
 }
 
@@ -348,20 +369,45 @@ fn svcb(value: Vec<SvcbParam>) -> Msg {
 /// `TestDecodeBadSVCB`.
 #[test]
 fn bad_svcb_values() {
-    for (key, data) in [
-        (SVCB_ALPN, &[3_u8, 0, 0][..]),
-        (SVCB_NO_DEFAULT_ALPN, &[0]),
-        (SVCB_PORT, &[]),
-        (SVCB_IPV4HINT, &[0, 0, 0]),
-        (SVCB_IPV6HINT, &[0, 0, 0]),
-        (SVCB_OHTTP, &[0]),
+    for (key, data, want) in [
+        (
+            SVCB_ALPN,
+            &[3_u8, 0, 0][..],
+            "bad svcbalpn: alpn array overflowing",
+        ),
+        (
+            SVCB_NO_DEFAULT_ALPN,
+            &[0],
+            "bad svcbnodefaultalpn: no-default-alpn must have no value",
+        ),
+        (
+            SVCB_PORT,
+            &[],
+            "bad svcbport: port length is not exactly 2 octets",
+        ),
+        (
+            SVCB_IPV4HINT,
+            &[0, 0, 0],
+            "bad svcbipv4hint: ipv4 address byte array length is not a multiple of 4",
+        ),
+        (
+            SVCB_IPV6HINT,
+            &[0, 0, 0],
+            "bas svcbipv6hint: ipv6 address byte array length not a multiple of 16",
+        ),
+        (
+            SVCB_OHTTP,
+            &[0],
+            "bad svcbotthp: svcbotthp must have no value",
+        ),
     ] {
         let value = vec![SvcbParam::Local {
             key,
             data: data.to_vec(),
         }];
         let wire = svcb(value).pack().unwrap();
-        assert!(Msg::unpack(&wire).is_err(), "key {key}");
+        let got = Msg::unpack(&wire).unwrap_err().to_string();
+        assert_eq!(got, format!("SVCB.Value: {want}"), "key {key}");
     }
 }
 
@@ -393,4 +439,36 @@ fn svcb_text() {
         twice.pack().unwrap_err().to_string(),
         "dns: repeated SVCB keys are not allowed"
     );
+}
+
+/// Go's `Unpack` into a used message keeps nothing of its sections.
+#[test]
+fn unpack_into_used_message() {
+    let mut full = question("example.org.", TYPE_A);
+    full.answer = vec![a("example.org.", 1)];
+    full.ns = vec![a("ns.example.org.", 2)];
+    full.extra = vec![a("extra.example.org.", 3)];
+    let wire = full.pack().unwrap();
+
+    // Only a header: all sections are cleared.
+    let mut m = full.clone();
+    m.unpack_from(&wire[..12]).unwrap();
+    assert_eq!(counts(&m), [0, 0, 0]);
+    assert!(m.question.is_empty());
+
+    let other = question("example.net.", TYPE_A).pack().unwrap();
+    let mut m = full.clone();
+    m.unpack_from(&other).unwrap();
+    assert_eq!(counts(&m), [0, 0, 0]);
+    assert_eq!(m.question, Msg::unpack(&other).unwrap().question);
+
+    // A broken answer loses that section.  As in Go, the later ones are not
+    // reached and stay.
+    let mut broken = reply(&full);
+    broken.answer = vec![a("example.org.", 4)];
+    let mut broken = broken.pack().unwrap();
+    broken.pop();
+    let mut m = full.clone();
+    assert!(m.unpack_from(&broken).is_err());
+    assert_eq!(counts(&m), [0, 1, 1]);
 }

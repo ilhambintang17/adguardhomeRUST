@@ -8,6 +8,10 @@ Codec `github.com/miekg/dns` v1.1.74, tanpa dependensi.
 - `Record`, `Question`, `RData`, `Value`, `Edns0`, `SvcbParam`, `Name` (bytes dengan escape presentasi), konstanta `TYPE_*`/`CLASS_*`/`RCODE_*`.
 - `pack` tidak mengubah pesan (Go mengisi `Rdlength` dan extended rcode pada OPT). Pemanggil tidak boleh bergantung pada efek samping itu.
 
+## Catatan untuk scope 3
+- dnsproxy membandingkan ID balasan dan mengembalikan `dns.ErrId` (`upstream/dot.go`, `upstream/dnscrypt.go`), teksnya `dns: id mismatch`. Crate ini tidak menyediakan error itu; scope 3 harus memakai teks yang sama.
+- `new_id` membaca `/dev/urandom` per blok 512 byte per thread. Tanpa `/dev/urandom` jatuh ke SipHash `RandomState` (bukan CSPRNG).
+
 ## Tes
 - `tests/ports.rs`: 15 tes port miekg. `tests/oracle.rs`: oracle `rust/oracle/dnsmsg`, pesan acak per tipe.
 - Tes port ditulis sesudah implementasi, jadi tahap "gagal dulu" tidak terbukti.

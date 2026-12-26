@@ -17,7 +17,7 @@ impl SubnetSet for Prefix {
 
 impl SubnetSet for Vec<Prefix> {
     fn contains(&self, addr: Addr) -> bool {
-        self.iter().any(|p| p.contains(addr))
+        self.iter().any(|p| p.contains(addr.clone()))
     }
 }
 

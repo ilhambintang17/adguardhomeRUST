@@ -3,105 +3,53 @@
 //!
 //! # Representation
 //!
-//! [`Addr`] is on the query path, so it is [`Copy`] and takes 32 bytes: the
-//! address as two integers (an IPv4 address in its IPv4-mapped form, as in Go),
-//! one byte that says what it is, and 15 bytes for the zone.  Names of Linux
-//! interfaces have at most 15 bytes, so a zone needs no allocation, no lock, and
-//! no reference count.  [`Prefix`] cannot have a zone and takes 24 bytes.
+//! [`Addr`] is on the query path, so it takes 32 bytes: the address as two
+//! integers (an IPv4 address in its IPv4-mapped form, as in Go), one byte that
+//! says what it is, and 15 bytes for the zone.  Names of Linux interfaces have
+//! at most 15 bytes, so cloning such an address copies bytes and nothing else.
+//! [`Prefix`] cannot have a zone, is [`Copy`], and takes 24 bytes.
 //!
 //! A longer zone is legal, and it can only come from text, for example a
-//! forged `X-Real-IP` header.  Such zones are kept in a table that never
-//! shrinks, but the table has a limit, [`LONG_ZONES_LIMIT`].  Once it is full,
-//! new long zones are cut to 15 bytes, so that a client cannot fill the memory.
+//! forged `X-Real-IP` header.  Such a zone is shared by the clones of the
+//! address and is freed with the last of them.
+//!
+//! A zone may hold any bytes.  [`Display`] replaces those that are not UTF-8,
+//! so use [`Addr::to_bytes`] or [`Addr::to_text`] where the text is data.
 //!
 //! Like in Go, the default [`Addr`] is a value of its own: not valid, equal only
 //! to itself, and sorted before all others.
 
-use std::collections::HashMap;
 use std::fmt::{self, Display};
 use std::hash::{Hash, Hasher};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::ops::Deref;
 use std::str::FromStr;
-use std::sync::{LazyLock, PoisonError, RwLock};
+use std::sync::Arc;
 
-use crate::bytestring::lossy;
+use crate::bytestring::{ByteString, lossy};
 use crate::error::Error;
 use crate::quote::quote;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
+const ZONE_LEN: usize = 15;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum Kind {
     #[default]
     Invalid,
     V4,
     V6,
-    /// The zone is in the address, padded with zero bytes.
-    ShortZone,
-    /// The first four bytes of the zone are its index in the table.
-    LongZone,
+    /// An IPv6 address with a zone padded with zero bytes.
+    ShortZone([u8; ZONE_LEN]),
+    /// An IPv6 address with a zone that is too long or has a zero byte.
+    LongZone(Arc<Box<[u8]>>),
 }
 
-const ZONE_LEN: usize = 15;
-
-type Zone = [u8; ZONE_LEN];
-
 /// An IPv4 or IPv6 address, the latter with an optional zone: `netip.Addr`.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Addr {
     hi: u64,
     lo: u64,
     kind: Kind,
-    zone: Zone,
-}
-
-/// The bytes that all long zones may take, including the overhead of the table.
-pub const LONG_ZONES_LIMIT: usize = 1 << 20;
-
-#[derive(Default)]
-struct LongZones {
-    by_index: Vec<&'static [u8]>,
-    by_zone: HashMap<&'static [u8], u32>,
-    size: usize,
-}
-
-static LONG_ZONES: LazyLock<RwLock<LongZones>> = LazyLock::new(RwLock::default);
-
-impl LongZones {
-    /// Returns the index of the zone, or `None` if the table is full.
-    fn intern(zone: &[u8]) -> Option<u32> {
-        // A rough size of an entry in the vector and the map.
-        const OVERHEAD: usize = 64;
-
-        let known = LONG_ZONES.read().unwrap_or_else(PoisonError::into_inner);
-        if let Some(&i) = known.by_zone.get(zone) {
-            return Some(i);
-        }
-        drop(known);
-
-        let mut zones = LONG_ZONES.write().unwrap_or_else(PoisonError::into_inner);
-        if let Some(&i) = zones.by_zone.get(zone) {
-            return Some(i);
-        }
-
-        let size = zones.size + zone.len() + OVERHEAD;
-        if size > LONG_ZONES_LIMIT {
-            return None;
-        }
-        let i = u32::try_from(zones.by_index.len()).ok()?;
-        let zone: &'static [u8] = Box::leak(Box::from(zone));
-        zones.size = size;
-        zones.by_index.push(zone);
-        zones.by_zone.insert(zone, i);
-
-        Some(i)
-    }
-
-    fn get(i: u32) -> &'static [u8] {
-        let zones = LONG_ZONES.read().unwrap_or_else(PoisonError::into_inner);
-
-        zones.by_index.get(i as usize).copied().unwrap_or_default()
-    }
 }
 
 /// The bytes of an address: none, 4, or 16.
@@ -153,7 +101,6 @@ impl Addr {
         hi: 0,
         lo: 0,
         kind: Kind::Invalid,
-        zone: [0; ZONE_LEN],
     };
     /// `0.0.0.0`.
     pub const V4_UNSPECIFIED: Self = Self::from_4([0; 4]);
@@ -165,12 +112,7 @@ impl Addr {
     pub const V6_LOCALHOST: Self = Self::from_16([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
 
     const fn new(hi: u64, lo: u64, kind: Kind) -> Self {
-        Self {
-            hi,
-            lo,
-            kind,
-            zone: [0; ZONE_LEN],
-        }
+        Self { hi, lo, kind }
     }
 
     /// An IPv4 address.
@@ -217,131 +159,128 @@ impl Addr {
         Self::parse(s)
     }
 
-    const fn bits(self) -> u128 {
+    const fn bits(&self) -> u128 {
         (self.hi as u128) << 64 | self.lo as u128
     }
 
-    const fn with_bits(self, bits: u128) -> Self {
+    const fn with_bits(&self, bits: u128) -> Self {
+        let kind = match &self.kind {
+            Kind::Invalid => Kind::Invalid,
+            Kind::V4 => Kind::V4,
+            _ => Kind::V6,
+        };
+
+        Self::new((bits >> 64) as u64, bits as u64, kind)
+    }
+
+    /// Another address with the zone of this one.
+    fn same_zone(&self, bits: u128) -> Self {
         Self {
             hi: (bits >> 64) as u64,
             lo: bits as u64,
-            ..self
+            kind: self.kind.clone(),
         }
     }
 
-    const fn v4_octets(self) -> [u8; 4] {
+    const fn v4_octets(&self) -> [u8; 4] {
         (self.lo as u32).to_be_bytes()
     }
 
-    const fn first_group(self) -> u16 {
+    const fn first_group(&self) -> u16 {
         (self.hi >> 48) as u16
     }
 
     /// Returns true if this is an address.
-    pub const fn is_valid(self) -> bool {
+    pub const fn is_valid(&self) -> bool {
         !matches!(self.kind, Kind::Invalid)
     }
 
     /// Returns true for an IPv4 address, but not for an IPv4-mapped one.
-    pub const fn is_4(self) -> bool {
+    pub const fn is_4(&self) -> bool {
         matches!(self.kind, Kind::V4)
     }
 
     /// Returns true for an IPv6 address, including IPv4-mapped ones.
-    pub const fn is_6(self) -> bool {
+    pub const fn is_6(&self) -> bool {
         !matches!(self.kind, Kind::Invalid | Kind::V4)
     }
 
     /// Returns true for an IPv6 address in `::ffff:0:0/96`.
-    pub const fn is_4_in_6(self) -> bool {
+    pub const fn is_4_in_6(&self) -> bool {
         self.is_6() && self.hi == 0 && self.lo >> 32 == 0xffff
     }
 
     /// The length of the address: 0, 32, or 128.
-    pub const fn bit_len(self) -> i32 {
+    pub const fn bit_len(&self) -> i32 {
         match self.kind {
             Kind::Invalid => 0,
             Kind::V4 => 32,
-            Kind::V6 | Kind::ShortZone | Kind::LongZone => 128,
+            Kind::V6 | Kind::ShortZone(_) | Kind::LongZone(_) => 128,
         }
     }
 
     /// Turns an IPv4-mapped address into the IPv4 one, without the zone.
     #[must_use]
-    pub const fn unmap(self) -> Self {
+    pub fn unmap(&self) -> Self {
         if self.is_4_in_6() {
             Self::new(self.hi, self.lo, Kind::V4)
         } else {
-            self
+            self.clone()
         }
     }
 
     /// The zone, or nothing.
     pub fn zone(&self) -> &[u8] {
-        match self.kind {
-            Kind::ShortZone => {
-                let len = self.zone.iter().position(|&b| b == 0);
+        match &self.kind {
+            Kind::ShortZone(zone) => {
+                let len = zone.iter().position(|&b| b == 0);
 
-                &self.zone[..len.unwrap_or(ZONE_LEN)]
+                &zone[..len.unwrap_or(ZONE_LEN)]
             }
-            Kind::LongZone => {
-                let [a, b, c, d, ..] = self.zone;
-
-                LongZones::get(u32::from_ne_bytes([a, b, c, d]))
-            }
+            Kind::LongZone(zone) => zone,
             Kind::Invalid | Kind::V4 | Kind::V6 => b"",
         }
     }
 
     /// Returns true if there is a zone.
-    pub const fn has_zone(self) -> bool {
-        matches!(self.kind, Kind::ShortZone | Kind::LongZone)
+    pub const fn has_zone(&self) -> bool {
+        matches!(self.kind, Kind::ShortZone(_) | Kind::LongZone(_))
     }
 
     /// Replaces the zone.  An empty one removes it.  Does nothing for an IPv4
     /// address.
     #[must_use]
-    pub fn with_zone(self, zone: impl AsRef<[u8]>) -> Self {
-        let mut zone = zone.as_ref();
-        let addr = self.without_zone();
+    pub fn with_zone(&self, zone: impl AsRef<[u8]>) -> Self {
+        let zone = zone.as_ref();
+        let mut addr = self.without_zone();
         if !self.is_6() || zone.is_empty() {
             return addr;
         }
 
-        let mut buf = [0; ZONE_LEN];
-        if zone.len() > ZONE_LEN || zone.contains(&0) {
-            if let Some(i) = LongZones::intern(zone) {
-                buf[..4].copy_from_slice(&i.to_ne_bytes());
+        addr.kind = if zone.len() > ZONE_LEN || zone.contains(&0) {
+            Kind::LongZone(Arc::new(Box::from(zone)))
+        } else {
+            let mut buf = [0; ZONE_LEN];
+            buf[..zone.len()].copy_from_slice(zone);
 
-                return Self {
-                    kind: Kind::LongZone,
-                    zone: buf,
-                    ..addr
-                };
-            }
-            zone = &zone[..zone.len().min(ZONE_LEN)];
-        }
-        buf[..zone.len()].copy_from_slice(zone);
+            Kind::ShortZone(buf)
+        };
 
-        Self {
-            kind: Kind::ShortZone,
-            zone: buf,
-            ..addr
-        }
+        addr
     }
 
     /// Removes the zone.
     #[must_use]
-    pub const fn without_zone(self) -> Self {
+    pub fn without_zone(&self) -> Self {
         if self.is_6() {
             Self::new(self.hi, self.lo, Kind::V6)
         } else {
-            self
+            self.clone()
         }
     }
 
     /// `Addr.IsLinkLocalUnicast`.
-    pub const fn is_link_local_unicast(self) -> bool {
+    pub fn is_link_local_unicast(&self) -> bool {
         let ip = self.unmap();
         if ip.is_4() {
             matches!(ip.v4_octets(), [169, 254, ..])
@@ -351,7 +290,7 @@ impl Addr {
     }
 
     /// `Addr.IsLoopback`.
-    pub const fn is_loopback(self) -> bool {
+    pub fn is_loopback(&self) -> bool {
         let ip = self.unmap();
         if ip.is_4() {
             ip.v4_octets()[0] == 127
@@ -361,7 +300,7 @@ impl Addr {
     }
 
     /// `Addr.IsMulticast`.
-    pub const fn is_multicast(self) -> bool {
+    pub fn is_multicast(&self) -> bool {
         let ip = self.unmap();
         if ip.is_4() {
             ip.v4_octets()[0] & 0xf0 == 0xe0
@@ -371,12 +310,12 @@ impl Addr {
     }
 
     /// `Addr.IsInterfaceLocalMulticast`.
-    pub const fn is_interface_local_multicast(self) -> bool {
+    pub const fn is_interface_local_multicast(&self) -> bool {
         self.is_6() && !self.is_4_in_6() && self.first_group() & 0xff0f == 0xff01
     }
 
     /// `Addr.IsLinkLocalMulticast`.
-    pub const fn is_link_local_multicast(self) -> bool {
+    pub fn is_link_local_multicast(&self) -> bool {
         let ip = self.unmap();
         if ip.is_4() {
             matches!(ip.v4_octets(), [224, 0, 0, _])
@@ -386,7 +325,7 @@ impl Addr {
     }
 
     /// `Addr.IsGlobalUnicast`.
-    pub fn is_global_unicast(self) -> bool {
+    pub fn is_global_unicast(&self) -> bool {
         let ip = self.unmap();
 
         ip.is_valid()
@@ -399,7 +338,7 @@ impl Addr {
     }
 
     /// `Addr.IsPrivate`: RFC 1918 and RFC 4193 addresses.
-    pub const fn is_private(self) -> bool {
+    pub fn is_private(&self) -> bool {
         let ip = self.unmap();
         if ip.is_4() {
             matches!(
@@ -412,12 +351,12 @@ impl Addr {
     }
 
     /// Returns true for `0.0.0.0` and for `::` without a zone.
-    pub fn is_unspecified(self) -> bool {
-        self == Self::V4_UNSPECIFIED || self == Self::V6_UNSPECIFIED
+    pub fn is_unspecified(&self) -> bool {
+        *self == Self::V4_UNSPECIFIED || *self == Self::V6_UNSPECIFIED
     }
 
     /// The network of the given length that has this address, `Addr.Prefix`.
-    pub fn prefix(self, bits: i32) -> Result<Prefix, Error> {
+    pub fn prefix(&self, bits: i32) -> Result<Prefix, Error> {
         if bits < 0 {
             return Err(Error::msg("negative Prefix bits"));
         } else if !self.is_valid() {
@@ -436,12 +375,12 @@ impl Addr {
     }
 
     /// The 16 bytes of the address, IPv4-mapped for an IPv4 one.
-    pub const fn as_16(self) -> [u8; 16] {
+    pub const fn as_16(&self) -> [u8; 16] {
         self.bits().to_be_bytes()
     }
 
     /// The 4 bytes of an IPv4 or IPv4-mapped address.
-    pub const fn as_4(self) -> Option<[u8; 4]> {
+    pub const fn as_4(&self) -> Option<[u8; 4]> {
         if self.is_4() || self.is_4_in_6() {
             Some(self.v4_octets())
         } else {
@@ -450,7 +389,7 @@ impl Addr {
     }
 
     /// The bytes of the address in its own length, `Addr.AsSlice`.
-    pub fn octets(self) -> Octets {
+    pub fn octets(&self) -> Octets {
         let mut buf = self.as_16();
         let len = self.bit_len() as usize / 8;
         if self.is_4() {
@@ -462,7 +401,7 @@ impl Addr {
 
     /// The next address, or the invalid one.
     #[must_use]
-    pub fn next(self) -> Self {
+    pub fn next(&self) -> Self {
         let last = if self.is_4() {
             self.lo as u32 == u32::MAX
         } else {
@@ -472,12 +411,12 @@ impl Addr {
             return Self::INVALID;
         }
 
-        self.with_bits(self.bits() + 1)
+        self.same_zone(self.bits() + 1)
     }
 
     /// The previous address, or the invalid one.
     #[must_use]
-    pub fn prev(self) -> Self {
+    pub fn prev(&self) -> Self {
         let first = if self.is_4() {
             self.lo as u32 == 0
         } else {
@@ -487,7 +426,7 @@ impl Addr {
             return Self::INVALID;
         }
 
-        self.with_bits(self.bits() - 1)
+        self.same_zone(self.bits() - 1)
     }
 
     /// Appends the text of the address, or nothing if it is not valid:
@@ -503,19 +442,29 @@ impl Addr {
         }
     }
 
-    /// The text of the address, or an empty string if it is not valid.
-    pub fn to_text(&self) -> String {
+    /// The text of the address with the bytes of the zone as they are,
+    /// `Addr.String`.
+    pub fn to_bytes(&self) -> ByteString {
         if self.is_valid() {
-            self.to_string()
+            self.to_text()
         } else {
-            String::new()
+            ByteString::from("invalid IP")
         }
     }
 
+    /// Like [`Addr::to_bytes`], but empty if the address is not valid:
+    /// `Addr.MarshalText`.
+    pub fn to_text(&self) -> ByteString {
+        let mut out = vec![];
+        self.append_to(&mut out);
+
+        ByteString::from(out)
+    }
+
     /// The text with all zeros, `Addr.StringExpanded`.
-    pub fn to_string_expanded(&self) -> String {
+    pub fn to_string_expanded(&self) -> ByteString {
         if !self.is_6() {
-            return self.to_string();
+            return self.to_bytes();
         }
 
         let mut s = String::with_capacity(39);
@@ -525,20 +474,21 @@ impl Addr {
             }
             s.push_str(&format!("{g:04x}"));
         }
+        let mut out = s.into_bytes();
         if self.has_zone() {
-            s.push('%');
-            s.push_str(&lossy(self.zone()));
+            out.push(b'%');
+            out.extend_from_slice(self.zone());
         }
 
-        s
+        ByteString::from(out)
     }
 
-    fn groups(self) -> [u16; 8] {
+    fn groups(&self) -> [u16; 8] {
         Ipv6Addr::from_bits(self.bits()).segments()
     }
 
     /// Writes the text without the zone into a buffer.
-    fn format(self) -> ([u8; TEXT_LEN], usize) {
+    fn format(&self) -> ([u8; TEXT_LEN], usize) {
         let mut w = TextBuf {
             buf: [0; TEXT_LEN],
             len: 0,
@@ -578,11 +528,11 @@ impl Addr {
     }
 
     /// The address without the zone.
-    pub fn to_std(self) -> Option<IpAddr> {
+    pub fn to_std(&self) -> Option<IpAddr> {
         match self.kind {
             Kind::Invalid => None,
             Kind::V4 => Some(Ipv4Addr::from(self.v4_octets()).into()),
-            Kind::V6 | Kind::ShortZone | Kind::LongZone => {
+            Kind::V6 | Kind::ShortZone(_) | Kind::LongZone(_) => {
                 Some(Ipv6Addr::from_bits(self.bits()).into())
             }
         }
@@ -656,9 +606,9 @@ impl Hash for Addr {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_u64(self.hi);
         state.write_u64(self.lo);
-        state.write_u8(self.kind as u8);
+        state.write_u8(self.bit_len() as u8);
         if self.has_zone() {
-            state.write(&self.zone);
+            state.write(self.zone());
         }
     }
 }
@@ -687,12 +637,12 @@ impl Display for Addr {
             return f.pad("invalid IP");
         }
 
-        let (buf, len) = self.format();
-        let text = lossy(&buf[..len]);
         if self.has_zone() {
-            f.pad(&format!("{text}%{}", lossy(self.zone())))
+            f.pad(&lossy(&self.to_text()))
         } else {
-            f.pad(&text)
+            let (buf, len) = self.format();
+
+            f.pad(&lossy(&buf[..len]))
         }
     }
 }
@@ -892,7 +842,7 @@ fn parse_v6(input: &[u8]) -> Result<Addr, Failure<'_>> {
 }
 
 /// An IP address and a port, `netip.AddrPort`.
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AddrPort {
     addr: Addr,
     port: u16,
@@ -905,17 +855,17 @@ impl AddrPort {
     }
 
     /// The address.
-    pub const fn addr(self) -> Addr {
-        self.addr
+    pub fn addr(&self) -> Addr {
+        self.addr.clone()
     }
 
     /// The port.
-    pub const fn port(self) -> u16 {
+    pub const fn port(&self) -> u16 {
         self.port
     }
 
     /// Returns true if the address is valid.
-    pub const fn is_valid(self) -> bool {
+    pub const fn is_valid(&self) -> bool {
         self.addr.is_valid()
     }
 
@@ -977,18 +927,38 @@ impl AddrPort {
         Self::parse(s)
     }
 
-    /// The text, or an empty string if the address is not valid.
-    pub fn to_text(&self) -> String {
-        if self.is_valid() {
-            self.to_string()
+    /// The text with the bytes of the zone as they are, `AddrPort.String`.
+    pub fn to_bytes(&self) -> ByteString {
+        if !self.is_valid() {
+            return ByteString::from("invalid AddrPort");
+        }
+
+        let port = self.port;
+        let mut out = vec![];
+        if self.addr.is_4() {
+            self.addr.append_to(&mut out);
         } else {
-            String::new()
+            out.push(b'[');
+            self.addr.append_to(&mut out);
+            out.push(b']');
+        }
+        out.extend_from_slice(format!(":{port}").as_bytes());
+
+        ByteString::from(out)
+    }
+
+    /// Like [`AddrPort::to_bytes`], but empty if the address is not valid.
+    pub fn to_text(&self) -> ByteString {
+        if self.is_valid() {
+            self.to_bytes()
+        } else {
+            ByteString::default()
         }
     }
 
     /// The socket address without the zone.  Turning a zone into a scope ID
     /// needs the list of interfaces, which this crate does not read.
-    pub fn to_std(self) -> Option<SocketAddr> {
+    pub fn to_std(&self) -> Option<SocketAddr> {
         Some(match self.addr.to_std()? {
             IpAddr::V4(ip) => SocketAddrV4::new(ip, self.port).into(),
             IpAddr::V6(ip) => SocketAddrV6::new(ip, self.port, 0, 0).into(),
@@ -1006,13 +976,7 @@ impl From<SocketAddr> for AddrPort {
 impl Display for AddrPort {
     /// `AddrPort.String`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if !self.is_valid() {
-            f.pad("invalid AddrPort")
-        } else if self.addr.is_4() {
-            f.pad(&format!("{}:{}", self.addr, self.port))
-        } else {
-            f.pad(&format!("[{}]:{}", self.addr, self.port))
-        }
+        f.pad(&lossy(&self.to_bytes()))
     }
 }
 
@@ -1060,16 +1024,16 @@ impl Prefix {
 
     /// The network of an address, `netip.PrefixFrom`.  The zone is left out.  If
     /// `bits` does not fit the address, the prefix is not valid.
-    pub const fn from_addr(addr: Addr, bits: i32) -> Self {
+    pub fn from_addr(addr: Addr, bits: i32) -> Self {
         let ok = addr.is_valid() && 0 <= bits && bits <= addr.bit_len();
 
         Self {
             hi: addr.hi,
             lo: addr.lo,
-            family: match addr.kind {
+            family: match &addr.kind {
                 Kind::Invalid => Family::None,
                 Kind::V4 => Family::V4,
-                Kind::V6 | Kind::ShortZone | Kind::LongZone => Family::V6,
+                Kind::V6 | Kind::ShortZone(_) | Kind::LongZone(_) => Family::V6,
             },
             bits_plus_one: if ok { bits as u8 + 1 } else { 0 },
         }
@@ -1119,7 +1083,7 @@ impl Prefix {
     }
 
     /// The address.
-    pub const fn addr(self) -> Addr {
+    pub fn addr(self) -> Addr {
         let kind = match self.family {
             Family::None => Kind::Invalid,
             Family::V4 => Kind::V4,
@@ -1140,7 +1104,7 @@ impl Prefix {
     }
 
     /// Returns true if the network has one address.
-    pub const fn is_single_ip(self) -> bool {
+    pub fn is_single_ip(self) -> bool {
         self.is_valid() && self.bits() == self.addr().bit_len()
     }
 
@@ -1159,8 +1123,8 @@ impl Prefix {
 
     /// `Prefix.Contains`.  An IPv4-mapped address is not in an IPv4 network, and
     /// an address with a zone is in none.
-    pub const fn contains(self, ip: Addr) -> bool {
-        match (self.family, ip.kind) {
+    pub fn contains(self, ip: Addr) -> bool {
+        match (self.family, &ip.kind) {
             (Family::V4, Kind::V4) if self.is_valid() => {
                 let diff = (self.lo ^ ip.lo) as u32 as u64;
 
@@ -1372,16 +1336,31 @@ mod tests {
         assert_eq!(ip("1.2.3.4").with_zone("x"), ip("1.2.3.4"));
         assert_eq!(ip("::ffff:1.2.3.4%x").unmap(), ip("1.2.3.4"));
 
-        // The table is shared by the process, so its limit is tested here, after
-        // the zones that need it.
+        // Long zones are kept whole however many there are.
         let zone = |i: usize| format!("{i:0>1000}");
-        for i in 0..2 * LONG_ZONES_LIMIT / 1000 {
-            let a = ip("fe80::1").with_zone(zone(i));
-            assert!(zone(i).as_bytes().starts_with(a.zone()));
-            assert!(a.has_zone());
+        let many: Vec<_> = (0..3000)
+            .map(|i| ip("fe80::1").with_zone(zone(i)))
+            .collect();
+        for (i, a) in many.iter().enumerate() {
+            assert_eq!(a.zone(), zone(i).as_bytes());
         }
-        let size = LONG_ZONES.read().unwrap().size;
-        assert!(size <= LONG_ZONES_LIMIT);
+
+        // A clone shares the zone.
+        let a = many[0].clone();
+        assert_eq!(a.zone().as_ptr(), many[0].zone().as_ptr());
+        assert_eq!(a.next().zone(), a.zone());
+    }
+
+    #[test]
+    fn zone_bytes() {
+        let a = Addr::parse(b"fe80::1%\xff").unwrap();
+        assert_eq!(&*a.to_bytes(), b"fe80::1%\xff");
+        assert_eq!(&*a.to_text(), b"fe80::1%\xff");
+        assert_eq!(
+            &*a.to_string_expanded(),
+            b"fe80:0000:0000:0000:0000:0000:0000:0001%\xff"
+        );
+        assert_eq!(&*AddrPort::new(a, 53).to_bytes(), b"[fe80::1%\xff]:53");
     }
 
     #[test]
@@ -1396,7 +1375,7 @@ mod tests {
             ip("::1%foz"),
             ip("::2"),
         ];
-        let mut got = sorted;
+        let mut got = sorted.clone();
         got.reverse();
         got.sort();
         assert_eq!(got, sorted);

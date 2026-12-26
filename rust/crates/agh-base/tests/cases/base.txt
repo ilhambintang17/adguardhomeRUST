@@ -21,3 +21,14 @@ stringutil_split_trimmed a%C2%FF
 
 # A zone with invalid bytes is written back as it is.
 hostsfile_record_unmarshal fe80::1%25%FF%20host
+
+# The last line is handled before a read error.
+hostsfile_parse  fail 1.2.3.4%20a%0A1.2.3.5%20b
+
+# Zones keep bytes that are not UTF-8.
+addr fe80::1%25%FF
+addr_text fe80::1%25%FF
+addr_port [fe80::1%25%FF]:53
+
+# Of two invalid addresses the first is the greater one.
+prefer  

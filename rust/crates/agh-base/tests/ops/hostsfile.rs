@@ -1,9 +1,12 @@
-use agh_base::bytestring::lossy;
-use agh_base::hostsfile::{DefaultStorage, Record, Storage as _, default_hosts_paths, parse_named};
-use agh_base::netip::Addr;
-use agh_base::quote::{join_slice, quote, quote_slice};
+use std::io::Read;
 
-use super::netip::limit_long_zones;
+use agh_base::bytestring::lossy;
+use agh_base::hostsfile::{
+    DefaultStorage, Record, Storage as _, default_hosts_paths, parse, parse_named,
+};
+use agh_base::netip::Addr;
+use agh_base::quote::{quote, quote_slice};
+
 use super::outcome;
 use crate::common::{Args, Op, Outcome, Rng};
 
@@ -33,13 +36,10 @@ const TOKENS: &[&str] = &[
     "host", "xn--", "é", "\u{212a}", "\u{a0}", "\x0b", "\0", "*",
 ];
 
-fn record_text(r: &Record) -> String {
-    format!(
-        "({};{};{})",
-        r.addr,
-        quote(&r.source),
-        quote_slice(&r.names)
-    )
+fn record_text(r: &Record) -> Vec<u8> {
+    let rest = format!(";{};{})", quote(&r.source), quote_slice(&r.names));
+
+    [b"(".as_slice(), &r.addr.to_bytes(), rest.as_bytes()].concat()
 }
 
 fn record_op(a: &[Vec<u8>]) -> Outcome {
@@ -49,39 +49,55 @@ fn record_op(a: &[Vec<u8>]) -> Outcome {
         Err(e) => quote(e.to_string()),
     };
 
-    Ok(format!(
-        "{err}|{}|{}|{}",
-        rec.addr,
-        quote_slice(&rec.names),
-        quote(rec.to_text())
-    )
-    .into_bytes())
+    Ok([
+        err.into_bytes(),
+        rec.addr.to_bytes().to_vec(),
+        quote_slice(&rec.names).into_bytes(),
+        quote(rec.to_text()).into_bytes(),
+    ]
+    .join(&b'|'))
 }
 
 fn storage_text(storage: &DefaultStorage) -> Vec<u8> {
     let mut addrs: Vec<(Addr, String)> = vec![];
     storage.range_names(|addr, names| {
-        assert_eq!(storage.by_addr(addr), names);
+        assert_eq!(storage.by_addr(addr.clone()), names);
         addrs.push((addr, quote_slice(names)));
         true
     });
-    addrs.sort_by_key(|a| a.0);
+    addrs.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let mut hosts: Vec<(String, String)> = vec![];
+    let mut hosts: Vec<(String, Vec<u8>)> = vec![];
     storage.range_addrs(|host, ips| {
         assert_eq!(storage.by_name(&host.to_ascii_uppercase()), ips);
-        hosts.push((host.to_owned(), join_slice(ips)));
+        let ips: Vec<_> = ips.iter().map(|a| a.to_bytes().to_vec()).collect();
+        hosts.push((
+            host.to_owned(),
+            [b"[".as_slice(), &ips.join(&b' '), b"]"].concat(),
+        ));
         true
     });
     hosts.sort();
 
-    let addrs: Vec<_> = addrs.iter().map(|(a, n)| format!("{a}={n}")).collect();
+    let addrs: Vec<_> = addrs
+        .iter()
+        .map(|(a, n)| [&a.to_bytes(), b"=".as_slice(), n.as_bytes()].concat())
+        .collect();
     let hosts: Vec<_> = hosts
         .iter()
-        .map(|(h, a)| format!("{}={a}", quote(h)))
+        .map(|(h, a)| [quote(h).as_bytes(), b"=".as_slice(), a].concat())
         .collect();
 
-    format!("{}|{}", addrs.join(","), hosts.join(",")).into_bytes()
+    [addrs.join(&b','), hosts.join(&b',')].join(&b'|')
+}
+
+/// A reader that fails.
+struct Fail;
+
+impl Read for Fail {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("reading error"))
+    }
 }
 
 fn parse_op(a: &[Vec<u8>]) -> Outcome {
@@ -95,13 +111,18 @@ fn parse_op(a: &[Vec<u8>]) -> Outcome {
     }
 
     let mut recs: Vec<Record> = vec![];
-    let err = match parse_named(&mut recs, &src, data) {
+    let res = if a[1] == b"fail" {
+        parse(&mut recs, data.chain(Fail))
+    } else {
+        parse_named(&mut recs, &src, data)
+    };
+    let err = match res {
         Ok(()) => "<nil>".to_owned(),
         Err(e) => quote(e.to_string()),
     };
     let recs: Vec<_> = recs.iter().map(record_text).collect();
 
-    Ok(format!("{err}|{}", recs.join(",")).into_bytes())
+    Ok([err.into_bytes(), recs.join(&b',')].join(&b'|'))
 }
 
 fn paths_op(_: &[Vec<u8>]) -> Outcome {
@@ -109,10 +130,7 @@ fn paths_op(_: &[Vec<u8>]) -> Outcome {
 }
 
 fn random_line(rng: &mut Rng) -> Vec<u8> {
-    let mut line = rng.mutate(LINES, TOKENS);
-    limit_long_zones(&mut line);
-
-    line
+    rng.mutate(LINES, TOKENS)
 }
 
 fn random_record(rng: &mut Rng) -> Args {
@@ -143,7 +161,7 @@ fn random_parse(rng: &mut Rng) -> Args {
 
     vec![
         rng.pick(&["", "/etc/hosts", "a \"b\""]).as_bytes().to_vec(),
-        rng.pick(&["parse", "storage"]).as_bytes().to_vec(),
+        rng.pick(&["parse", "storage", "fail"]).as_bytes().to_vec(),
         data,
     ]
 }

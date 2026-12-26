@@ -1,0 +1,2 @@
+x-dnsdiff: {adverse: true}
+dns: {upstream_timeout: 200ms, fallback_dns: ["127.0.0.1:{{STUB2}}"]}

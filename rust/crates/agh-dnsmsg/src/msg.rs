@@ -1,7 +1,10 @@
 //! Whole messages.
 
+use std::cell::RefCell;
+use std::fs::File;
 use std::hash::{BuildHasher as _, RandomState};
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
+use std::sync::LazyLock;
 
 use crate::error::Error;
 use crate::name::{Compression, Name, Seen};
@@ -39,14 +42,48 @@ pub struct Msg {
     pub extra: Vec<Record>,
 }
 
-/// Returns a random message ID, as `dns.Id`.
+/// The CSPRNG of the kernel.
+static URANDOM: LazyLock<Option<File>> = LazyLock::new(|| File::open("/dev/urandom").ok());
+
+/// Returns a random message ID, as `dns.Id`.  IDs guard against spoofed
+/// replies, so they come from the kernel, read in blocks to spare a system
+/// call per query.
 pub fn new_id() -> u16 {
-    // Each `RandomState` has its own keys, seeded by the system, so the hash of
-    // nothing is not predictable.
-    RandomState::new().hash_one(()) as u16
+    thread_local! {
+        static POOL: RefCell<([u8; 512], usize)> = const { RefCell::new(([0; 512], 0)) };
+    }
+
+    POOL.with_borrow_mut(|(pool, left)| {
+        if *left == 0 {
+            if !URANDOM
+                .as_ref()
+                .is_some_and(|mut f| f.read_exact(pool).is_ok())
+            {
+                // Without `/dev`, a SipHash under keys seeded by the system.
+                return RandomState::new().hash_one(()) as u16;
+            }
+            *left = pool.len();
+        }
+        *left -= 2;
+
+        u16::from_le_bytes([pool[*left], pool[*left + 1]])
+    })
 }
 
-/// Reads up to `count` records.  On an error the section is lost.
+/// Reads a section into `dst`, which is left empty on an error.
+fn replace_section(
+    dst: &mut Vec<Record>,
+    msg: &[u8],
+    off: &mut usize,
+    count: u64,
+) -> Result<(), Error> {
+    dst.clear();
+    *dst = unpack_section(msg, off, count)?;
+
+    Ok(())
+}
+
+/// Reads up to `count` records.
 fn unpack_section(msg: &[u8], off: &mut usize, count: u64) -> Result<Vec<Record>, Error> {
     let mut records = vec![];
     for _ in 0..count {
@@ -92,7 +129,7 @@ impl Msg {
         Ok(m)
     }
 
-    /// Reads a message into an empty one.  After an error it holds what was
+    /// Reads a message, as `Msg.Unpack`.  After an error it holds what was
     /// read before it, such as the header of a truncated reply.
     pub fn unpack_from(&mut self, msg: &[u8]) -> Result<(), Error> {
         let mut off = 0;
@@ -122,21 +159,27 @@ impl Msg {
         self.rcode = bits as u16 & 0xf;
 
         // Some servers send only the header with an error code.
+        self.question.clear();
         if off == msg.len() {
+            self.answer.clear();
+            self.ns.clear();
+            self.extra.clear();
+
             return Ok(());
         }
         for _ in 0..questions {
             let q = Question::unpack(msg, &mut off)?;
             self.question.push(q);
         }
-        self.answer = unpack_section(msg, &mut off, answers)?;
-        self.ns = unpack_section(msg, &mut off, authorities)?;
-        self.extra = unpack_section(msg, &mut off, extras)?;
+        // As Go, sections after a broken one keep what they had.
+        let result = replace_section(&mut self.answer, msg, &mut off, answers)
+            .and_then(|()| replace_section(&mut self.ns, msg, &mut off, authorities))
+            .and_then(|()| replace_section(&mut self.extra, msg, &mut off, extras));
         if let Some(rcode) = self.edns0().map(Record::extended_rcode) {
             self.rcode |= rcode;
         }
 
-        Ok(())
+        result
     }
 
     /// Returns the OPT record, as `IsEdns0`.

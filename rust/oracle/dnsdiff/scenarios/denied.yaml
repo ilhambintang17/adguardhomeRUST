@@ -1,0 +1,5 @@
+x-dnsdiff: {forwarded: true, timeout: 80ms, silent_udp: [2]}
+dns:
+  disallowed_clients: ["127.0.0.2", "cli-1", "203.0.113.7", "2001:db8:77::/48"]
+  trusted_proxies: ["127.0.0.0/8", "::1/128"]
+  upstream_dns_file: "{{WORK}}/upstreams.txt"
