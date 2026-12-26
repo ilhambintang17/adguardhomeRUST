@@ -1,6 +1,6 @@
 # Serah terima
 
-Diperbarui pada resume ini. Maksimal tiga subagen aktif: W1 me-review URLFilter read-only, W2 menulis oracle Go scope 7–10 tanpa kompilasi Rust; DNSCrypt final fuzz/review/gates/workspace sudah selesai di commit `7e74ea79`. `agh-bbolt` tergabung di `98137bf`; fmt/clippy/aarch64 PASS dan workspace PASS dengan native `unshare -Urnm` adapter (197 passed, 1 ignored, 27 suites, 62,05s). RootlessKit langsung tetap gagal uid_map.
+Diperbarui pada resume ini. Maksimal tiga subagen aktif: W1 me-review URLFilter read-only; W2 menulis oracle Go scope 7–10 tanpa kompilasi Rust; W3 mengaudit `dnsdiff` dan mengisi `features.done` hanya untuk test yang punya bukti. DNSCrypt final fuzz/review/gates/workspace selesai di commit `7e74ea79`. `agh-bbolt` tergabung di `98137bf`; fmt/clippy/aarch64 PASS dan workspace PASS dengan native `unshare -Urnm` adapter (197 passed, 1 ignored, 27 suites, 62,05s). RootlessKit langsung tetap gagal uid_map.
 Prompt penerus terbaru: [PROMPT-LANJUT.md](PROMPT-LANJUT.md). Pengguna meminta maksimal **3 subagen aktif** di luar koordinator. Jaga batas build/fuzz agar host RAM 12 GB tidak thrash; benchmark hanya saat semua pekerjaan build/fuzz berhenti. Aturan penuh ada di `../../PROMPT.md` dan bukti ada di [REPORT.md](REPORT.md).
 
 ## Posisi
