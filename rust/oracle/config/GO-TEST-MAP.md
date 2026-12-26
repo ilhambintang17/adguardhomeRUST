@@ -16,10 +16,10 @@ parity evidence.
 | `configmigrate.TestMigrateConfig_Migrate_v35NoChange` | `main_test.TestSchema35WithoutLegacyNoEtcHosts` | mapped: reads the Go v35 input fixture, uses `LegacyNoEtcHosts=false`, and compares the full YAML after only the schema version changes. |
 | `configmigrate.TestUpgradeSchema1to2` | `TestMigrations/2` | mapped by the transition fixture. |
 | `configmigrate.TestUpgradeSchema2to3` | `TestMigrations/3` | mapped by the transition fixture, including bootstrap DNS list conversion. |
-| `configmigrate.TestUpgradeSchema5to6` | `TestMigrations/6`, `TestMigrationErrorCases/schema_5_to_6_*` | mapped: fixture plus invalid IP and MAC type errors. |
+| `configmigrate.TestUpgradeSchema5to6` | `TestMigrations/6`, `TestMigrationErrorCases/schema_5_to_6_*` | partial: the fixture exercises one client with both IP and MAC, and fixed errors cover invalid IP/MAC types; the `no_clients`, IP-only, and MAC-only variants are absent. |
 | `configmigrate.TestUpgradeSchema7to8` | `TestMigrations/8` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema8to9` | `TestMigrations/9` | mapped by the transition fixture. |
-| `configmigrate.TestAddQUICPort` | `TestMigrations/10` | mapped by the transition fixture. |
+| `configmigrate.TestUpgradeSchema8to9` | `TestMigrations/9` | partial: the fixture covers `autohost_tld` being present; the absent-field case that leaves the value unset is not fixed in the oracle. |
+| `configmigrate.TestAddQUICPort` | `TestMigrations/10` | partial: the fixture exercises `quic://8.8.8.8`; the other inputs from the 16-case table (existing ports, IPv6 forms, hostnames/endpoints, comments, blank, domain tags, and non-QUIC) are not fixed. |
 | `configmigrate.TestUpgradeSchema9to10` | `TestMigrations/10` | mapped by the transition fixture. |
 | `configmigrate.TestUpgradeSchema10to11` | `TestMigrations/11` | mapped by the transition fixture. |
 | `configmigrate.TestUpgradeSchema11to12` | `TestMigrations/12` | mapped by the transition fixture. |
@@ -79,9 +79,9 @@ parity evidence.
 | Go test | Oracle case | Status and note |
 |---|---|---|
 | `TestParseCiphers` | `TestConfigHelpers` / `ciphers` | mapped: nil, empty, one, several, and unknown cipher cases. |
-| `TestValidateCertificates` | `TestTLSValidationOracle` / `tls_validate` | mapped: malformed certificate, malformed key, and valid trusted chain without an IP SAN. |
+| `TestValidateCertificates` | `TestTLSValidationOracle` / `tls_validate` | partial: malformed certificate/key and a generated trusted no-IP chain are covered; the ordinary valid-but-untrusted fixture case and its key type, subject/issuer, validity dates, and `ValidChain=false` assertions are absent. |
 | `TestDefaultManager_reload` | `TestBootstrapSessionsAndTLSReload` / `tls_reload` | mapped: certificate reload changes serial number. |
-| `TestDefaultManager_HasIPAddrs` | `TestBootstrapSessionsAndTLSReload` / `tls_reload` | mapped: before/after certificate SAN address status. |
+| `TestDefaultManager_HasIPAddrs` | `TestBootstrapSessionsAndTLSReload` / `tls_reload` | partial: the oracle covers a no-IP certificate reloaded to one with an IP SAN; it omits the initial IP-certificate case and the IP-to-no-IP update. |
 
 ## `internal/aghuser`
 
