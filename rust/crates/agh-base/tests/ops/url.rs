@@ -6,7 +6,6 @@ use agh_base::url::{
     validate_http_url,
 };
 
-use super::netip::limit_long_zones;
 use super::{arg, join, outcome};
 use crate::common::{Op, Rng};
 
@@ -184,10 +183,7 @@ fn build_url(a: &[Vec<u8>]) -> Url {
 }
 
 fn random_url(rng: &mut Rng) -> Vec<u8> {
-    let mut s = rng.mutate(URLS, URL_TOKENS);
-    limit_long_zones(&mut s);
-
-    s
+    rng.mutate(URLS, URL_TOKENS)
 }
 
 fn random_bytes(rng: &mut Rng) -> Vec<u8> {

@@ -154,14 +154,7 @@ impl Record {
 
     /// Formats the record as a hosts file line, `Record.MarshalText`.
     pub fn to_text(&self) -> Vec<u8> {
-        let mut out = self.addr.to_text().into_bytes();
-        // The text of the address replaces invalid bytes of a zone, Go does not.
-        if self.addr.has_zone()
-            && let Some(i) = out.iter().position(|&b| b == b'%')
-        {
-            out.truncate(i + 1);
-            out.extend_from_slice(self.addr.zone());
-        }
+        let mut out = self.addr.to_text().to_vec();
         for name in &self.names {
             out.push(b' ');
             out.extend_from_slice(name.as_bytes());
@@ -224,6 +217,7 @@ pub fn parse_named(dst: &mut impl Set, src_name: &str, mut src: impl Read) -> Re
     let mut start = 0;
     let mut end = 0;
     let mut eof = false;
+    let mut read_err = None;
     let mut line_num = 0_usize;
     let mut errs = Vec::new();
 
@@ -268,9 +262,18 @@ pub fn parse_named(dst: &mut impl Set, src_name: &str, mut src: impl Read) -> Re
                     break;
                 }
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                Err(e) => return Err(Error::new(e).context("scanning")),
+                // Like bufio.Scanner, handle what was read before the error.
+                Err(e) => {
+                    read_err = Some(e);
+                    eof = true;
+                    break;
+                }
             }
         }
+    }
+
+    if let Some(e) = read_err {
+        return Err(Error::new(e).context("scanning"));
     }
 
     if let Some(joined) = Error::join(errs) {
@@ -393,14 +396,14 @@ impl DefaultStorage {
 
     /// Adds a record directly, `DefaultStorage.Add`.
     pub fn add(&mut self, rec: Record) {
-        let names = self.names.entry(rec.addr).or_default();
+        let names = self.names.entry(rec.addr.clone()).or_default();
         for name in rec.names {
             let lowered = to_lower(&name).into_owned();
             names.add(lowered.clone(), name);
             self.addrs
                 .entry(lowered)
                 .or_default()
-                .add(rec.addr, rec.addr);
+                .add(rec.addr.clone(), rec.addr.clone());
         }
     }
 
@@ -409,8 +412,8 @@ impl DefaultStorage {
 
     /// Iterates over all addresses and their names in unspecified order.
     pub fn range_names(&self, mut f: impl FnMut(Addr, &[String]) -> bool) {
-        for (&addr, names) in &self.names {
-            if !f(addr, &names.vals) {
+        for (addr, names) in &self.names {
+            if !f(addr.clone(), &names.vals) {
                 break;
             }
         }
@@ -493,7 +496,7 @@ mod tests {
             (
                 "1.2.3.4 host1 host2",
                 Ok(Record {
-                    addr: ip4,
+                    addr: ip4.clone(),
                     source: String::new(),
                     names: vec!["host1".into(), "host2".into()],
                 }),
@@ -527,7 +530,7 @@ mod tests {
         assert_eq!(Record::default().to_text(), b"");
         assert_eq!(
             Record {
-                addr: ip4,
+                addr: ip4.clone(),
                 ..Record::default()
             }
             .to_text(),
@@ -535,7 +538,7 @@ mod tests {
         );
         assert_eq!(
             Record {
-                addr: ip4,
+                addr: ip4.clone(),
                 names: vec!["host1".into(), "host2".into()],
                 ..Record::default()
             }
@@ -600,6 +603,12 @@ mod tests {
         }
         let err = parse(&mut DiscardSet, BadReader).unwrap_err();
         assert_eq!(err.to_string(), "scanning: reading error");
+        // bufio.Scanner returns the last line before the error.
+        let mut recs = Vec::new();
+        let err = parse(&mut recs, b"1.2.3.4 a\n1.2.3.5 b".chain(BadReader)).unwrap_err();
+        assert_eq!(err.to_string(), "scanning: reading error");
+        assert_eq!(recs.len(), 2);
+
         let err = DefaultStorage::from_readers([BadReader]).unwrap_err();
         assert_eq!(
             err.to_string(),

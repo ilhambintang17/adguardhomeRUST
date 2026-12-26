@@ -25,8 +25,8 @@ Keputusan: cache, mode upstream, fallback, dan bootstrap mengikuti `dnsproxy`. S
 
 ## ADR-006: Aturan filter disimpan sebagai byte di satu buffer
 Konteks: Go menyimpan satu regexp per aturan yang pernah cocok, sekitar 83% heap.
-Keputusan: teks aturan ada di buffer per daftar, indeks berisi posisi `u32`. Pola tanpa sintaks regexp dicocokkan langsung. Regexp hanya untuk pola `/.../`, di cache berbatas.
-Akibat: pencocok langsung wajib diuji terhadap regexp Go.
+Keputusan: teks aturan ada di buffer per daftar, indeks berisi posisi `u32`. Pola tanpa sintaks regexp dicocokkan langsung. Regexp hanya untuk pola `/.../`, di cache berbatas. Untuk menjaga urutan aturan yang cocok (`$dnsrewrite`, tie-breaking prioritas sama), `ShortcutIndex` memakai pemilihan jendela 5-byte Go persis (`urlfilter/internal/lookup/shortcut.go:66-83`: jendela kosong pertama, atau paling sedikit isinya), urutan pemindaian jendela `URLLowerCase`, lalu `DomainIndex`, lalu `noIndex`, dan aturan pertama menang pada prioritas sama (`rules/match.go:177-193`).
+Akibat: pencocok langsung wajib diuji terhadap regexp Go, dan urutan hasil `$dnsrewrite`/aturan dasar sama persis meski aturan lain yang tidak cocok ditambahkan.
 
 ## ADR-007: Updater nonaktif
 Keputusan: route `/control/update` dan `/control/version.json` tetap ada dan berperilaku seperti `--no-check-update`. `--update` menolak dengan pesan jelas. Rilis resmi adalah binary Go dan akan menimpa versi Rust.
@@ -49,3 +49,43 @@ Keputusan: error Go menjadi enum atau struct bila ada kode yang memeriksa jenisn
 ## ADR-012: Log ditulis sendiri dengan format AdGuard
 Konteks: format teks `2026/12/25 23:16:05.708013 [error] dnsproxy: pesan kunci=nilai` dibaca skrip pengguna.
 Keputusan: `agh_os::log::Logger` meniru `slogutil` (awalan, atribut, level), tanpa `tracing`.
+
+## ADR-013: Penerjemah sintaks regexp Go (RE2) dan cache regexp
+Konteks: crate `regex` berbeda dengan `regexp` Go (RE2), terutama pada `(?i)` (16/37 pola berbeda), `\Q..\E`, `[a[b]`, `a{,5}`, `x{`, `[\w-.]`, `\141`, `\0`, `\<a`, `[a&&b]`, `[a~~b]`, serta fitur khusus Rust (`a**`, `a{1001}`, `(?x)`, `\u0041`, `[a--b]`). Aturan regexp tanpa shortcut dicoba pada setiap query.
+Keputusan: parser RE2 Go di `agh-urlfilter` memvalidasi dan menerjemahkan sintaks Go ke sintaks `regex` Rust yang ekuivalen (menolak fitur khusus Rust agar cocok `matchesNothing` di Go, dan meniru aturan ASCII/Unicode `(?i)` RE2). Regexp tanpa shortcut dikompilasi sekali dan disimpan di cache berbatas ukuran.
+Akibat: aturan `/.../` memberi hasil identik terhadap Go di kasus fuzz diferensial.
+
+## ADR-014: HTTP/3 dan DoQ memakai quinn + h3 + h3-quinn
+Konteks: server dan upstream membutuhkan DoQ (RFC 9250) dan DoH3 (HTTP/3).
+Keputusan: memakai `quinn = "=0.11.12"`, `h3 = "=0.0.9"`, dan `h3-quinn = "=0.0.12"` (sudah dicek kecocokan dependensinya ke `quinn ^0.11.7`).
+Akibat: jalur TLS 1.3 QUIC berbagi konfigurasi `rustls` dan `tokio`.
+
+## ADR-015: X.509, PEM, dan kunci privat TLS
+Konteks: `aghtls` memeriksa rantai X.509, SAN (DNS & IP), masa berlaku, key type (`RSA`, `ECDSA`, `MLDSA`; menolak `ECDH`/X25519 dan `ED25519` dengan pesan error Go), dan memvalidasi kecocokan cert-key pair.
+Keputusan: memakai `x509-parser = "=0.18.1"`, `rustls-pemfile = "=2.2.0"`, `rustls-pki-types = "=1.16.0"`, `pkcs1 = "=0.8.0"`, `pkcs8 = "=0.11.0"`, `sec1 = "=0.8.1"`, dan `rustls-webpki` / `rustls-platform-verifier` (serta `rcgen = "=0.14.12"` hanya untuk tes).
+Akibat: verifikasi rantai memakai CA sistem Linux dan pesan error `aghtls` dipertahankan.
+
+## ADR-016: Parser/emitter YAML memakai saphyr
+Konteks: `AdGuardHome.yaml` dan seluruh 35 skema migrasi memakai `go.yaml.in/yaml/v4`, dengan aturan khusus seperti petunjuk IP berakhiran titik dua (`logIPHint`) dan pesan error baris/kolom.
+Keputusan: memakai `saphyr = "=0.4.1"` untuk parsing/emitting YAML 1.2 beserta lapisan konversi bertipe di `agh-config` yang meniru semantik dan pesan error `go.yaml.in/yaml/v4`.
+Akibat: tanpa `serde_yaml` yang sudah deprecated, dan dukungan migrasi pohon YAML utuh untuk skema 1..35.
+
+## ADR-017: Kripto DNSCrypt memakai ekosistem dalek dan RustCrypto
+Konteks: server DNSCrypt v2 dari `AdguardTeam/dnscrypt` membutuhkan X25519, Ed25519, XChaCha20-Poly1305, dan XSalsa20-Poly1305 (NaCl `secretbox`).
+Keputusan: memakai `x25519-dalek = "=2.0.1"`, `ed25519-dalek = "=2.2.0"`, `chacha20poly1305 = "=0.10.1"`, dan `crypto_secretbox = "=0.1.1"`.
+Akibat: server UDP/TCP DNSCrypt tetap murni Rust tanpa C FFI libsodium.
+
+## ADR-018: Cipher suite TLS dan ketiadaan CBC di rustls
+Konteks: `aghtls.SaferCipherSuites()` di Go sudah membuang 11 suite 3DES/CBC lemah secara bawaan, tetapi `override_tls_ciphers` di Go tetap menerima nama CBC (`internal/aghtls/aghtls.go:53-73`). Diperiksa pada `rustls = "=0.23.49"`: baik provider `aws-lc-rs` maupun `ring` sengaja tidak mendukung suite CBC/3DES; namun `aws-lc-rs` mendukung sertifikat ML-DSA secara bawaan sejak `rustls` 0.23.44.
+Keputusan: memakai `rustls` dengan provider `aws-lc-rs` (mendukung seluruh AEAD TLS 1.2/1.3, ML-DSA, dan `X25519MLKEM768`). `aghtls::parse_ciphers` mengenali nama cipher Go dan menolak suite CBC/3DES yang diminta lewat `override_tls_ciphers` dengan error eksplisit (perubahan perilaku yang terlihat pengguna hanya jika config memakai CBC lemah; dicatat untuk persetujuan pengguna saat Scope 4/5).
+Akibat: satu stack TLS (`rustls` + `aws-lc-rs`) untuk HTTPS, DoT, DoQ, dan DoH3 tanpa OpenSSL.
+
+## ADR-019: Pembanding irisan tipis Go untuk M1 dan anggaran CPU
+Konteks: membandingkan M1 (`agh-slice`, tanpa HTTP/querylog/stats) hanya dengan `bin/agh-go` penuh menyamarkan biaya `dnsproxy` + `urlfilter` murni (Temuan 12).
+Keputusan: membangun pembanding `rust/oracle/goslice` memakai `dnsproxy` + `urlfilter` saja dengan skenario dan daftar filter yang sama dengan `agh-slice`. Di M1, `agh-slice` wajib punya CPU per query, p50, p99, QPS, dan RSS lebih baik daripada `goslice` maupun `bin/agh-go` sebelum lanjut ke Scope 4.
+Akibat: perbaikan performa jalur panas DNS diuji langsung tanpa noise HTTP/logger.
+
+## ADR-020: Log tidak membuang baris dan tidak menghentikan runtime
+Konteks: Go menulis log secara sinkron, jadi output macet menahan goroutine yang mencatat, bukan seluruh proses. Keputusan pengguna (lewat koordinator): tidak boleh ada baris hilang dan runtime tokio tidak boleh macet.
+Keputusan: bila antrean 1 MiB penuh, pemanggil menunggu. Di runtime multi-thread lewat `tokio::task::block_in_place`, paling banyak 384 sekaligus (di bawah 512 thread blocking pool, di atas 300 query serentak bawaan). Selebihnya, dan runtime current-thread, menambah antrean tanpa menunggu.
+Akibat: output macet menahan query yang mencatat, seperti Go, sementara timer dan task lain tetap jalan. Di luar batas itu memori antrean tumbuh selama output macet. `LocalSet` tidak boleh dipakai untuk kode yang mencatat log.

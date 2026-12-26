@@ -1,0 +1,11 @@
+x-dnsdiff: {suffixes: [t1.example, t2.example, t3.example, t4.example, t5.example, t6.example]}
+dns:
+  bootstrap_dns: ["127.0.0.1:{{STUB2}}"]
+  upstream_dns:
+  - "[/t1.example/]tls://dns.example.com:{{UPDOT}}"
+  - "[/t2.example/]https://dns.example.com:{{UPHTTPS}}/dns-query"
+  - "[/t3.example/]h3://dns.example.com:{{UPHTTPS}}/dns-query"
+  - "[/t4.example/]quic://dns.example.com:{{UPDOT}}"
+  - "[/t5.example/]{{UPSTAMP}}"
+  - "[/t6.example/]tcp://127.0.0.1:{{UPDNS}}"
+  - "127.0.0.1:{{STUB}}"

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/AdguardTeam/golibs/netutil"
@@ -132,9 +134,28 @@ func init() {
 			return join(netutil.IsLocallyServed(ip), netutil.IsSpecialPurpose(ip)), nil
 		},
 		"prefer": func(a args) (string, error) {
-			x, y := netip.MustParseAddr(a.str(0)), netip.MustParseAddr(a.str(1))
+			var x, y netip.Addr
+			// Empty text is the invalid address.
+			if err := errors.Join(x.UnmarshalText(a[0]), y.UnmarshalText(a[1])); err != nil {
+				return "", err
+			}
 
 			return join(netutil.PreferIPv4(x, y), netutil.PreferIPv6(x, y)), nil
+		},
+		"sort_prefer": func(a args) (string, error) {
+			addrs := make([]netip.Addr, len(a))
+			for i := range a {
+				// Empty text is the invalid address.
+				if err := addrs[i].UnmarshalText(a[i]); err != nil {
+					return "", err
+				}
+			}
+
+			v6 := slices.Clone(addrs)
+			slices.SortFunc(addrs, netutil.PreferIPv4)
+			slices.SortFunc(v6, netutil.PreferIPv6)
+
+			return join(addrs, v6), nil
 		},
 		"mac": func(a args) (string, error) {
 			s := a.str(0)

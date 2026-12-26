@@ -9,7 +9,11 @@ Branch `s1-base`, worktree `.worktrees/s1-base`. Aturan kerja: `rust/AGENTS.md`.
 - `tables.rs` dibuat oleh `rust/oracle/base/gentables`, jangan diedit dengan tangan.
 
 - `mathutil`, `stringutil`, `validate`, `container`, `hostsfile`: tes Go yang dipakai sudah di-port, oracle terhubung (`tests/ops/`), 0 perbedaan.
-- Fuzz diferensial 600 detik (seed 1798298547): 30.137.600 kasus acak, 0 perbedaan. fmt, clippy, test workspace, dan check aarch64 lolos.
+- Fuzz diferensial 600 detik terakhir (seed 1798299783): 31.184.800 kasus acak, 0 perbedaan. fmt, clippy, test workspace, dan check aarch64 lolos.
+
+## Perhatian untuk crate lain
+- `netip::Addr` dan `AddrPort` hanya `Clone`, bukan `Copy`: zona panjang dibagi lewat reference count. `Prefix` tetap `Copy`.
+- `to_text`, `to_string_expanded` (dan `to_bytes`) mengembalikan `ByteString` dengan byte zona apa adanya. `Display` mengganti byte non-UTF-8, jadi jangan dipakai bila teksnya adalah data.
 
 ## Belum diuji
 - Log debug `hostsfile.DefaultStorage.HandleInvalid` tidak di-port (`agh-base` tanpa logger). Pemanggil yang butuh log bisa membungkus `Set::handle_invalid`.

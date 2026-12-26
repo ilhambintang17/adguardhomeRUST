@@ -1,0 +1,362 @@
+dnsforward.jsonDNSConfig	{	unexpected EOF
+dnsforward.jsonDNSConfig	[1]	json: cannot unmarshal array into Go value of type dnsforward.jsonDNSConfig
+dnsforward.jsonDNSConfig	"x"	json: cannot unmarshal string into Go value of type dnsforward.jsonDNSConfig
+dnsforward.jsonDNSConfig	null	
+dnsforward.protectionJSON	{	unexpected EOF
+dnsforward.protectionJSON	[1]	json: cannot unmarshal array into Go value of type dnsforward.protectionJSON
+dnsforward.protectionJSON	"x"	json: cannot unmarshal string into Go value of type dnsforward.protectionJSON
+dnsforward.protectionJSON	null	
+dnsforward.upstreamJSON	{	unexpected EOF
+dnsforward.upstreamJSON	[1]	json: cannot unmarshal array into Go value of type dnsforward.upstreamJSON
+dnsforward.upstreamJSON	"x"	json: cannot unmarshal string into Go value of type dnsforward.upstreamJSON
+dnsforward.upstreamJSON	null	
+home.tlsConfigSettingsExt	{	unexpected EOF
+home.tlsConfigSettingsExt	[1]	json: cannot unmarshal array into Go value of type home.tlsConfigSettingsExt
+home.tlsConfigSettingsExt	"x"	json: cannot unmarshal string into Go value of type home.tlsConfigSettingsExt
+home.tlsConfigSettingsExt	null	
+dhcpd.dhcpServerConfigJSON	{	unexpected EOF
+dhcpd.dhcpServerConfigJSON	[1]	json: cannot unmarshal array into Go value of type dhcpd.dhcpServerConfigJSON
+dhcpd.dhcpServerConfigJSON	"x"	json: cannot unmarshal string into Go value of type dhcpd.dhcpServerConfigJSON
+dhcpd.dhcpServerConfigJSON	null	
+dhcpd.findActiveServerReq	{	unexpected EOF
+dhcpd.findActiveServerReq	[1]	json: cannot unmarshal array into Go value of type dhcpd.findActiveServerReq
+dhcpd.findActiveServerReq	"x"	json: cannot unmarshal string into Go value of type dhcpd.findActiveServerReq
+dhcpd.findActiveServerReq	null	
+dhcpd.leaseStatic	{	unexpected EOF
+dhcpd.leaseStatic	[1]	json: cannot unmarshal array into Go value of type dhcpd.leaseStatic
+dhcpd.leaseStatic	"x"	json: cannot unmarshal string into Go value of type dhcpd.leaseStatic
+dhcpd.leaseStatic	null	
+filtering.filteringConfig	{	unexpected EOF
+filtering.filteringConfig	[1]	json: cannot unmarshal array into Go value of type filtering.filteringConfig
+filtering.filteringConfig	"x"	json: cannot unmarshal string into Go value of type filtering.filteringConfig
+filtering.filteringConfig	null	
+filtering.filterAddJSON	{	unexpected EOF
+filtering.filterAddJSON	[1]	json: cannot unmarshal array into Go value of type filtering.filterAddJSON
+filtering.filterAddJSON	"x"	json: cannot unmarshal string into Go value of type filtering.filterAddJSON
+filtering.filterAddJSON	null	
+filtering.request	{	unexpected EOF
+filtering.request	[1]	json: cannot unmarshal array into Go value of type filtering.request
+filtering.request	"x"	json: cannot unmarshal string into Go value of type filtering.request
+filtering.request	null	
+filtering.filterURLReq	{	unexpected EOF
+filtering.filterURLReq	[1]	json: cannot unmarshal array into Go value of type filtering.filterURLReq
+filtering.filterURLReq	"x"	json: cannot unmarshal string into Go value of type filtering.filterURLReq
+filtering.filterURLReq	null	
+filtering.Req	{	unexpected EOF
+filtering.Req	[1]	json: cannot unmarshal array into Go value of type filtering.Req
+filtering.Req	"x"	json: cannot unmarshal string into Go value of type filtering.Req
+filtering.Req	null	
+filtering.filteringRulesReq	{	unexpected EOF
+filtering.filteringRulesReq	[1]	json: cannot unmarshal array into Go value of type filtering.filteringRulesReq
+filtering.filteringRulesReq	"x"	json: cannot unmarshal string into Go value of type filtering.filteringRulesReq
+filtering.filteringRulesReq	null	
+home.clientJSON	{	unexpected EOF
+home.clientJSON	[1]	json: cannot unmarshal array into Go value of type home.clientJSON
+home.clientJSON	"x"	json: cannot unmarshal string into Go value of type home.clientJSON
+home.clientJSON	null	
+home.updateJSON	{	unexpected EOF
+home.updateJSON	[1]	json: cannot unmarshal array into Go value of type home.updateJSON
+home.updateJSON	"x"	json: cannot unmarshal string into Go value of type home.updateJSON
+home.updateJSON	null	
+home.searchQueryJSON	{	unexpected EOF
+home.searchQueryJSON	[1]	json: cannot unmarshal array into Go value of type home.searchQueryJSON
+home.searchQueryJSON	"x"	json: cannot unmarshal string into Go value of type home.searchQueryJSON
+home.searchQueryJSON	null	
+dnsforward.accessListJSON	{	unexpected EOF
+dnsforward.accessListJSON	[1]	json: cannot unmarshal array into Go value of type dnsforward.accessListJSON
+dnsforward.accessListJSON	"x"	json: cannot unmarshal string into Go value of type dnsforward.accessListJSON
+dnsforward.accessListJSON	null	
+filtering.rewriteEntryJSON	{	unexpected EOF
+filtering.rewriteEntryJSON	[1]	json: cannot unmarshal array into Go value of type filtering.rewriteEntryJSON
+filtering.rewriteEntryJSON	"x"	json: cannot unmarshal string into Go value of type filtering.rewriteEntryJSON
+filtering.rewriteEntryJSON	null	
+querylog.getConfigResp	{	unexpected EOF
+querylog.getConfigResp	[1]	json: cannot unmarshal array into Go value of type querylog.getConfigResp
+querylog.getConfigResp	"x"	json: cannot unmarshal string into Go value of type querylog.getConfigResp
+querylog.getConfigResp	null	
+stats.getConfigResp	{	unexpected EOF
+stats.getConfigResp	[1]	json: cannot unmarshal array into Go value of type stats.getConfigResp
+stats.getConfigResp	"x"	json: cannot unmarshal string into Go value of type stats.getConfigResp
+stats.getConfigResp	null	
+filtering.SafeSearchConfig	{	unexpected EOF
+filtering.SafeSearchConfig	[1]	json: cannot unmarshal array into Go value of type filtering.SafeSearchConfig
+filtering.SafeSearchConfig	"x"	json: cannot unmarshal string into Go value of type filtering.SafeSearchConfig
+filtering.SafeSearchConfig	null	
+filtering.BlockedServices	{	unexpected EOF
+filtering.BlockedServices	[1]	json: cannot unmarshal array into Go value of type filtering.BlockedServices
+filtering.BlockedServices	"x"	json: cannot unmarshal string into Go value of type filtering.BlockedServices
+filtering.BlockedServices	null	
+filtering.rewriteSettings	{	unexpected EOF
+filtering.rewriteSettings	[1]	json: cannot unmarshal array into Go value of type filtering.rewriteSettings
+filtering.rewriteSettings	"x"	json: cannot unmarshal string into Go value of type filtering.rewriteSettings
+filtering.rewriteSettings	null	
+filtering.rewriteUpdateJSON	{	unexpected EOF
+filtering.rewriteUpdateJSON	[1]	json: cannot unmarshal array into Go value of type filtering.rewriteUpdateJSON
+filtering.rewriteUpdateJSON	"x"	json: cannot unmarshal string into Go value of type filtering.rewriteUpdateJSON
+filtering.rewriteUpdateJSON	null	
+home.profileJSON	{	unexpected EOF
+home.profileJSON	[1]	json: cannot unmarshal array into Go value of type home.profileJSON
+home.profileJSON	"x"	json: cannot unmarshal string into Go value of type home.profileJSON
+home.profileJSON	null	
+filtering.settings	{"enabled": true}	
+filtering.settings	{"enabled": false}	
+filtering.settings	{"enabled": "x"}	unmarshaling json data into aghalg.NullBool: bad value "\"x\""
+filtering.settings	{	unexpected EOF
+filtering.settings	{}	
+home.loginJSON	{"name": "admin", "password": "no"}	
+home.loginJSON	{"name": "no", "password": "no"}	
+home.loginJSON	{	unexpected EOF
+home.loginJSON	{"name": 1}	json: cannot unmarshal number into Go struct field loginJSON.name of type string
+filtering.rewriteEntryJSON	{"domain": "a.example", "answer": "192.0.2.9"}	
+filtering.rewriteEntryJSON	{"domain": "*.w.example", "answer": "2001:db8::1"}	
+filtering.rewriteEntryJSON	{"domain": "c.example", "answer": "a.example"}	
+filtering.rewriteEntryJSON	{"domain": "a.example", "answer": "A"}	
+filtering.rewriteEntryJSON	{"domain": "a.example", "answer": "AAAA"}	
+filtering.rewriteEntryJSON	{"domain": "", "answer": "1.1.1.1"}	
+filtering.rewriteEntryJSON	{"domain": "x.example", "answer": ""}	
+filtering.rewriteEntryJSON	{"domain": "UPPER.Example", "answer": "192.0.2.10"}	
+filtering.rewriteEntryJSON	{"domain": "b\u00fccher.example", "answer": "192.0.2.11"}	
+filtering.rewriteEntryJSON	{"domain": "x.example", "answer": "not an ip"}	
+filtering.rewriteEntryJSON	{"domain": "dot.example.", "answer": "192.0.2.12"}	
+filtering.rewriteEntryJSON	{"domain": "off.example", "answer": "192.0.2.1", "enabled": false}	
+filtering.rewriteUpdateJSON	{"target": {"domain": "a.example", "answer": "192.0.2.9", "enabled": true}, "update": {"domain": "a.example", "answer": "192.0.2.99", "enabled": true}}	
+filtering.rewriteUpdateJSON	{"target": {"domain": "zz", "answer": "192.0.2.9", "enabled": true}, "update": {"domain": "a.example", "answer": "192.0.2.9", "enabled": true}}	
+filtering.rewriteEntryJSON	{"domain": "none.example", "answer": "1"}	
+filtering.rewriteSettings	{"enabled": false}	
+filtering.rewriteSettings	{"enabled": "x"}	json: cannot unmarshal string into Go struct field rewriteSettings.enabled of type bool
+filtering.rewriteSettings	{"enabled": true}	
+filtering.filterAddJSON	{"name": "n", "url": "/repo/app-inputs/lists/one.txt", "whitelist": false}	
+filtering.filterAddJSON	{"name": "n", "url": "/repo/app-inputs/lists/two.txt", "whitelist": false}	
+filtering.filterAddJSON	{"name": "n", "url": "/repo/app-inputs/lists/allow.txt", "whitelist": true}	
+filtering.filterAddJSON	{"name": "n", "url": "/repo/app-inputs/lists/html.txt", "whitelist": false}	
+filtering.filterAddJSON	{"name": "n", "url": "/repo/app-inputs/lists/none.txt", "whitelist": false}	
+filtering.filterAddJSON	{"name": "n", "url": "/etc/passwd", "whitelist": false}	
+filtering.filterAddJSON	{"name": "n", "url": "ftp://x.example/a", "whitelist": false}	
+filtering.filterAddJSON	{"name": "n", "url": "http://", "whitelist": false}	
+filtering.filterAddJSON	{"name": "n", "url": "", "whitelist": false}	
+filtering.filterAddJSON	{"name": "n", "url": "http://127.0.0.1:1/list.txt", "whitelist": false}	
+filtering.filterAddJSON	{"name": "n", "url": "::bad", "whitelist": false}	
+filtering.filterAddJSON	{"name": "n", "url": "relative/path", "whitelist": false}	
+filtering.filterURLReq	{"url": "/repo/app-inputs/lists/one.txt", "data": {"name": "new", "url": "/repo/app-inputs/lists/one.txt", "enabled": true}, "whitelist": false}	
+filtering.filterURLReq	{"url": "/repo/app-inputs/lists/two.txt", "data": {"name": "two", "url": "/repo/app-inputs/lists/two.txt", "enabled": false}, "whitelist": false}	
+filtering.filterURLReq	{"url": "/repo/app-inputs/lists/zzz.txt", "data": {"name": "two", "url": "/repo/app-inputs/lists/two.txt", "enabled": false}, "whitelist": false}	
+filtering.filterURLReq	{"url": "/repo/app-inputs/lists/one.txt", "data": {"name": "two", "url": "/repo/app-inputs/lists/two.txt", "enabled": true}, "whitelist": false}	
+filtering.filterURLReq	{"url": "/repo/app-inputs/lists/one.txt", "data": {"name": "two", "url": "bad", "enabled": true}, "whitelist": false}	
+filtering.filterURLReq	{"url": "/repo/app-inputs/lists/one.txt", "data": null, "whitelist": false}	
+filtering.Req	{"whitelist": false}	
+filtering.Req	{"whitelist": true}	
+filtering.filteringConfig	{"enabled": true, "interval": 24}	
+filtering.filteringConfig	{"enabled": true, "interval": 5}	
+filtering.filteringConfig	{"enabled": false, "interval": 0}	
+filtering.filteringConfig	{"enabled": true, "interval": -1}	json: cannot unmarshal number -1 into Go struct field filteringConfig.interval of type uint32
+filtering.filteringConfig	{"enabled": true, "interval": "1"}	json: cannot unmarshal string into Go struct field filteringConfig.interval of type uint32
+filtering.filteringConfig	{"enabled": true, "interval": 72}	
+filtering.filteringRulesReq	{"rules": ["||blocked.example^", "@@||fine.blocked.example^", "192.0.2.77 hosts.example h2.example", "||rewrite.example^$dnsrewrite=192.0.2.5", "||cn.example^$dnsrewrite=NOERROR;CNAME;a.example", "||mx.example^$dnsrewrite=NOERROR;MX;10 mail.example", "||nx.example^$dnsrewrite=NXDOMAIN;;", "||t.example^$dnstype=AAAA", "||cl.example^$client=192.0.2.200", "! comment", "", "# hash", "/^re[0-9]+\\.example$/", "||bad^$unknown", "||imp.example^$important", "@@||imp.example^", "||ref.example^$dnsrewrite=REFUSED", "|exact.example|", "part.exa", "||svcb.example^$dnsrewrite=NOERROR;HTTPS;1 . alpn=h3", "||deny.example^$denyallow=x.deny.example", "*.wild.example", "||bf.example^$badfilter", "||bf.example^", "::1 six.example"]}	
+filtering.filteringRulesReq	{"rules": null}	
+filtering.request	{"url": "/repo/app-inputs/lists/two.txt"}	
+filtering.request	{"url": "http://nope.example/"}	
+filtering.request	{"url": "/repo/app-inputs/lists/allow.txt", "whitelist": true}	
+filtering.SafeSearchConfig	{"enabled": true, "bing": true, "duckduckgo": true, "ecosia": true, "google": true, "pixabay": true, "yandex": true, "youtube": true}	
+filtering.SafeSearchConfig	{"enabled": true, "bing": true, "duckduckgo": true, "ecosia": true, "google": false, "pixabay": true, "yandex": true, "youtube": true}	
+filtering.SafeSearchConfig	{"enabled": 1}	json: cannot unmarshal number into Go struct field SafeSearchConfig.enabled of type bool
+filtering.BlockedServices	{"ids": ["facebook", "youtube"], "schedule": {"time_zone": "UTC"}}	
+filtering.BlockedServices	{"ids": ["nosuch"], "schedule": {"time_zone": "UTC"}}	
+filtering.BlockedServices	{"ids": ["facebook"], "schedule": {"time_zone": "Nope/Nope"}}	unknown time zone Nope/Nope
+filtering.BlockedServices	{"ids": ["facebook"], "schedule": {"time_zone": "Asia/Jakarta", "mon": {"start": 0, "end": 86400000}}}	
+filtering.BlockedServices	{"ids": ["facebook"], "schedule": {"time_zone": "UTC", "mon": {"start": 5, "end": 1}}}	weekday Monday: bad day range: start 5ms is greater or equal to end 1ms
+filtering.BlockedServices	{"ids": ["facebook"], "schedule": {"time_zone": "UTC", "mon": {"start": -60000, "end": 60000}}}	weekday Monday: bad day range: start -1m0s is negative
+filtering.BlockedServices	{"ids": ["facebook"], "schedule": {"time_zone": "UTC", "mon": {"start": 61000, "end": 120000}}}	weekday Monday: bad day range: start 1m1s isn't rounded to minutes
+filtering.BlockedServices	{"ids": ["facebook"], "schedule": {"time_zone": "UTC", "mon": {"start": 0, "end": 99999999999}}}	weekday Monday: bad day range: end 27777h46m39.999s is greater than 24h0m0s
+filtering.BlockedServices	{"ids": [], "schedule": {}}	
+filtering.BlockedServices	{"ids": ["facebook", "tiktok"]}	
+filtering.BlockedServices	{"ids": ["facebook"], "schedule": {"time_zone": "Local"}}	
+dnsforward.jsonDNSConfig	{}	
+dnsforward.jsonDNSConfig	{"upstream_dns": ["127.0.0.1:15398"], "bootstrap_dns": ["127.0.0.1:15398"]}	
+dnsforward.jsonDNSConfig	{"cache_size": 1024}	
+dnsforward.jsonDNSConfig	{"cache_size": 0}	
+dnsforward.jsonDNSConfig	{"cache_enabled": true}	
+dnsforward.jsonDNSConfig	{"cache_size": -1}	json: cannot unmarshal number -1 into Go struct field jsonDNSConfig.cache_size of type uint32
+dnsforward.jsonDNSConfig	{"cache_size": 4294967296}	json: cannot unmarshal number 4294967296 into Go struct field jsonDNSConfig.cache_size of type uint32
+dnsforward.jsonDNSConfig	{"cache_ttl_min": 100, "cache_ttl_max": 10}	
+dnsforward.jsonDNSConfig	{"cache_ttl_min": 10, "cache_ttl_max": 100}	
+dnsforward.jsonDNSConfig	{"cache_enabled": true, "cache_size": 1048576}	
+dnsforward.jsonDNSConfig	{"cache_optimistic": true}	
+dnsforward.jsonDNSConfig	{"upstream_mode": "parallel"}	
+dnsforward.jsonDNSConfig	{"upstream_mode": "fastest_addr"}	
+dnsforward.jsonDNSConfig	{"upstream_mode": "x"}	
+dnsforward.jsonDNSConfig	{"upstream_mode": ""}	
+dnsforward.jsonDNSConfig	{"upstream_mode": "load_balance"}	
+dnsforward.jsonDNSConfig	{"blocking_mode": "nxdomain"}	
+dnsforward.jsonDNSConfig	{"blocking_mode": "refused"}	
+dnsforward.jsonDNSConfig	{"blocking_mode": "null_ip"}	
+dnsforward.jsonDNSConfig	{"blocking_mode": "custom_ip"}	
+dnsforward.jsonDNSConfig	{"blocking_mode": "custom_ip", "blocking_ipv4": "192.0.2.1", "blocking_ipv6": "2001:db8::1"}	
+dnsforward.jsonDNSConfig	{"blocking_mode": "custom_ip", "blocking_ipv4": "2001:db8::1", "blocking_ipv6": "192.0.2.1"}	
+dnsforward.jsonDNSConfig	{"blocking_mode": "custom_ip", "blocking_ipv4": "bad"}	ParseAddr("bad"): unable to parse IP
+dnsforward.jsonDNSConfig	{"blocking_mode": "x"}	
+dnsforward.jsonDNSConfig	{"blocking_mode": "default"}	
+dnsforward.jsonDNSConfig	{"blocked_response_ttl": 60}	
+dnsforward.jsonDNSConfig	{"blocked_response_ttl": -1}	json: cannot unmarshal number -1 into Go struct field jsonDNSConfig.blocked_response_ttl of type uint32
+dnsforward.jsonDNSConfig	{"ratelimit": 30}	
+dnsforward.jsonDNSConfig	{"ratelimit": "a"}	json: cannot unmarshal string into Go struct field jsonDNSConfig.ratelimit of type uint32
+dnsforward.jsonDNSConfig	{"ratelimit_subnet_len_ipv4": 33}	
+dnsforward.jsonDNSConfig	{"ratelimit_subnet_len_ipv4": 24, "ratelimit_subnet_len_ipv6": 64}	
+dnsforward.jsonDNSConfig	{"ratelimit_subnet_len_ipv6": 129}	
+dnsforward.jsonDNSConfig	{"ratelimit_whitelist": ["192.0.2.1"]}	
+dnsforward.jsonDNSConfig	{"ratelimit_whitelist": ["x"]}	ParseAddr("x"): unable to parse IP
+dnsforward.jsonDNSConfig	{"edns_cs_enabled": true, "edns_cs_use_custom": true, "edns_cs_custom_ip": "192.0.2.0"}	
+dnsforward.jsonDNSConfig	{"edns_cs_use_custom": true, "edns_cs_custom_ip": ""}	
+dnsforward.jsonDNSConfig	{"edns_cs_custom_ip": "zz"}	ParseAddr("zz"): unable to parse IP
+dnsforward.jsonDNSConfig	{"dnssec_enabled": true}	
+dnsforward.jsonDNSConfig	{"disable_ipv6": true}	
+dnsforward.jsonDNSConfig	{"resolve_clients": false}	
+dnsforward.jsonDNSConfig	{"use_private_ptr_resolvers": true, "local_ptr_upstreams": ["127.0.0.1:15398"]}	
+dnsforward.jsonDNSConfig	{"use_private_ptr_resolvers": true, "local_ptr_upstreams": ["8.8.8.8"]}	
+dnsforward.jsonDNSConfig	{"use_private_ptr_resolvers": false}	
+dnsforward.jsonDNSConfig	{"upstream_timeout": 0}	
+dnsforward.jsonDNSConfig	{"upstream_timeout": 5}	
+dnsforward.jsonDNSConfig	{"protection_enabled": false}	
+dnsforward.jsonDNSConfig	{"protection_enabled": true}	
+dnsforward.jsonDNSConfig	{"fallback_dns": ["127.0.0.1:15397"]}	
+dnsforward.jsonDNSConfig	{"fallback_dns": ["#c"]}	
+dnsforward.jsonDNSConfig	{"fallback_dns": []}	
+dnsforward.jsonDNSConfig	{"bootstrap_dns": []}	
+dnsforward.jsonDNSConfig	{"bootstrap_dns": ["dns.example"]}	
+dnsforward.jsonDNSConfig	{"bootstrap_dns": ["tls://dns.example"]}	
+dnsforward.jsonDNSConfig	{"upstream_dns": []}	
+dnsforward.jsonDNSConfig	{"upstream_dns": ["bad://x"]}	
+dnsforward.jsonDNSConfig	{"upstream_dns": ["[/a.example/]127.0.0.1:15397", "127.0.0.1:15398", "# comment"]}	
+dnsforward.jsonDNSConfig	{"upstream_dns": ["[/a.example/127.0.0.1"]}	
+dnsforward.jsonDNSConfig	{"upstream_dns": ["[/a.example/]#", "127.0.0.1:15398"]}	
+dnsforward.jsonDNSConfig	{"upstream_dns": ["sdns://bad"]}	
+dnsforward.jsonDNSConfig	{"upstream_dns": ["h3://dns.example/dns-query", "quic://dns.example", "tls://dns.example", "https://dns.example/dns-query", "tcp://127.0.0.1:53"]}	
+dnsforward.jsonDNSConfig	{"upstream_dns": ["127.0.0.1:15399"]}	
+dnsforward.jsonDNSConfig	{"upstream_dns": ["not valid host"]}	
+dnsforward.jsonDNSConfig	{"upstream_dns": ["127.0.0.1:99999"]}	
+dnsforward.jsonDNSConfig	{"upstream_dns": "x"}	json: cannot unmarshal string into Go struct field jsonDNSConfig.upstream_dns of type []string
+dnsforward.jsonDNSConfig	{"upstream_dns": [1]}	json: cannot unmarshal number into jsonDNSConfig.upstream_dns.0 of type string
+dnsforward.upstreamJSON	{"upstream_dns": ["127.0.0.1:1"], "bootstrap_dns": []}	
+dnsforward.upstreamJSON	{"upstream_dns": ["bad://x"]}	
+dnsforward.upstreamJSON	{"upstream_dns": ["# only comment"]}	
+dnsforward.upstreamJSON	{"upstream_dns": ["[/x.example/]127.0.0.1:1"]}	
+dnsforward.upstreamJSON	{"fallback_dns": ["127.0.0.1:1"], "upstream_dns": []}	
+dnsforward.upstreamJSON	{"private_upstream": ["127.0.0.1:1"], "upstream_dns": []}	
+dnsforward.upstreamJSON	{"upstream_dns": ["sdns://zz"]}	
+dnsforward.protectionJSON	{"enabled": false, "duration": 0}	
+dnsforward.protectionJSON	{"enabled": true}	
+dnsforward.protectionJSON	{"enabled": true, "duration": 5}	
+dnsforward.protectionJSON	{"enabled": 1}	json: cannot unmarshal number into Go struct field protectionJSON.enabled of type bool
+dnsforward.accessListJSON	{"allowed_clients": ["192.0.2.1", "192.0.2.0/24", "cli-1"], "disallowed_clients": [], "blocked_hosts": ["x.example"]}	
+dnsforward.accessListJSON	{"allowed_clients": [], "disallowed_clients": ["192.0.2.7", "2001:db8::/32", "bad-client"], "blocked_hosts": ["version.bind", "||y.example^"]}	
+dnsforward.accessListJSON	{"allowed_clients": ["a"], "disallowed_clients": ["a"], "blocked_hosts": []}	
+dnsforward.accessListJSON	{"allowed_clients": ["a", "a"], "disallowed_clients": [], "blocked_hosts": []}	
+dnsforward.accessListJSON	{"allowed_clients": ["bad id!"], "disallowed_clients": [], "blocked_hosts": []}	
+dnsforward.accessListJSON	{"allowed_clients": ["", ""], "disallowed_clients": [], "blocked_hosts": []}	
+dnsforward.accessListJSON	{"allowed_clients": [], "disallowed_clients": [], "blocked_hosts": ["h", "h"]}	
+dnsforward.accessListJSON	{}	
+home.clientJSON	{"name": "c1", "ids": ["192.0.2.50"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}	
+home.clientJSON	{"name": "c2", "ids": ["192.0.2.50"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}	
+home.clientJSON	{"name": "c2", "ids": ["192.0.2.0/28", "aa:bb:cc:dd:ee:ff", "my-id", "2001:db8::5"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}	
+home.clientJSON	{"name": "", "ids": ["192.0.2.51"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}	
+home.clientJSON	{"name": "c3", "ids": [], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}	
+home.clientJSON	{"name": "c3", "ids": ["bad id"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}	
+home.clientJSON	{"name": "c3", "ids": [""], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}	
+home.clientJSON	{"name": "c3", "ids": ["c3"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": ["device_phone", "user_admin"]}	
+home.clientJSON	{"name": "c4", "ids": ["c4"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": ["nope"]}	
+home.clientJSON	{"name": "c4", "ids": ["c4"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": ["127.0.0.1:15397"], "tags": [], "upstreams_cache_enabled": true, "upstreams_cache_size": 100}	
+home.clientJSON	{"name": "c5", "ids": ["c5"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": ["bad://"], "tags": []}	
+home.clientJSON	{"name": "c5", "ids": ["c5"], "use_global_settings": false, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": [], "safe_search": {"enabled": true, "bing": true, "duckduckgo": true, "ecosia": true, "google": true, "pixabay": true, "yandex": true, "youtube": true}}	
+home.clientJSON	{"name": "c6", "ids": ["c6"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": false, "blocked_services": ["facebook"], "upstreams": [], "tags": [], "blocked_services_schedule": {"time_zone": "UTC", "sun": {"start": 0, "end": 86400000}}}	
+home.clientJSON	{"name": "c7", "ids": ["c7"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": ["zzz"], "upstreams": [], "tags": []}	
+home.clientJSON	{"name": "c8", "ids": ["c8"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": [], "ignore_querylog": true, "ignore_statistics": false}	
+home.clientJSON	{"name": "c9", "ids": ["C9-UPPER"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}	
+home.clientJSON	{"name": "C1", "ids": ["dup"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}	
+home.clientJSON	{"name": "c10", "ids": ["AA-BB-CC-DD-EE-01"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}	
+home.clientJSON	{"name": 5, "ids": ["192.0.2.50"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}	json: cannot unmarshal number into Go struct field clientJSON.name of type string
+home.updateJSON	{"name": "c1", "data": {"name": "c1-new", "ids": ["192.0.2.52"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}}	
+home.updateJSON	{"name": "none", "data": {"name": "q", "ids": ["192.0.2.50"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}}	
+home.updateJSON	{"name": "", "data": {"name": "c1", "ids": ["192.0.2.50"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}}	
+home.updateJSON	{"name": "c1-new", "data": {"name": "c3", "ids": ["zz"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}}	
+home.updateJSON	{"name": "c1-new", "data": {"name": "c1-new", "ids": ["c3"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}}	
+home.updateJSON	{"name": "c8", "data": {"name": "c8", "ids": ["c8"], "use_global_settings": true, "filtering_enabled": false, "parental_enabled": false, "safebrowsing_enabled": false, "use_global_blocked_services": true, "blocked_services": [], "upstreams": [], "tags": []}}	
+home.searchQueryJSON	{"clients": [{"id": "192.0.2.52"}, {"id": "my-id"}, {"id": "192.0.2.3"}, {"id": "nope"}, {"id": "aa:bb:cc:dd:ee:ff"}]}	
+home.searchQueryJSON	{"clients": []}	
+home.searchQueryJSON	{"clients": [{"id": "192.0.2.7"}, {"id": ""}]}	
+home.searchQueryJSON	{"clients": [{"id": "2001:db8::5"}]}	
+home.clientJSON	{"name": "c1-new"}	
+home.clientJSON	{"name": ""}	
+home.clientJSON	{"name": "c2"}	
+querylog.getConfigResp	{"enabled": true, "interval": 86400000, "anonymize_client_ip": false, "ignored": [], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": true, "interval": 1, "anonymize_client_ip": false, "ignored": [], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": true, "interval": 3600000, "anonymize_client_ip": false, "ignored": [], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": true, "interval": 21600000, "anonymize_client_ip": false, "ignored": [], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": true, "interval": 31536000001, "anonymize_client_ip": false, "ignored": [], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": true, "interval": 86400000, "anonymize_client_ip": true, "ignored": [], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": true, "interval": 86400000, "anonymize_client_ip": false, "ignored": ["a.example", "a.example"], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": true, "interval": 86400000, "anonymize_client_ip": false, "ignored": ["a.example", "*.B.example"], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": true, "interval": 86400000, "anonymize_client_ip": false, "ignored": [""], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": true, "interval": 86400000, "anonymize_client_ip": false, "ignored": ["||x^"], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": null, "interval": 86400000, "anonymize_client_ip": false, "ignored": [], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": true, "interval": 86400000, "anonymize_client_ip": null, "ignored": [], "ignored_enabled": true}	
+querylog.getConfigResp	{"enabled": true, "interval": 86400000, "anonymize_client_ip": false, "ignored": [], "ignored_enabled": null}	
+querylog.getConfigResp	{"enabled": true, "interval": 1.5, "anonymize_client_ip": false, "ignored": [], "ignored_enabled": true}	
+stats.getConfigResp	{"enabled": true, "interval": 86400000, "ignored": [], "ignored_enabled": true}	
+stats.getConfigResp	{"enabled": true, "interval": 1, "ignored": [], "ignored_enabled": true}	
+stats.getConfigResp	{"enabled": true, "interval": 3600000, "ignored": [], "ignored_enabled": true}	
+stats.getConfigResp	{"enabled": true, "interval": 7776000000, "ignored": [], "ignored_enabled": true}	
+stats.getConfigResp	{"enabled": true, "interval": 31536000001, "ignored": [], "ignored_enabled": true}	
+stats.getConfigResp	{"enabled": true, "interval": 5400000, "ignored": [], "ignored_enabled": true}	
+stats.getConfigResp	{"enabled": true, "interval": 86400000, "ignored": ["a", "a"], "ignored_enabled": true}	
+stats.getConfigResp	{"enabled": true, "interval": 86400000, "ignored": ["A.example"], "ignored_enabled": true}	
+stats.getConfigResp	{"enabled": null, "interval": 86400000, "ignored": [], "ignored_enabled": true}	
+stats.getConfigResp	{"enabled": true, "interval": 86400000, "ignored": [], "ignored_enabled": null}	
+stats.getConfigResp	{"enabled": false, "interval": 86400000, "ignored": [], "ignored_enabled": true}	
+home.profileJSON	{"language": "id", "theme": "dark"}	
+home.profileJSON	{"language": "zz", "theme": "auto"}	
+home.profileJSON	{"language": "en", "theme": "blue"}	bad enum value: "blue", supported: ["auto" "light" "dark"]
+home.profileJSON	{"language": "", "theme": "auto"}	
+home.profileJSON	{"language": "en", "theme": ""}	bad enum value: "", supported: ["auto" "light" "dark"]
+home.profileJSON	{"language": "en", "theme": "auto", "name": "x"}	
+home.profileJSON	{"theme": 1}	json: cannot unmarshal number into Go struct field profileJSON.theme of type configmgr.Theme: JSON value must be string type
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "!!", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "!!"}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "eA==", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "eA=="}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": ""}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "other.example", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 13000, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15443, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 70000, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="}	json: cannot unmarshal number 70000 into Go struct field .port_https of type uint16
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg==", "certificate_path": "/repo/app-inputs/cert.pem"}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "", "private_key": "", "certificate_path": "/repo/app-inputs/cert.pem", "private_key_path": "/repo/app-inputs/key.pem"}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg==", "certificate_path": "/none"}	
+home.tlsConfigSettingsExt	{"enabled": false, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg==", "serve_plain_dns": false}	
+home.tlsConfigSettingsExt	{"enabled": false, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg==", "serve_plain_dns": false}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg==", "port_dnscrypt": 15553}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "dns.example.com", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "", "private_key_saved": true}	
+home.tlsConfigSettingsExt	{"enabled": true, "server_name": "bad name", "force_https": false, "port_https": 15443, "port_dns_over_tls": 15853, "port_dns_over_quic": 15853, "certificate_chain": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIyakNDQVlDZ0F3SUJBZ0lVUTdhSjkvaXJVVTNRYldYOVFBNDFsZFJrLzg4d0NnWUlLb1pJemowRUF3SXcKS1RFWU1CWUdBMVVFQXd3UFpHNXpMbVY0WVcxd2JHVXVZMjl0TVEwd0N3WURWUVFLREFSVVpYTjBNQ0FYRFRJMgpNVEl5TlRFMk1EVXlPVm9ZRHpJeE1qWXhNakF4TVRZd05USTVXakFwTVJnd0ZnWURWUVFEREE5a2JuTXVaWGhoCmJYQnNaUzVqYjIweERUQUxCZ05WQkFvTUJGUmxjM1F3V1RBVEJnY3Foa2pPUFFJQkJnZ3Foa2pPUFFNQkJ3TkMKQUFSOEVJNS90bGs2MVhhczBIV3RUYlAzc2RKTWN5azBzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuLwpDaFpEL2dsdmlIRjBGamo0QUpTUVJUc1FvNEdETUlHQU1CMEdBMVVkRGdRV0JCVHdTRXJQWHkxaC9sVlI5OG1SCnBFV2pNOWpUSURBZkJnTlZIU01FR0RBV2dCVHdTRXJQWHkxaC9sVlI5OG1ScEVXak05alRJREFQQmdOVkhSTUIKQWY4RUJUQURBUUgvTUMwR0ExVWRFUVFtTUNTQ0QyUnVjeTVsZUdGdGNHeGxMbU52YllJUktpNWtibk11WlhoaApiWEJzWlM1amIyMHdDZ1lJS29aSXpqMEVBd0lEU0FBd1JRSWhBSTZjVFVyeWFrODI0dFVrRjBFNGhEVUNjVE9qClhJSTVBRlgrL2tYK3U4OFBBaUFPVVVCYnhsSVZVM3B5ZFY3NTVESTdUUS9PRklSZ0I4L1pBQ1BoUmxFMVBnPT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=", "private_key": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JR0hBZ0VBTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEJHMHdhd0lCQVFRZ0cwd0xFbGJlRlJQT2NoUk4KVUphVkcrMHFxQXVnSzViWDJhZU45bWRHVWNTaFJBTkNBQVI4RUk1L3RsazYxWGFzMEhXdFRiUDNzZEpNY3lrMApzbDh5VkRNSHJGS0NidkZCYmVjdURPSGRSUlVrTUZuL0NoWkQvZ2x2aUhGMEZqajRBSlNRUlRzUQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="}	
+dhcpd.dhcpServerConfigJSON	{"enabled": false, "interface_name": "lo", "v4": {"gateway_ip": "192.0.2.1", "subnet_mask": "255.255.255.0", "range_start": "192.0.2.10", "range_end": "192.0.2.20", "lease_duration": 3600}}	
+dhcpd.dhcpServerConfigJSON	{"enabled": true, "interface_name": "nope0", "v4": {"gateway_ip": "192.0.2.1", "subnet_mask": "255.255.255.0", "range_start": "192.0.2.10", "range_end": "192.0.2.20", "lease_duration": 3600}}	
+dhcpd.dhcpServerConfigJSON	{"enabled": false, "interface_name": "lo", "v4": {"gateway_ip": "192.0.2.1", "subnet_mask": "255.255.255.0", "range_start": "192.0.2.30", "range_end": "192.0.2.20", "lease_duration": 3600}}	
+dhcpd.dhcpServerConfigJSON	{"enabled": false, "interface_name": "lo", "v4": {"gateway_ip": "198.51.100.1", "subnet_mask": "255.255.255.0", "range_start": "192.0.2.10", "range_end": "192.0.2.20", "lease_duration": 3600}}	
+dhcpd.dhcpServerConfigJSON	{"enabled": false, "interface_name": "lo", "v4": {"gateway_ip": "192.0.2.1", "subnet_mask": "1.2.3.4", "range_start": "192.0.2.10", "range_end": "192.0.2.20", "lease_duration": 3600}}	
+dhcpd.dhcpServerConfigJSON	{"enabled": false, "interface_name": "lo", "v4": {"gateway_ip": "192.0.2.1", "subnet_mask": "255.255.255.0", "range_start": "x", "range_end": "192.0.2.20", "lease_duration": 3600}}	ParseAddr("x"): unable to parse IP
+dhcpd.dhcpServerConfigJSON	{"enabled": false, "interface_name": "lo", "v6": {"range_start": "2001:db8::1", "lease_duration": 60}}	
+dhcpd.dhcpServerConfigJSON	{"enabled": false, "interface_name": "lo", "v6": {"range_start": "192.0.2.1"}}	
+dhcpd.dhcpServerConfigJSON	{"enabled": 7}	unmarshaling json data into aghalg.NullBool: bad value "7"
+dhcpd.leaseStatic	{"mac": "aa:bb:cc:dd:ee:01", "ip": "192.0.2.15", "hostname": "host-1"}	
+dhcpd.leaseStatic	{"mac": "bad", "ip": "192.0.2.15", "hostname": "host-1"}	
+dhcpd.leaseStatic	{"mac": "aa:bb:cc:dd:ee:01", "ip": "bad", "hostname": "host-1"}	ParseAddr("bad"): unable to parse IP
+dhcpd.leaseStatic	{"mac": "aa:bb:cc:dd:ee:02", "ip": "198.51.100.3", "hostname": "host-1"}	
+dhcpd.leaseStatic	{"mac": "aa:bb:cc:dd:ee:03", "ip": "192.0.2.16", "hostname": "bad host!"}	
+dhcpd.leaseStatic	{"mac": "aa:bb:cc:dd:ee:04", "ip": "192.0.2.17", "hostname": ""}	
+dhcpd.leaseStatic	{"mac": "aa:bb:cc:dd:ee:05", "ip": "2001:db8::9", "hostname": "host-1"}	
+dhcpd.leaseStatic	{"mac": "aa:bb:cc:dd:ee:06", "ip": "192.0.2.1", "hostname": "gw"}	
+dhcpd.leaseStatic	{"mac": "aa:bb:cc:dd:ee:01", "ip": "192.0.2.15", "hostname": "host-2"}	
+dhcpd.leaseStatic	{"mac": "aa:bb:cc:dd:ee:99", "ip": "192.0.2.15", "hostname": "host-1"}	
+dhcpd.leaseStatic	{"mac": "aa:bb:cc:dd:ee:01", "ip": "192.0.2.18", "hostname": "host-2"}	
+dhcpd.findActiveServerReq	{"interface": "nope0"}	
+dhcpd.findActiveServerReq	{"interface": ""}	

@@ -1,0 +1,262 @@
+! Rules that overlap, so that the choice among several matches is visible.
+
+|track.cdn.ov.test^$denyallow=ads.ov.test
+127.0.0.1 ads.com.ads.ov.test ov.ov.test
+/ads[a-z]+\.ov/$dnsrewrite
+||ov.ads.ov.test^$dnstype=~AAAA
+||ov.ov.test^$dnsrewrite=NXDOMAIN;;
+*dn.cdn.ov.test^$denyallow=ads.ov.test
+/cdn[a-z]+\.ov/$ctag=device_pc
+||stat.stat.cdn.ov.test^$dnsrewrite=NOERROR;A;192.0.2.122
+192.0.2.5 metric.stat.ov.test stat.cdn.cdn.ov.test
+192.0.2.1 img.ads.ov.test pix.track.ov.test
+||x.cdn.ov.t*ads.ov.test^$badfilter
+@@|metric.ov.test|$dnsrewrite=NOERROR;A;192.0.2.73
+|cdn.ads.com.cdn.ov.test|$badfilter
+*ds.img.ov.test^$dnsrewrite=NXDOMAIN;;
+0.0.0.0 ov.ads.ov.test ov.ads.ov.test
+|ov.stat.ads.ov.test^$ctag=device_pc
+192.0.2.2 cdn.ads.com.ov.test ads.com.ads.ov.test
+|ads.com.ads.ov.test^$dnstype=A
+*etric.img.cdn.ov.test^$dnstype=~AAAA
+ad.ads.ov.test
+|pix.stat.ads.ov.test^$ctag=device_pc
+/^pix\.cdn\.ov\.test$/
+/^cdn\.x\.cdn\.ov\.test$/$client=~127.0.0.2
+cdn.ov.test^$ctag=device_pc
+@@|ads.ov.test^$dnstype=~AAAA
+ad.ads.com.ads.ov.test^$client=~127.0.0.2
+||ads.com.ov.test^$dnstype=A
+|pix.cdn.ov.test^$denyallow=ads.ov.test
+||img.*ov.test^$client=~127.0.0.2
+||stat.ov.cdn.ov.test^$client=~127.0.0.2
+||ads.com.ads.ov.test^$client=127.0.0.2
+*.ov.test^$important
+|cdn.pix.ov.test^$dnsrewrite=192.0.2.42
+|img.stat.ads.ov.test^$dnsrewrite
+*ds.com.track.ov.test^$dnsrewrite=NOERROR;A;192.0.2.11
+metric.ad.ads.ov.test^$ctag=device_pc
+:: ad.ov.test ad.ov.test
+@@/^track\.pix\.ov\.test$/$important
+ad.ov.test^$dnsrewrite=NOERROR;TXT;t136
+|ad.ads.ov.test|
+/ads[a-z]+\.ov/$badfilter
+@@stat.ov.test^$important
+/ad[a-z]+\.ov/$dnsrewrite=192.0.2.178
+/^ads\.ad\.ads\.ov\.test$/
+|stat.ads.ov.test^$dnstype=~AAAA
+||cdn.ads.ov.test^$dnsrewrite=NOERROR;TXT;t78
+2001:db8::3 stat.pix.ov.test ov.metric.ov.test
+2001:db8::7 ads.com.cdn.ov.test metric.cdn.ov.test
+|track.ov.test|
+*etric.cdn.ov.test^$client=~127.0.0.2
+@@|metric.cdn.ov.test^$dnsrewrite=NOERROR;A;192.0.2.208
+||img.cdn.ov.test^$ctag=device_pc
+track.cdn.ov.test
+|ov.ov.ov.test|$dnsrewrite=NOERROR;A;192.0.2.249
+||ads.com.ad.ads.ov.test^$dnstype=~AAAA
+192.0.2.8 track.ads.com.ads.ov.test x.img.ov.test
+2001:db8::3 stat.cdn.cdn.ov.test track.stat.ov.test
+||ads.cdn.ov.test^$dnsrewrite=NOERROR;TXT;t187
+/ads[a-z]+\.ov/$dnsrewrite=NOERROR;TXT;t65
+||stat*ads.ov.test^
+||ad.ads.ov.test^$client=127.0.0.2
+@@/cdn[a-z]+\.ov/$dnsrewrite=NOERROR;TXT;t125
+||x.stat.a*cdn.ov.test^$dnsrewrite=NOERROR;A;192.0.2.104
+track.cdn.cdn.ov.test^$ctag=device_pc
+*.cdn.cdn.ov.test^$dnsrewrite=NXDOMAIN;;
+/ads[a-z]+\.ov/$dnstype=~AAAA
+||ov.stat.ov.test^
+@@x.ad.ov.test^$ctag=device_pc
+*ix.img.ov.test^
+|track.ads.com.ov.test|
+|ads.com.metric.ads.ov.test^$denyallow=ads.ov.test
+||ads.cdn.ov.*ads.ov.test^$dnsrewrite=192.0.2.122
+metric.ad.ov.test
+0.0.0.0 img.metric.ads.ov.test img.pix.ov.test
+|metric.x.ov.test|
+*mg.ads.ov.test^$ctag=device_pc
+/ads[a-z]+\.ov/$important
+stat.track.ov.test^$denyallow=ads.ov.test
+192.0.2.7 cdn.track.ov.test ad.ov.test
+@@/x[a-z]+\.ov/
+||img.stat.ads.ov.test^$dnsrewrite=192.0.2.208
+*rack.ads.ads.ov.test^$dnsrewrite=c70.example
+ad.ad.ov.test
+|ads.ov.test^$badfilter
+|pix.ov.test|$dnsrewrite=192.0.2.84
+/x[a-z]+\.ov/
+@@|x.ov.test^$dnstype=~AAAA
+/met[a-z]+\.ov/$dnsrewrite=192.0.2.192
+||ad.ad.cdn*ads.ov.test^$dnstype=~AAAA
+|ov.img.ads.ov.test^$denyallow=ads.ov.test
+||ads.track.ov.test^$dnsrewrite=c11.example
+||track.ads.ov.test^$dnsrewrite=NOERROR;A;192.0.2.199
+/^img\.ads\.ads\.ov\.test$/$dnsrewrite=NOERROR;A;192.0.2.10
+/^stat\.ads\.ov\.test$/
+@@/cdn[a-z]+\.ov/$dnsrewrite
+/ov[a-z]+\.ov/$dnsrewrite=c107.example
+/x[a-z]+\.ov/$dnstype=A
+@@|pix.cdn.ov.test|$badfilter
+@@||cdn.ad*cdn.ov.test^
+@@|ad.ov.test|$badfilter
+||metric.ov.test^$ctag=device_pc
+|x.ads.ov.test^
+||track.x.cdn.ov.test^$dnsrewrite=NOERROR;TXT;t150
+||cdn.ads.ov.test^$client=~127.0.0.2
+|pix.ads.ov.test^$client=127.0.0.2
+@@ads.cdn.ov.test^$denyallow=ads.ov.test
+||ads.ov.test^$ctag=device_pc
+||track.ads.ov.test^$dnsrewrite=NXDOMAIN;;
+||ad.cdn.ov.test^$denyallow=ads.ov.test
+/^cdn\.metric\.ads\.ov\.test$/
+2001:db8::8 ad.cdn.ov.test stat.ad.ads.ov.test
+*tat.track.ads.ov.test^$dnsrewrite=NOERROR;TXT;t210
+ads.ads.ov.test^$client=127.0.0.2
+img.ov.cdn.ov.test
+2001:db8::1 ad.track.cdn.ov.test ads.com.img.ads.ov.test
+||stat.cdn.ov.test^$dnsrewrite=192.0.2.182
+:: ads.ads.cdn.ov.test ov.metric.cdn.ov.test
+|img.cdn.ov.test|$badfilter
+||ads.cdn.ov.test^$client=127.0.0.2
+||ov.cd*ads.ov.test^
+||x.ads.ov.test^$client=~127.0.0.2
+||track.ads.ov.te*ov.test^$dnsrewrite
+|ad.metric.ov.test^$dnsrewrite=NOERROR;A;192.0.2.232
+||img.x.ads.ov.test^$dnsrewrite
+*.cdn.ov.test^$badfilter
+0.0.0.0 track.ov.test stat.ov.test
+metric.cdn.ov.test
+0.0.0.0 img.ads.com.cdn.ov.test x.ov.test
+@@|ads.cdn.ov.test^$ctag=device_pc
+192.0.2.4 x.ad.ov.test ad.ad.ov.test
+||ov.a*ads.ov.test^$client=127.0.0.2
+2001:db8::1 track.cdn.ov.test cdn.x.ov.test
+||ads.ads.ov.test^$ctag=device_pc
+*d.ov.test^
+/^metric\.ads\.ov\.test$/
+||ad.x.cdn.ov.test^$dnsrewrite=192.0.2.242
+/^stat\.cdn\.ov\.test$/$dnsrewrite
+/^ov\.img\.ov\.test$/$denyallow=ads.ov.test
+/^cdn\.ov\.test$/$dnsrewrite=NXDOMAIN;;
+|cdn.cdn.ov.test^$important
+@@|track.cdn.ov.test^$client=~127.0.0.2
+||ads.com.cdn.ov.tes*ov.test^$dnsrewrite=NOERROR;A;192.0.2.155
+2001:db8::7 img.metric.cdn.ov.test metric.ov.test
+|ad.metric.cdn.ov.test^$dnstype=A
+ads.com.metric.cdn.ov.test^$badfilter
+*ds.com.img.ov.test^$client=~127.0.0.2
+||ads.com.stat.ads.ov.test^$badfilter
+@@||metric.ads.ads.o*ads.ov.test^
+*v.ad.ov.test^$denyallow=ads.ov.test
+|img.cdn.ov.test^$dnsrewrite
+pix.ad.cdn.ov.test^$dnsrewrite=192.0.2.69
+||pix.ov.te*ov.test^$dnsrewrite=NOERROR;TXT;t83
+|cdn.ad.ads.ov.test|$important
+||img.ov.t*cdn.ov.test^$important
+||img.ads.ov.test^
+*mg.pix.cdn.ov.test^
+||pix.ads.ov.test^$important
+||cdn.ads.ov.test^$dnsrewrite=NOERROR;TXT;t216
+/^cdn\.cdn\.ov\.test$/
+||track.ads.com.ads.ov.test^$client=127.0.0.2
+||stat.pix.cdn.ov.test^$dnsrewrite=NXDOMAIN;;
+/^stat\.pix\.ads\.ov\.test$/$dnsrewrite=c250.example
+||stat.c*cdn.ov.test^
+2001:db8::7 x.ads.ov.test ads.ov.test
+||ads.com.cdn.ov.test^
+track.cdn.ov.test^
+||ad.cdn.o*ov.test^
+||pix.cdn.ov.test^$badfilter
+:: ads.com.track.ov.test img.cdn.cdn.ov.test
+0.0.0.0 img.ov.test pix.ov.test
+cdn.ads.ads.ov.test^$dnsrewrite
+|ads.ads.ov.test|
+/^ov\.ads\.ads\.ov\.test$/$ctag=device_pc
+/pix[a-z]+\.ov/$dnsrewrite=NOERROR;A;192.0.2.201
+||ov.ads.ov.test^$dnsrewrite=192.0.2.97
+|pix.ads.ov.test|$client=127.0.0.2
+||ad.ov.test^$ctag=device_pc
+:: img.ads.ov.test metric.ads.ov.test
+@@||ov.ads.ads.ov.test^$dnsrewrite=c198.example
+||ads.com.stat.ads.ov.test^$dnstype=~AAAA
+/cdn[a-z]+\.ov/$dnsrewrite=192.0.2.12
+metric.pix.ov.test^$dnsrewrite=c72.example
+2001:db8::4 ov.ov.ov.test ad.x.ov.test
+@@/^ad\.ov\.test$/
+:: ov.cdn.ov.test track.track.ads.ov.test
+/cdn[a-z]+\.ov/$dnsrewrite=c248.example
+@@|stat.ads.cdn.ov.test|$ctag=device_pc
+||metric.cdn.ov*cdn.ov.test^
+||pix.x.ov.test^
+||img.ov.test^$client=~127.0.0.2
+@@||metric.ov.test^$ctag=device_pc
+||cdn.cdn.ov.test^$important
+ov.ad.ads.ov.test^$dnsrewrite=NXDOMAIN;;
+*etric.cdn.ov.test^
+/cdn[a-z]+\.ov/
+/^pix\.cdn\.ov\.test$/
+*.ads.ads.ov.test^$important
+|img.cdn.ov.test^$dnsrewrite=NOERROR;A;192.0.2.45
+*v.ads.ov.test^$client=127.0.0.2
+||stat.ad.cdn.ov.test^$ctag=device_pc
+/^ads\.cdn\.cdn\.ov\.test$/$client=~127.0.0.2
+192.0.2.6 ov.ads.ads.ov.test pix.ads.ov.test
+@@|ads.ov.test^$dnstype=A
+*ds.ov.test^$client=~127.0.0.2
+||cdn.o*ads.ov.test^$denyallow=ads.ov.test
+127.0.0.1 img.ov.test x.cdn.ov.test
+|ov.ov.cdn.ov.test|$dnsrewrite=NXDOMAIN;;
+/^x\.ads\.com\.ov\.test$/$dnsrewrite=c64.example
+ads.com.ov.test
+2001:db8::4 img.ov.test x.pix.cdn.ov.test
+2001:db8::1 metric.ov.ads.ov.test ov.ov.test
+|img.ads.ads.ov.test^$dnstype=A
+||track.pix.cdn.ov.test^$denyallow=ads.ov.test
+|ad.img.cdn.ov.test^$client=~127.0.0.2
+/^ads\.com\.cdn\.ov\.test$/$ctag=device_pc
+||img.cdn.ov.test^
+||ads.com.stat.*ov.test^
+||pix.metric.ov.test^
+/^x\.ads\.ov\.test$/$dnsrewrite=NOERROR;A;192.0.2.211
+127.0.0.1 track.ads.ads.ov.test pix.ads.ov.test
+|ad.ov.cdn.ov.test^$dnsrewrite=NOERROR;TXT;t186
+||metric.stat.ov.test^$dnstype=A
+/^ov\.img\.ov\.test$/$dnsrewrite=NXDOMAIN;;
+||ads.ov.test*ads.ov.test^$dnsrewrite=NOERROR;TXT;t138
+|x.pix.ads.ov.test|$client=~127.0.0.2
+||x.ads.ov.test^$important
+||ov.ov.ads.ov.test^$dnsrewrite=c82.example
+127.0.0.1 metric.ads.ov.test ads.com.x.cdn.ov.test
+/met[a-z]+\.ov/
+|x.ov.test|
+*etric.ov.test^$dnsrewrite=NOERROR;A;192.0.2.224
+@@|x.cdn.ov.test^$denyallow=ads.ov.test
+:: ov.x.ov.test metric.cdn.ov.test
+||ad.cdn.ov.test*ov.test^
+||img.ads.ov.test^$dnsrewrite=192.0.2.64
+||stat.ov.test^$dnsrewrite=NOERROR;A;192.0.2.246
+/pix[a-z]+\.ov/
+||x.cdn.ov.t*cdn.ov.test^
+/^track\.ads\.ov\.test$/$dnstype=~AAAA
+metric.ads.ads.ov.test^
+/^pix\.img\.ov\.test$/$badfilter
+||ads.com.img.ov.test^$client=~127.0.0.2
+@@||cdn.ov.test^$badfilter
+|x.cdn.ov.test^$dnstype=~AAAA
+2001:db8::6 img.track.cdn.ov.test track.img.ads.ov.test
+stat.x.ads.ov.test^
+||ads.metric.cdn.ov.test^
+:: ov.ov.test img.ad.ov.test
+metric.metric.ov.test
+@@||ads.com.ad.ads.ov.test^$dnsrewrite=NOERROR;TXT;t231
+|img.cdn.ov.test^$dnsrewrite=c192.example
+|ad.cdn.ov.test^$dnsrewrite=NXDOMAIN;;
+*ds.com.ads.cdn.ov.test^$important
+*dn.ads.com.ov.test^$dnstype=A
+||cdn.cdn.cdn.ov.test^
+ad.cdn.cdn.ov.test^$dnsrewrite=NXDOMAIN;;
+127.0.0.1 x.img.ov.test ads.stat.ads.ov.test
+||ad.img.ov.t*ov.test^$dnsrewrite=NXDOMAIN;;
+||ads.ov.test^$dnsrewrite=NOERROR;A;192.0.2.28
+||ads.stat.ov.te*cdn.ov.test^$dnsrewrite=NOERROR;A;192.0.2.168
