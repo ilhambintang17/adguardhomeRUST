@@ -20,10 +20,13 @@ import (
 )
 
 type request struct {
-	Op    string         `json:"op"`
-	Lease *dhcpsvc.Lease `json:"lease"`
-	File  []byte         `json:"file"`
-	Steps []step         `json:"steps"`
+	Op     string         `json:"op"`
+	Lease  *dhcpsvc.Lease `json:"lease"`
+	File   []byte         `json:"file"`
+	Steps  []step         `json:"steps"`
+	Calls  []httpCall     `json:"calls"`
+	Frame  []byte         `json:"frame"`
+	Frames [][]byte       `json:"frames"`
 }
 
 type answer struct {
@@ -110,6 +113,21 @@ func execute(ctx context.Context, req request) (v any, err error) {
 		}()
 
 		return withDataDir(ctx, req, dir)
+	case "http_routes", "http":
+		dir, dirErr := os.MkdirTemp("", "agh-dhcp-http-oracle-")
+		if dirErr != nil {
+			return nil, dirErr
+		}
+		defer func() {
+			cleanupErr := os.RemoveAll(dir)
+			if err == nil {
+				err = cleanupErr
+			}
+		}()
+
+		return executeHTTP(ctx, req, dir)
+	case "v4_frame", "v6_frame":
+		return executeFrame(ctx, req)
 	default:
 		return nil, fmt.Errorf("unknown operation %q", req.Op)
 	}

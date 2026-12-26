@@ -17,7 +17,14 @@ Startup aplikasi Go memasang `dhcpd.Create` dan memuat `data/leases.json` sebelu
 
 `script` memakai jam tetap 2025-01-01 01:01:01 UTC, subnet IPv4 `192.0.2.0/24` dan IPv6 `2001:db8::/64`, serta penyimpanan JSON sementara. Langkahnya `add`, `update`, `remove`, `list`, `ip`, `host`, `mac`, dan `reset`. Respons berisi hasil tiap langkah dan isi berkas terakhir. `validate_lease` memeriksa lease dan mengembalikan status blokir. Objek lease mengikuti field Go `IP`, `Expiry`, `Hostname`, `HWAddr` (base64), dan `IsStatic`.
 
-`go test ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc` menguji harness dan tes Go. Oracle ini belum meliputi frame, alokasi paket, atau route HTTP. Saat mem-port handler, ambil frame dari `testdata` dan tes handler Go, lalu gunakan `NetworkDevice` palsu untuk membandingkan paket jawaban per byte dan baca ulang lease.
+`go test ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc` menguji harness dan tes Go. Oracle ini menangani alokasi paket di perangkat palsu untuk kasus frame yang disebutkan di bawah; kerangka frame untuk semua matriks handler Go dan seluruh jalur route belum lengkap. Saat mem-port handler, tambah fixture dari tes Go lalu bandingkan paket jawaban per byte dan baca ulang lease.
+
+### Frame Ethernet dan HTTP control
+
+- Operasi `v4_frame` dan `v6_frame` menerima `frame` (satu frame) atau `frames` (urutan frame), masing-masing byte array JSON/base64. Server memakai interface perangkat palsu, alamat dan jam tetap, database lease JSON sementara, lalu mengembalikan `responses` per frame, `leases` terurut IP, dan byte `file` setelah transaksi.
+- Kasus tetap mencakup DISCOVER → OFFER → REQUEST → ACK untuk v4 dan SOLICIT dengan rapid-commit → REPLY untuk v6. Tes memeriksa tipe pesan, IP yang ditawarkan/diberikan, lease, dan persistensi. Tambahkan frame dari matriks handler Go (NAK, release, decline, renew/rebind, custom options dan relay) sebagai vektor tetap sebelum menandai scope DHCP selesai.
+- Operasi `http_routes` mencatat semua method/path yang didaftarkan oleh `dhcpd.Create`. Operasi `http` menjalankan daftar panggilan pada registrar/mux Go yang sama, menangkap status dan body per permintaan. Tes tetap saat ini mencakup status, add/update/remove static lease, reset leases, JSON invalid dan method salah. Tambahkan kasus tiap handler `set_config`, `reset`, dan error validasi dari tes Go.
+- Oracle frame dan route ini menguji pembanding Go saja. Tes parity Rust wajib mengirim input JSON yang sama ke oracle dan implementasi Rust, membandingkan respons frame byte per byte, data lease, status dan body HTTP.
 
 ## Rencana uji veth
 

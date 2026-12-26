@@ -91,3 +91,63 @@ func TestBadDatabaseJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPRoutes(t *testing.T) {
+	res := ask(t, request{Op: "http_routes"})
+	require.Empty(t, res.Err)
+	var got struct {
+		Routes []struct {
+			Method string `json:"method"`
+			Path   string `json:"path"`
+		} `json:"routes"`
+	}
+	require.NoError(t, json.Unmarshal(res.OK, &got))
+	require.ElementsMatch(t, []struct {
+		Method string `json:"method"`
+		Path   string `json:"path"`
+	}{
+		{Method: "GET", Path: "/control/dhcp/status"},
+		{Method: "GET", Path: "/control/dhcp/interfaces"},
+		{Method: "POST", Path: "/control/dhcp/set_config"},
+		{Method: "POST", Path: "/control/dhcp/find_active_dhcp"},
+		{Method: "POST", Path: "/control/dhcp/add_static_lease"},
+		{Method: "POST", Path: "/control/dhcp/remove_static_lease"},
+		{Method: "POST", Path: "/control/dhcp/update_static_lease"},
+		{Method: "POST", Path: "/control/dhcp/reset"},
+		{Method: "POST", Path: "/control/dhcp/reset_leases"},
+	}, got.Routes)
+}
+
+func TestHTTPRouteCalls(t *testing.T) {
+	res := ask(t, request{
+		Op: "http",
+		Calls: []httpCall{
+			{Method: "GET", Path: "/control/dhcp/status"},
+			{Method: "POST", Path: "/control/dhcp/add_static_lease", Body: `{"mac":"02:00:00:00:00:01","ip":"192.0.2.101","hostname":"client"}`},
+			{Method: "POST", Path: "/control/dhcp/update_static_lease", Body: `{"mac":"02:00:00:00:00:01","ip":"192.0.2.102","hostname":"client-updated"}`},
+			{Method: "GET", Path: "/control/dhcp/status"},
+			{Method: "POST", Path: "/control/dhcp/remove_static_lease", Body: `{"mac":"02:00:00:00:00:01","ip":"192.0.2.102","hostname":"client-updated"}`},
+			{Method: "POST", Path: "/control/dhcp/reset_leases"},
+			{Method: "POST", Path: "/control/dhcp/add_static_lease", Body: "{"},
+			{Method: "GET", Path: "/control/dhcp/add_static_lease"},
+		},
+	})
+	require.Empty(t, res.Err)
+	var got httpResult
+	require.NoError(t, json.Unmarshal(res.OK, &got))
+	require.Len(t, got.Calls, 8)
+	require.Equal(t, []int{
+		200, 200, 200, 200, 200, 200, 400, 405,
+	}, []int{
+		got.Calls[0].Status,
+		got.Calls[1].Status,
+		got.Calls[2].Status,
+		got.Calls[3].Status,
+		got.Calls[4].Status,
+		got.Calls[5].Status,
+		got.Calls[6].Status,
+		got.Calls[7].Status,
+	})
+	require.Contains(t, got.Calls[3].Body, "client-updated")
+	require.Contains(t, got.Calls[3].Body, "192.0.2.102")
+}
