@@ -24,6 +24,11 @@
 | `aghos.OSWatcher` | Nama disimpan apa adanya tetapi event memakai direktori yang dibersihkan, sehingga berkas yang ditambahkan sebagai `./x`, `d//x`, atau `x` (relatif tanpa direktori) tidak pernah memicu event. Sama untuk berkas langsung di bawah `/` | `agh_os::watcher` |
 | golibs `stringutil.ContainsFold` | Lipatan huruf rune pertama hanya dicoba sekali: huruf ketiga dalam satu lipatan (K, k, tanda Kelvin; S, s, `ſ`) tidak dicari sebagai awal kecocokan. Potongan yang dibandingkan sepanjang byte `substr`, jadi huruf yang lipatannya beda panjang tidak cocok di tengah teks | `agh_base::stringutil::contains_fold` |
 | golibs `hostsfile.DefaultStorage.Add` | Record tanpa nama tetap membuat entri kosong untuk alamatnya, sehingga ikut terlihat di `RangeNames` dan `Equal` | `agh_base::hostsfile::DefaultStorage::add` |
+| miekg/dns `IsFqdn` | Garis miring terbalik sebelum titik akhir dihitung dari awal rune terakhir yang bukan garis miring, jadi huruf non-ASCII menggeser hitungan | `agh_dnsmsg::is_fqdn` |
+| miekg/dns `dddToByte` | Escape `\DDD` di atas 255 melimpah sebagai byte (`\256` menjadi 0) | `agh_dnsmsg` `name::ddd_to_byte` |
+| miekg/dns `NSEC3.len` | Panjang record dihitung dua oktet lebih besar daripada yang ditulis | `agh_dnsmsg` `rdata` (`wire_len`) |
+| miekg/dns `EDNS0_TCP_KEEPALIVE.String` | `timeout * 100` dihitung dalam uint16 sehingga melimpah | `agh_dnsmsg::Edns0` |
+| miekg/dns `Msg.Truncate` | Kalau OPT lebih besar daripada ukuran minta, sisa ukuran menjadi negatif dan semua record dibuang | `agh_dnsmsg::Msg::truncate` |
 | golibs `netutil.PreferIPv4`, `PreferIPv6` | Dari dua alamat tidak sah, yang pertama selalu dianggap lebih besar, jadi ini bukan urutan total | `agh_base::netutil::prefer_ipv4` |
 | `strconv.ParseFloat` | Eksponen desimal berhenti dihitung di 10000, sehingga angka dengan mantisa sangat panjang bernilai salah (`0.` + 100000 nol + `1e100001` menjadi 0) | `agh_base::strconv::parse_float` |
 | `ossvc.manager.restart`, `start`, `stop` | Di System V, kalau perintah gagal tetapi skrip init.d berhasil, error pertama tetap dikembalikan | `agh_sys::ossvc::Manager` |
