@@ -7,9 +7,9 @@ Keputusan: `DECISIONS.md`. Istilah: `GLOSSARY.md`. Fitur: `FEATURES.md`. Posisi 
 |---|---|---|---|
 | 0 | Pembanding | `oracle/`, `app-inputs/`, `app-cases/` | selesai, diverifikasi 2026-12-26 (Go lawan Go 0 beda di 12 skenario; `agh-mut` ketahuan) |
 | 1 | Dasar | `agh-base`, `agh-json`, `agh-os` | selesai 2026-12-26: direview, temuan diperbaiki, sudah di `rust-rewrite` (`f546816d`) |
-| 1b | Codec DNS (prasyarat Scope 2 & 3) | `agh-dnsmsg` | dikerjakan sejak 2026-12-26, branch `s-dnsmsg` |
-| 2 | Mesin filter | `agh-urlfilter` | terbuka (butuh Scope 1 + `agh-dnsmsg`) |
-| 3 | Proxy DNS dasar | `agh-dnsproxy` | terbuka (butuh Scope 1 + `agh-dnsmsg`) |
+| 1b | Codec DNS (prasyarat Scope 2 & 3) | `agh-dnsmsg` | selesai 2026-12-26, sudah di `rust-rewrite` |
+| 2 | Mesin filter | `agh-urlfilter` | dikerjakan sejak 2026-12-26, branch `s2-urlfilter` |
+| 3 | Proxy DNS dasar | `agh-dnsproxy` | dikerjakan sejak 2026-12-26, branch `s3-dnsproxy` |
 | M1 | Irisan tipis dan benchmark | `agh-slice` | terbuka |
 | 3b | Penyimpanan bbolt (prasyarat Scope 4) | `agh-bbolt` | dikerjakan sejak 2026-12-26, branch `s-bbolt` |
 | 4 | Config | `agh-config`, `agh-net`, `agh-user` | terbuka (butuh M1 + `agh-bbolt`) |
