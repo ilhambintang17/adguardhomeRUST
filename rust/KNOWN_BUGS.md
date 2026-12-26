@@ -12,3 +12,7 @@
 | `bluele/gcache` `Set` | Menimpa nilai tidak mengganti waktu kedaluwarsa entri lama | `agh_os::cache::LruCache` |
 | golibs `slogutil.AdGuardLegacyHandler` | Spasi tertinggal di akhir baris bila atribut yang dihitung tidak ditampilkan (kunci prefix ganda atau kunci yang dipakai `slog`) | `agh_os::log` |
 | `internal/home/log.go` | Komentar menyebut log bawaan ke stdout, padahal paket `log` menulis ke stderr | `agh_os::log` |
+| `ossvc.manager.restart`, `start`, `stop` | Di System V, kalau perintah gagal tetapi skrip init.d berhasil, error pertama tetap dikembalikan | `agh_sys::ossvc::Manager` |
+| `ossvc.manager.reload` | Berkas PID berisi angka negatif selain -1 mengirim `SIGHUP` ke grup proses | `agh_sys::ossvc::Manager::reload` |
+| `kardianos/service` skrip OpenRC | Argumen masuk `command_args` tanpa tanda kutip atau escape | `agh_sys::ossvc` |
+| `ossvc` skrip System V, OpenWrt, rcS | `cmd="..."` berisi argumen bertanda kutip, sehingga argumen berspasi dijalankan sebagai perintah lain | `agh_sys::ossvc` |
