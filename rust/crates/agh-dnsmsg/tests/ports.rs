@@ -257,7 +257,7 @@ fn nsec_bitmap_round_trip() {
 #[test]
 fn len_of_records_without_data() {
     for t in [TYPE_A, TYPE_AAAA, TYPE_L32] {
-        let mut m = Msg {
+        let m = Msg {
             answer: vec![rr("example.org.", t, RData::empty(t))],
             ..Msg::default()
         };
@@ -331,7 +331,7 @@ fn edns_options_round_trip() {
 }
 
 fn svcb(value: Vec<SvcbParam>) -> Msg {
-    let mut m = Msg {
+    Msg {
         answer: vec![rr(
             ".",
             TYPE_SVCB,
@@ -342,9 +342,7 @@ fn svcb(value: Vec<SvcbParam>) -> Msg {
             })),
         )],
         ..Msg::default()
-    };
-
-    m
+    }
 }
 
 /// `TestDecodeBadSVCB`.
