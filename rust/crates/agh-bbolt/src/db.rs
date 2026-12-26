@@ -21,6 +21,7 @@ const PAGE_SIZE: usize = 4096;
 const NO_FREELIST: u64 = u64::MAX;
 const MAX_KEY: usize = 32768;
 const MAX_VALUE: usize = (1 << 31) - 2;
+const MAX_TXID: u64 = u64::MAX - 1;
 /// Trees of real files are a few pages deep; a deeper one has a loop.
 const MAX_DEPTH: usize = 64;
 /// The bytes of a meta page after the page header.
@@ -450,7 +451,7 @@ fn read_meta(file: &File) -> Result<Meta> {
     };
     meta.page_size = page_size;
     let end = meta.pgid.checked_mul(u64::from(page_size));
-    if meta.pgid < 2 || end.is_none_or(|end| end > len) || meta.txid == u64::MAX {
+    if meta.pgid < 2 || end.is_none_or(|end| end > len) || meta.txid > MAX_TXID {
         return Err(Error::Invalid);
     }
 
@@ -690,6 +691,9 @@ impl Tx<'_> {
         }
         if self.db.lost {
             return Err(Error::Corrupt("unknown state after a failed commit"));
+        }
+        if self.db.meta.txid >= MAX_TXID {
+            return Err(Error::Corrupt("transaction ID exhausted"));
         }
         // The pages that the meta page before this one uses must not be
         // written over until this one is surely on disk.
@@ -1040,4 +1044,35 @@ fn spill_root(pages: &mut Pages, page_size: usize, node: Node) -> u64 {
 
     // A node, even an empty one, takes at least one page.
     level.first().map_or(0, |l| l.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Db, Error};
+    use crate::faults::common::TempDir;
+
+    #[test]
+    fn exhausted_transaction_id_leaves_the_database_readable() {
+        let dir = TempDir::new("transaction-id");
+        let path = dir.file("db");
+        let mut db = Db::open(&path, 0o600, None).unwrap();
+        db.meta.txid = u64::MAX - 2;
+
+        let mut tx = db.begin().unwrap();
+        tx.create_bucket_if_not_exists(b"first").unwrap();
+        tx.commit().unwrap();
+
+        db.disk.log.clear();
+        let mut tx = db.begin().unwrap();
+        tx.create_bucket_if_not_exists(b"second").unwrap();
+        assert!(matches!(
+            tx.commit(),
+            Err(Error::Corrupt("transaction ID exhausted"))
+        ));
+        assert!(db.disk.log.is_empty());
+        drop(db);
+
+        let mut db = Db::open(&path, 0o600, None).unwrap();
+        assert_eq!(db.begin().unwrap().buckets().unwrap(), [b"first".to_vec()]);
+    }
 }

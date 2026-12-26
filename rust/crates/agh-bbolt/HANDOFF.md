@@ -14,6 +14,7 @@ Format berkas `go.etcd.io/bbolt` v1.5.1 dan nilai gob `unitDB` dari `stats.db`. 
 
 - Gagal menulis atau sync halaman data: state tidak berubah, transaksi berikutnya boleh jalan.
 - Gagal menulis atau sync meta: meta dan freelist dibaca ulang dari berkas (seperti rollback Go). Commit berikutnya menulis ulang dan sync meta itu dulu; selama gagal, tidak ada halaman data yang ditulis. Kalau pembacaan ulang gagal, commit ditolak sampai berkas dibuka lagi.
+- Jika ID transaksi sudah mencapai `u64::MAX - 1`, commit berikutnya ditolak sebelum menulis. ID yang terakhir ditulis tetap bisa dibuka kembali.
 
 ## Untuk scope berikutnya
 
@@ -22,10 +23,12 @@ Format berkas `go.etcd.io/bbolt` v1.5.1 dan nilai gob `unitDB` dari `stats.db`. 
 
 ## Bukti
 
-- `cargo test -p agh-bbolt`: skrip acak di Go dan Rust (juga bergantian pada satu berkas), `tx.Check()` Go pada tulisan Rust, proses dibunuh saat menulis (40 kali), meta page robek, berkas tanpa freelist, freelist lebih dari 0xFFFF halaman, bucket bersarang, berkas rusak, gob dua arah dan aliran yang dimutasi.
+- `cargo test -p agh-bbolt` pada `aa89592f` lolos 19 tes. Cakupan mencakup skrip acak Go/Rust, `tx.Check()` Go pada tulisan Rust, proses dibunuh saat menulis (40 kali), meta page robek, berkas tanpa freelist, freelist lebih dari 0xFFFF halaman, bucket bersarang, berkas rusak, dan gob dua arah.
 - `src/faults.rs`: setiap write dan sync dalam commit digagalkan (juga dua commit berturut-turut) lalu diperiksa `tx.Check()` Go, urutan data, sync, meta, sync, dan branch selalu beranak dua atau lebih.
-- `AGH_FUZZ_SECS=600` untuk `scripts_same`, `damaged_files`, `decode_same`.
-- `stats.db` dari `bin/ageddata`: `AGH_STATS_DB=<berkas> cargo test -p agh-bbolt --test gob real_stats -- --ignored`.
+- `cargo test -p agh-bbolt --lib exhausted_transaction_id_leaves_the_database_readable` awalnya gagal karena commit menulis ID yang tidak dapat dibaca ulang. Setelah guard ditambahkan, tes lolos dan memastikan penolakan tidak menulis ke disk.
+- `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --tests -- --nocapture --test-threads=2` sedang dijalankan pada `aa89592f`. `scripts_same_as_go` dan `decode_same_as_go` membandingkan hasil Go dan Rust. `damaged_files_do_not_panic` memeriksa ketahanan Rust pada mutasi berkas buatan Go.
+- `AGH_STATS_DB=<path absolut>/stats.db cargo test -p agh-bbolt --test gob real_stats_db -- --ignored --nocapture` pada `aa89592f` lolos dengan 5 unit dari `bin/ageddata`.
+- `cargo fmt --check` pada worktree `s-bbolt` lolos.
 - Tes `internal/stats/unit_internal_test.go` menguji logika `stats` (scope 9) dan `sessionstorage_test.go` logika `aghuser` (scope 4), jadi belum di-port di sini.
 
 ## Belum diuji / batasan

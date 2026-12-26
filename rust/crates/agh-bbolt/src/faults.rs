@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 #[path = "../tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
 
 use std::path::Path;
 
