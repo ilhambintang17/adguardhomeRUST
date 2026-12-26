@@ -6,6 +6,8 @@ Baca file ini dulu, lalu `MAP.md`, `REVIEW-PLAN.md`, `DECISIONS.md`, dan `../../
 
 ## Posisi
 
+Pembaruan 2026-12-26: Tahap A lolos verifikasi penuh (Go lawan Go 0 beda di 12 skenario; `agh-mut` pada `default` gagal dengan 238 beda). Uji `agh-mut` butuh sekitar 60 detik, jadi jangan dibatasi 55 detik. Tiga agen sedang menyelesaikan Scope 1.
+
 ### Tahap A (`rust/REVIEW-PLAN.md` & harness, di `rust-rewrite`)
 Semua temuan ADR & harness utama sudah ditulis dan diuji sebagian besar; tinggal verifikasi final satu run penuh `dnsdiff` tanpa interupsi:
 - **ADR & MAP selesai:** `ADR-006` diperbarui (jendela 5-byte Go `shortcut.go:66-83` + urutan `match.go:177-193`), `ADR-013` (penerjemah regexp Go RE2), `ADR-014`..`ADR-018` (`h3` + `h3-quinn` + `quinn`, `x509-parser`/`pkcs*`/`sec1`/`rcgen`, `saphyr`, DNSCrypt crypto crates, `rustls` `aws-lc-rs` ML-DSA + penolakan CBC/3DES di `override_tls_ciphers`), `ADR-019` (`goslice` + anggaran CPU M1), dan `MAP.md` (tambah `1b agh-dnsmsg` sebelum Scope 2/3 dan `3b agh-bbolt` sebelum Scope 4).
