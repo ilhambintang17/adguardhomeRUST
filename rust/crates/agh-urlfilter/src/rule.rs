@@ -52,7 +52,7 @@ pub(crate) fn is_ignored(line: &[u8]) -> bool {
 
     // Match Go's findCosmeticRuleMarker: inspect only the first '#' and first '$',
     // and treat a marker preceded by an ASCII space as a hosts comment, not cosmetic.
-    for first in [b'#', b'$'] {
+    for first in *b"#$" {
         if let Some(i) = line.iter().position(|&b| b == first)
             && (i == 0 || line[i - 1] != b' ')
             && MARKERS.iter().any(|marker| line[i..].starts_with(marker))
@@ -128,6 +128,7 @@ impl NetworkRule {
 pub(crate) struct NetworkSpec {
     pub(crate) pattern: ByteString,
     pub(crate) shortcut: ByteString,
+    matches_nothing: bool,
     pub(crate) rewrite: Option<Box<DnsRewrite>>,
     pub(crate) limits: Option<Box<Limits>>,
     pub(crate) enabled: u32,
@@ -148,6 +149,7 @@ impl NetworkSpec {
         let (original, options) = split_pattern(text);
         let mut rule = Self {
             allow,
+            matches_nothing: original == b"^",
             ..Self::default()
         };
         for option in split_escaped(&options, b',') {
@@ -325,7 +327,8 @@ impl NetworkSpec {
         url: &HostUrl<'_>,
         regexp: impl FnOnce(&[u8]) -> bool,
     ) -> bool {
-        if self.enabled & THIRD_PARTY != 0
+        if self.matches_nothing
+            || self.enabled & THIRD_PARTY != 0
             || (self.permits != 0 && self.permits & DOCUMENT == 0)
             || self.denies & DOCUMENT != 0
             || !pattern::contains(url.bytes(), &self.shortcut)

@@ -124,7 +124,6 @@ pub(crate) fn normalize(pattern: &[u8]) -> Cow<'_, [u8]> {
     let Some(base) = pattern.strip_suffix(b"/*") else {
         return Cow::Borrowed(pattern);
     };
-
     let mut normalized = Vec::with_capacity(base.len() + 1);
     normalized.extend_from_slice(base);
     normalized.push(b'^');
@@ -154,7 +153,7 @@ pub(crate) fn regexp_builder(pattern: &str) -> RegexBuilder {
 }
 
 pub(crate) fn matches_plain(pattern: &[u8], req: &HostUrl<'_>, case_sensitive: bool) -> bool {
-    if pattern == b"^" || std::str::from_utf8(pattern).is_err() {
+    if std::str::from_utf8(pattern).is_err() {
         return false;
     }
     if matches!(pattern, b"||" | b"|" | b"*" | b"") {

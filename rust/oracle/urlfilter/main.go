@@ -98,12 +98,13 @@ func network(rr []*rules.NetworkRule) (res []*result) {
 }
 
 type match struct {
-	Matched bool      `json:"matched"`
-	Basic   *result   `json:"basic"`
-	V4      []result  `json:"v4"`
-	V6      []result  `json:"v6"`
-	Network []*result `json:"network"`
-	Rewrite []*result `json:"rewrite"`
+	Matched    bool      `json:"matched"`
+	Basic      *result   `json:"basic"`
+	V4         []result  `json:"v4"`
+	V6         []result  `json:"v6"`
+	Network    []*result `json:"network"`
+	Rewrite    []*result `json:"rewrite"`
+	RewriteAll []*result `json:"rewrite_all"`
 }
 
 type matchResult struct {
@@ -132,12 +133,13 @@ func matchLists(lists []list, queries []query) (res *matchResult, err error) {
 	for _, q := range queries {
 		r, matched := eng.MatchRequest(q.request())
 		res.Matches = append(res.Matches, match{
-			Matched: matched,
-			Basic:   networkResult(r.NetworkRule),
-			V4:      hosts(r.HostRulesV4),
-			V6:      hosts(r.HostRulesV6),
-			Network: network(r.NetworkRules),
-			Rewrite: network(r.DNSRewrites()),
+			Matched:    matched,
+			Basic:      networkResult(r.NetworkRule),
+			V4:         hosts(r.HostRulesV4),
+			V6:         hosts(r.HostRulesV6),
+			Network:    network(r.NetworkRules),
+			Rewrite:    network(r.DNSRewrites()),
+			RewriteAll: network(r.DNSRewritesAll()),
 		})
 	}
 

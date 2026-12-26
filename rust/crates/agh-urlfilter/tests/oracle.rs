@@ -70,6 +70,32 @@ impl Query {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "compactly constructs all DNS request metadata for oracle cases"
+)]
+fn query(
+    host: impl Into<Vec<u8>>,
+    ip: &str,
+    country: &str,
+    asn: u32,
+    rrtype: u16,
+    tags: &[&str],
+    clients: &[&str],
+    answer: bool,
+) -> Query {
+    Query {
+        host: host.into(),
+        ip: ip.to_owned(),
+        country: country.to_owned(),
+        asn,
+        rrtype,
+        tags: tags.iter().map(|s| (*s).to_owned()).collect(),
+        clients: clients.iter().map(|s| (*s).to_owned()).collect(),
+        answer,
+    }
+}
+
 #[derive(Debug)]
 enum Input {
     Match {
@@ -151,6 +177,7 @@ impl Input {
                                 "rewrite",
                                 arr(m.dns_rewrites().into_iter().map(matched_rule)),
                             ),
+                            ("rewrite_all", arr(m.dns_rewrites_all().map(matched_rule))),
                         ])
                     })
                 });
@@ -524,6 +551,50 @@ fn fixed() -> Vec<Input> {
     .map(|rule| Input::rule(rule, &hosts))
     .collect();
 
+    cases.push(Input::Match {
+        lists: vec![(1, b"@@/*$ctag=test|~none".to_vec())],
+        queries: vec![
+            query(
+                "sub.example.blogspot.com",
+                "",
+                "",
+                0,
+                0,
+                &["test"],
+                &[],
+                false,
+            ),
+            query("example.co.uk", "", "", 0, 0, &["test"], &[], false),
+            query("example.co.uk", "", "", 0, 0, &[], &[], false),
+        ],
+    });
+
+    cases.push(Input::Match {
+        lists: vec![(
+            1,
+            concat!(
+                "/^stats?\\./\n",
+                "||stats.test.com^\n",
+                "@@/^stats?\\./\n",
+                "||example.org^\n",
+                "@@||example.org^\n",
+                "||example.org^$important\n",
+                "@@||example.org^$stealth\n",
+                "://protocol.example\n",
+                "/$client=127.0.0.1"
+            )
+            .as_bytes()
+            .to_vec(),
+        )],
+        queries: vec![
+            Query::new("stats.test.com"),
+            Query::new("example.org"),
+            Query::new("protocol.example"),
+            query("other.example", "127.0.0.1", "", 0, 0, &[], &[], false),
+            query("other.example", "127.0.0.2", "", 0, 0, &[], &[], false),
+        ],
+    });
+
     for name in [
         "third-party",
         "~first-party",
@@ -628,6 +699,304 @@ fn fixed() -> Vec<Input> {
     cases.push(Input::Match {
         lists: vec![(8, Vec::new()), (8, Vec::new())],
         queries: Vec::new(),
+    });
+
+    // Port the contextual cases in dnsengine_test.go: client identifiers and
+    // addresses, tag exclusions, response GeoIP, DNS types, and tie-breaking.
+    cases.push(Input::Match {
+        lists: vec![(
+            1,
+            concat!(
+                "||host0^$client=127.0.0.1\n",
+                "||host1^$client=~127.0.0.1\n",
+                "||host2^$client=2001::c0:ffee\n",
+                "||host3^$client=~2001::c0:ffee\n",
+                "||host4^$client=127.0.0.1/24\n",
+                "||host5^$client=~127.0.0.1/24\n",
+                "||host6^$client=2001::c0:ffee/120\n",
+                "||host7^$client=~2001::c0:ffee/120\n",
+                "||host8^$client='Frank\\'s laptop'\n",
+                "||host9^$client=0.0.0.0\n",
+                "||host10^$client=::"
+            )
+            .as_bytes()
+            .to_vec(),
+        )],
+        queries: vec![
+            query("host0", "127.0.0.1", "", 0, 0, &[], &[], false),
+            query("host0", "127.0.0.2", "", 0, 0, &[], &[], false),
+            query("host1", "127.0.0.1", "", 0, 0, &[], &[], false),
+            query("host1", "127.0.0.2", "", 0, 0, &[], &[], false),
+            query("host2", "2001::c0:ffee", "", 0, 0, &[], &[], false),
+            query("host2", "2001::c0:ffef", "", 0, 0, &[], &[], false),
+            query("host3", "2001::c0:ffee", "", 0, 0, &[], &[], false),
+            query("host3", "2001::c0:ffef", "", 0, 0, &[], &[], false),
+            query("host4", "127.0.0.254", "", 0, 0, &[], &[], false),
+            query("host4", "127.0.1.1", "", 0, 0, &[], &[], false),
+            query("host5", "127.0.0.254", "", 0, 0, &[], &[], false),
+            query("host5", "127.0.1.1", "", 0, 0, &[], &[], false),
+            query("host6", "2001::c0:ff07", "", 0, 0, &[], &[], false),
+            query("host6", "2001::c0:feee", "", 0, 0, &[], &[], false),
+            query("host7", "2001::c0:ff07", "", 0, 0, &[], &[], false),
+            query("host7", "2001::c0:feee", "", 0, 0, &[], &[], false),
+            query("host8", "", "", 0, 0, &[], &["Frank's laptop"], false),
+            query("host8", "", "", 0, 0, &[], &["Franks laptop"], false),
+            query("host9", "0.0.0.0", "", 0, 0, &[], &[], false),
+            query("host9", "127.0.0.1", "", 0, 0, &[], &[], false),
+            query("host10", "", "", 0, 0, &[], &[], false),
+            query("host10", "::", "", 0, 0, &[], &[], false),
+            query("host10", "2001::1", "", 0, 0, &[], &[], false),
+        ],
+    });
+
+    cases.push(Input::Match {
+        lists: vec![(
+            1,
+            concat!(
+                "||host1^$ctag=pc|printer\n",
+                "||host1^\n",
+                "||host2^$ctag=pc|printer\n",
+                "||host2^$ctag=pc|printer|router\n",
+                "||host3^$ctag=~pc|~router\n",
+                "||host4^$ctag=~pc|router\n",
+                "||host5^$ctag=pc|printer\n",
+                "||host5^$ctag=pc|printer,badfilter\n",
+                "||host6^$ctag=pc|printer\n",
+                "||host6^$badfilter\n",
+                "||host7^$ctag=~pc\n",
+                "||host7^$ctag=~pc,badfilter"
+            )
+            .as_bytes()
+            .to_vec(),
+        )],
+        queries: vec![
+            query("host1", "", "", 0, 0, &["phone"], &[], false),
+            query("host1", "", "", 0, 0, &["pc"], &[], false),
+            query("host2", "", "", 0, 0, &["phone", "printer"], &[], false),
+            query("host2", "", "", 0, 0, &["phone"], &[], false),
+            query("host2", "", "", 0, 0, &[], &[], false),
+            query("host3", "", "", 0, 0, &["phone", "printer"], &[], false),
+            query("host3", "", "", 0, 0, &["pc"], &[], false),
+            query("host4", "", "", 0, 0, &["phone", "router"], &[], false),
+            query("host4", "", "", 0, 0, &["pc", "router"], &[], false),
+            query("host5", "", "", 0, 0, &["pc"], &[], false),
+            query("host6", "", "", 0, 0, &["pc"], &[], false),
+            query("host7", "", "", 0, 0, &["phone"], &[], false),
+        ],
+    });
+
+    cases.push(Input::Match {
+        lists: vec![(
+            1,
+            concat!(
+                "||host0^$respgeo=FR\n",
+                "||host1^$respgeo=~FR\n",
+                "||host2^$respgeo=--\n",
+                "||host3^$respgeo=~--\n",
+                "||host4^$respgeo=FR|DE\n",
+                "||host5^$respgeo=AS123\n",
+                "||host6^$respgeo=~AS123"
+            )
+            .as_bytes()
+            .to_vec(),
+        )],
+        queries: vec![
+            query("host0", "", "FR", 0, 0, &[], &[], true),
+            query("host0", "", "DE", 0, 0, &[], &[], true),
+            query("host1", "", "FR", 0, 0, &[], &[], true),
+            query("host1", "", "DE", 0, 0, &[], &[], true),
+            query("host2", "", "", 0, 0, &[], &[], true),
+            query("host2", "", "FR", 0, 0, &[], &[], true),
+            query("host3", "", "", 0, 0, &[], &[], true),
+            query("host3", "", "FR", 0, 0, &[], &[], true),
+            query("host4", "", "FR", 0, 0, &[], &[], true),
+            query("host4", "", "DE", 0, 0, &[], &[], true),
+            query("host4", "", "RU", 0, 0, &[], &[], true),
+            query("host5", "", "", 123, 0, &[], &[], true),
+            query("host5", "", "", 456, 0, &[], &[], true),
+            query("host6", "", "", 123, 0, &[], &[], true),
+            query("host6", "", "", 456, 0, &[], &[], true),
+        ],
+    });
+
+    cases.push(Input::Match {
+        lists: vec![(
+            1,
+            concat!(
+                "||simple^$dnstype=AAAA\n",
+                "||simple_case^$dnstype=aaaa\n",
+                "||reverse^$dnstype=~AAAA\n",
+                "||multiple^$dnstype=A|AAAA\n",
+                "||multiple_reverse^$dnstype=~A|~AAAA\n",
+                "||multiple_different^$dnstype=~A|AAAA\n",
+                "||simple_client^$client=127.0.0.1,dnstype=AAAA\n",
+                "||priority^$client=127.0.0.1\n",
+                "||priority^$client=127.0.0.1,dnstype=AAAA"
+            )
+            .as_bytes()
+            .to_vec(),
+        )],
+        queries: vec![
+            query("simple", "", "", 0, 28, &[], &[], false),
+            query("simple", "", "", 0, 1, &[], &[], false),
+            query("simple_case", "", "", 0, 28, &[], &[], false),
+            query("simple_case", "", "", 0, 1, &[], &[], false),
+            query("reverse", "", "", 0, 28, &[], &[], false),
+            query("reverse", "", "", 0, 1, &[], &[], false),
+            query("multiple", "", "", 0, 28, &[], &[], false),
+            query("multiple", "", "", 0, 1, &[], &[], false),
+            query("multiple", "", "", 0, 5, &[], &[], false),
+            query("multiple_reverse", "", "", 0, 28, &[], &[], false),
+            query("multiple_reverse", "", "", 0, 1, &[], &[], false),
+            query("multiple_reverse", "", "", 0, 5, &[], &[], false),
+            query("multiple_different", "", "", 0, 28, &[], &[], false),
+            query("multiple_different", "", "", 0, 1, &[], &[], false),
+            query("multiple_different", "", "", 0, 5, &[], &[], false),
+            query("simple_client", "127.0.0.1", "", 0, 28, &[], &[], false),
+            query("simple_client", "127.0.0.2", "", 0, 28, &[], &[], false),
+            query("simple_client", "127.0.0.1", "", 0, 1, &[], &[], false),
+            query("priority", "127.0.0.1", "", 0, 28, &[], &[], false),
+            query("priority", "127.0.0.1", "", 0, 1, &[], &[], false),
+        ],
+    });
+
+    // DNS rewrite selection, exclusions, priorities, and exception ordering
+    // from dnsrewrite_test.go.
+    let rewrite_rules = concat!(
+        "|disable-one^$dnsrewrite=127.0.0.1\n",
+        "|disable-one^$dnsrewrite=127.0.0.2\n",
+        "@@||disable-one^$dnsrewrite=127.0.0.1\n",
+        "|priority^$dnsrewrite=127.0.0.1\n",
+        "||priority^\n",
+        "|priority-important^$dnsrewrite=127.0.0.1\n",
+        "||priority-important^$important\n",
+        "|simple-exc^$dnsrewrite=127.0.0.1\n",
+        "@@||simple-exc^\n",
+        "@@|exc-exc^$dnsrewrite=127.0.0.1\n",
+        "@@||exc-exc^\n",
+        "@@||exc-exc-order^\n",
+        "@@|exc-exc-order^$dnsrewrite=127.0.0.1\n",
+        "|priority-rewrite-important^$important,dnsrewrite=127.0.0.1\n",
+        "@@||priority-rewrite-important^$dnsrewrite\n",
+        "|priority-rewrite-exc-important^$important,dnsrewrite=127.0.0.1\n",
+        "@@||priority-rewrite-exc-important^$important,dnsrewrite\n",
+        "|disable-cname^$dnsrewrite=127.0.0.1\n",
+        "|disable-cname^$dnsrewrite=new-cname\n",
+        "@@||disable-cname^$dnsrewrite=new-cname\n",
+        "|disable-cname-many^$dnsrewrite=127.0.0.1\n",
+        "|disable-cname-many^$dnsrewrite=new-cname-1\n",
+        "|disable-cname-many^$dnsrewrite=new-cname-2\n",
+        "@@||disable-cname-many^$dnsrewrite=new-cname-1\n",
+        "|disable-all^$dnsrewrite=127.0.0.1\n",
+        "|disable-all^$dnsrewrite=127.0.0.2\n",
+        "@@||disable-all^$dnsrewrite\n",
+        "|disable-all-order^$dnsrewrite=127.0.0.1\n",
+        "@@||disable-all-order^$dnsrewrite=\n",
+        "|disable-all-order^$dnsrewrite=127.0.0.2\n",
+        "|priority-disable-important^$important,dnsrewrite=127.0.0.1\n",
+        "@@||priority-disable-important^$dnsrewrite=127.0.0.1\n",
+        "|priority-disable-exc-important^$important,dnsrewrite=127.0.0.1\n",
+        "@@||priority-disable-exc-important^$dnsrewrite=127.0.0.1\n",
+        "@@||excluded.example^$dnsrewrite=127.0.0.1\n",
+        "@@||excluded.example^$dnsrewrite=127.0.0.2\n",
+        "excluded.example^$dnsrewrite=127.0.0.2\n",
+        "excluded.example^$dnsrewrite=127.0.0.1"
+    );
+    cases.push(Input::Match {
+        lists: vec![(1, rewrite_rules.as_bytes().to_vec())],
+        queries: [
+            "disable-one",
+            "priority",
+            "priority-important",
+            "simple-exc",
+            "exc-exc",
+            "exc-exc-order",
+            "priority-rewrite-important",
+            "priority-rewrite-exc-important",
+            "disable-cname",
+            "disable-cname-many",
+            "disable-all",
+            "disable-all-order",
+            "priority-disable-important",
+            "priority-disable-exc-important",
+            "excluded.example",
+        ]
+        .iter()
+        .map(|host| Query::new(*host))
+        .collect(),
+    });
+
+    let rewrite_type_rules = concat!(
+        "|short-v4^$dnsrewrite=127.0.0.1\n",
+        "|short-v4-multiple^$dnsrewrite=127.0.0.1\n",
+        "|short-v4-multiple^$dnsrewrite=127.0.0.2\n",
+        "|normal-v4^$dnsrewrite=NOERROR;A;127.0.0.1\n",
+        "|normal-v4-multiple^$dnsrewrite=NOERROR;A;127.0.0.1\n",
+        "|normal-v4-multiple^$dnsrewrite=NOERROR;A;127.0.0.2\n",
+        "|short-v6^$dnsrewrite=::1\n",
+        "|short-v6-multiple^$dnsrewrite=::1\n",
+        "|short-v6-multiple^$dnsrewrite=::2\n",
+        "|normal-v6^$dnsrewrite=NOERROR;AAAA;::1\n",
+        "|normal-v6-multiple^$dnsrewrite=NOERROR;AAAA;::1\n",
+        "|normal-v6-multiple^$dnsrewrite=NOERROR;AAAA;::2\n",
+        "|refused-host^$dnsrewrite=REFUSED\n",
+        "|new-cname^$dnsrewrite=othercname\n",
+        "|new-mx^$dnsrewrite=NOERROR;MX;32 new-mx-host\n",
+        "|new-txt^$dnsrewrite=NOERROR;TXT;new-txtcontent\n",
+        "|1.2.3.4.in-addr.arpa^$dnsrewrite=NOERROR;PTR;new-ptr\n",
+        "|1.2.3.5.in-addr.arpa^$dnsrewrite=NOERROR;PTR;new-ptr-with-dot.\n",
+        "|https-record^$dnsrewrite=NOERROR;HTTPS;32 https-record-host alpn=h3\n",
+        "|svcb-record^$dnsrewrite=NOERROR;SVCB;32 svcb-record-host alpn=h3\n",
+        "|svcb-record-dohpath^$dnsrewrite=NOERROR;SVCB;32 svcb-record-host-dohpath alpn=h3 dohpath=/dns-query{?dns}\n",
+        "|https-type^$dnstype=HTTPS,dnsrewrite=REFUSED\n",
+        "|disable-one^$dnsrewrite=127.0.0.1\n",
+        "|disable-one^$dnsrewrite=127.0.0.2\n",
+        "@@||disable-one^$dnsrewrite=127.0.0.1\n",
+        "|disable-all^$dnsrewrite=127.0.0.1\n",
+        "|disable-all^$dnsrewrite=127.0.0.2\n",
+        "@@||disable-all^$dnsrewrite\n",
+        "|disable-all-alt-syntax^$dnsrewrite=127.0.0.1\n",
+        "|disable-all-alt-syntax^$dnsrewrite=127.0.0.2\n",
+        "@@||disable-all-alt-syntax^$dnsrewrite=\n",
+        "@@||blocked-later^$dnsrewrite\n",
+        "||blocked-later^\n",
+        "@@||etc-hosts-rule^$dnsrewrite\n",
+        "127.0.0.1 etc-hosts-rule\n",
+        "||bad-shorthand^$dnsrewrite=A:NOERROR:127.0.0.1\n",
+        "|srv-record^$dnsrewrite=NOERROR;SRV;30 60 8080 srv-record-host"
+    );
+    cases.push(Input::Match {
+        lists: vec![(1, rewrite_type_rules.as_bytes().to_vec())],
+        queries: [
+            "short-v4",
+            "short-v4-multiple",
+            "normal-v4",
+            "normal-v4-multiple",
+            "short-v6",
+            "short-v6-multiple",
+            "normal-v6",
+            "normal-v6-multiple",
+            "refused-host",
+            "new-cname",
+            "new-mx",
+            "new-txt",
+            "1.2.3.4.in-addr.arpa",
+            "1.2.3.5.in-addr.arpa",
+            "https-record",
+            "svcb-record",
+            "svcb-record-dohpath",
+            "https-type",
+            "disable-one",
+            "disable-all",
+            "disable-all-alt-syntax",
+            "blocked-later",
+            "etc-hosts-rule",
+            "bad-shorthand",
+            "srv-record",
+        ]
+        .iter()
+        .map(|host| Query::new(*host))
+        .collect(),
     });
 
     for text in [
@@ -753,6 +1122,7 @@ fn fixed() -> Vec<Input> {
         r"(a{40}){0}",
         r"((a{40}){0}){40}",
         r"((a{40})*){40}",
+        r"((a{40}){0,}){40}",
         r"(a{40}|b{40}){25}",
         r"(a{40}|b{40}){26}",
         r"(a{3}){333}",
@@ -762,6 +1132,7 @@ fn fixed() -> Vec<Input> {
         r"(a{2}b{2}){300}",
         r"(?i)a|b",
         r"(?i)a(?-i)B|C",
+        r"(?i)a(?-i)|C(?-i)",
         r"a(?i)b|c",
         r"((?i)a|b)|c",
         r"a*(?i)*",
@@ -769,8 +1140,8 @@ fn fixed() -> Vec<Input> {
     ] {
         for target in [
             "a", "A", "[", "ᾠ", "α", "S4", "K", "ſ", "7", "９", "\n", "x\n", "abc", "x{", "a{,5}",
-            "&", "~", "\t", "\x0b", "-", "\0", "�",
-            "!", ":", "]", "!]", "bar", "aaa", "abb", "foo", " ", "aa", "ǿ", "Ā", "C", "Α", "b", "B", "c", "AAb", "aaB",
+            "&", "~", "\t", "\x0b", "-", "\0", "�", "!", ":", "]", "!]", "bar", "aaa", "abb",
+            "foo", " ", "aa", "ǿ", "Ā", "C", "Α", "b", "B", "c", "AAb", "aaB",
         ] {
             cases.push(Input::regexp(text, target));
         }
@@ -790,7 +1161,10 @@ fn fixed() -> Vec<Input> {
     });
     cases.push(Input::Match {
         lists: vec![(1, b"||a\xfe^".to_vec()), (2, b"@@/\xfe[a-b]./".to_vec())],
-        queries: vec![Query::new(b"\xfeab".to_vec()), Query::new(b"\xffab".to_vec())],
+        queries: vec![
+            Query::new(b"\xfeab".to_vec()),
+            Query::new(b"\xffab".to_vec()),
+        ],
     });
     cases
 }
@@ -849,7 +1223,7 @@ impl Rng {
     }
 
     fn dns_rule(&mut self) -> Vec<u8> {
-        if self.next() % 5 == 0 {
+        if self.next().is_multiple_of(5) {
             return (*self.pick(&[
                 b"127.0.0.1 example.org sub.example.org # comment ##ad".as_slice(),
                 b"0.0.0.0 example.org\t##ad",
@@ -971,9 +1345,10 @@ impl Rng {
             q.tags.push((*self.pick(&["test", "device_pc"])).into());
         }
         if self.coin() {
-            q.clients.push((*self.pick(&["test", "Test", "127.0.0.1"])).into());
+            q.clients
+                .push((*self.pick(&["test", "Test", "127.0.0.1"])).into());
         }
-        if self.next() % 11 == 0 {
+        if self.next().is_multiple_of(11) {
             self.mutate(&mut q.host, b"a\xff\xfe.");
         }
         q.answer = self.coin();

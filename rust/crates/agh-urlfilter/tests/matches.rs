@@ -1,4 +1,4 @@
-#![expect(clippy::expect_used, clippy::unwrap_used, reason = "tests")]
+#![expect(clippy::unwrap_used, reason = "tests")]
 
 use agh_urlfilter::{DnsEngine, DnsRequest, RuleList};
 

@@ -21,7 +21,7 @@ pub fn compile_regexp(source: &[u8], case_sensitive: bool) -> Option<Regex> {
         flags: initial,
         emitted: initial,
     };
-    translator.translate(initial)?;
+    translator.translate()?;
 
     regexp_builder(&translator.out)
         .case_insensitive(!case_sensitive)
@@ -88,7 +88,6 @@ impl Flags {
 struct GroupState {
     out_start: usize,
     saved_flags: Flags,
-    entry_flags: Flags,
     earlier: usize,
 }
 
@@ -96,7 +95,6 @@ enum GroupKind {
     Open {
         out_start: usize,
         saved_flags: Flags,
-        entry_flags: Flags,
     },
     InlineFlags,
 }
@@ -114,7 +112,7 @@ enum ClassAtom {
 }
 
 impl Translator<'_> {
-    fn translate(&mut self, initial: Flags) -> Option<()> {
+    fn translate(&mut self) -> Option<()> {
         let mut quantified = false;
         let mut may_lazy = false;
         let mut atom_quantified = false;
@@ -127,7 +125,8 @@ impl Translator<'_> {
                 '\\' => {
                     if self.rest.starts_with('Q') {
                         self.rest = &self.rest[1..];
-                        let (literal, rest) = self.rest.split_once(r"\E").unwrap_or((self.rest, ""));
+                        let (literal, rest) =
+                            self.rest.split_once(r"\E").unwrap_or((self.rest, ""));
                         self.rest = rest;
                         quantified = false;
                         may_lazy = false;
@@ -159,12 +158,10 @@ impl Translator<'_> {
                         GroupKind::Open {
                             out_start,
                             saved_flags,
-                            entry_flags,
                         } => {
                             outer.push(GroupState {
                                 out_start,
                                 saved_flags,
-                                entry_flags,
                                 earlier: earlier.max(current),
                             });
                             earlier = 1;
@@ -196,7 +193,6 @@ impl Translator<'_> {
                 }
                 '|' => {
                     self.out.push('|');
-                    self.emitted = outer.last().map_or(initial, |s| s.entry_flags);
                     earlier = earlier.max(current);
                     current = 1;
                     quantified = false;
@@ -301,7 +297,6 @@ impl Translator<'_> {
             return Some(GroupKind::Open {
                 out_start,
                 saved_flags: self.flags,
-                entry_flags: self.flags,
             });
         };
         self.rest = rest;
@@ -319,7 +314,6 @@ impl Translator<'_> {
             return Some(GroupKind::Open {
                 out_start,
                 saved_flags: self.flags,
-                entry_flags: self.flags,
             });
         }
 
@@ -347,7 +341,6 @@ impl Translator<'_> {
         Some(GroupKind::Open {
             out_start,
             saved_flags,
-            entry_flags: new_flags,
         })
     }
 
@@ -604,6 +597,7 @@ fn count(input: &str) -> Option<Option<Repeat<'_>>> {
         return Some(None);
     }
     let min: usize = min.parse().ok()?;
+    let unbounded = max.is_empty();
     let max = if max.is_empty() {
         min
     } else {
@@ -616,7 +610,10 @@ fn count(input: &str) -> Option<Option<Repeat<'_>>> {
     Some(Some(Repeat {
         spelling: &input[..inside.len() + 1],
         tail: rest,
-        copies: max,
+        // An open-ended repeat emits its body once in Go's regexp program.
+        // Counting it as zero loses nested body size, so a later bounded
+        // repeat can incorrectly expand a too-large expression.
+        copies: if unbounded { min.max(1) } else { max },
     }))
 }
 
