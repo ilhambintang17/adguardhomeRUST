@@ -19,7 +19,7 @@ Keputusan: `DECISIONS.md`. Istilah: `GLOSSARY.md`. Fitur: `FEATURES.md`. Posisi 
 | 8 | Klien | `agh-client` | terbuka |
 | 9 | Log dan statistik | `agh-querylog`, `agh-stats` | terbuka |
 | 10 | Pipeline DNS | `agh-dnsforward` | terbuka |
-| 11 | Sistem | `agh-sys` | dikerjakan sejak 2026-12-26, branch `s-sys` |
+| 11 | Sistem | `agh-sys` | selesai 2026-12-26: direview, temuan diperbaiki, sudah di `rust-rewrite`; fuzz 600 s belum diulang sesudah ubahan `run` |
 | 12 | Web dan API | `agh-home` | terbuka |
 | 13 | Integrasi | semua | terbuka |
 
