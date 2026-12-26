@@ -1,0 +1,18 @@
+[package]
+name = "agh-urlfilter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+agh-base.workspace = true
+agh-dnsmsg = { path = "../agh-dnsmsg" }
+regex.workspace = true
+
+[dev-dependencies]
+agh-json.workspace = true
