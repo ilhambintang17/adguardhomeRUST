@@ -11,24 +11,24 @@ Mulai sekarang. Kerjakan hingga seluruh syarat penerimaan di bawah ini terbukti 
 
 ## 2. Posisi tersimpan, 2026-12-27 WIB
 
-Kode terakhir yang tergabung di branch utama sebelum commit serah terima adalah `b12e2b28`. Scope 0, 1, 1b, dan 11 sudah tergabung. Periksa worktree berikut sebelum mengubah apa pun.
+Kode terakhir yang tergabung di branch utama sebelum commit serah terima berada di `rust-rewrite` (`ad66b47d` + commit handoff ini). Scope 0, 1, 1b, dan 11 sudah tergabung. Periksa worktree berikut sebelum mengubah apa pun.
 
 | Branch dan commit | Isi | Langkah lanjut dan batas bukti |
 |---|---|---|
-| `s-bbolt` `dad33293` | Perbaikan awal `aa89592f`, guard ID transaksi di `2734430f`, catatan verifikasi. | Review independen B+tree, pengurutan fsync, validasi halaman dan transaksi, serta gob. Ulang fuzz 600 detik di dua tes diferensial pada kode akhir. Fuzz DB saat stop berakhir 143. Fmt, clippy, aarch64 dan fixture statistik 5 unit pada empat ukuran halaman dilaporkan lulus penulis untuk `2734430f`. Ulang gate di branch gabungan. |
-| `s2-urlfilter` `a2b973c7` | Oracle Go, engine Rust, ADR-006/013, tes paritas dan alat ukur. Snapshot menangkap perubahan regex dan Unicode saat penulis masih bekerja. | Penulis melaporkan 1.555 kasus tetap cocok. Run acak pendek masih menemukan beda sintaks regex. Jalankan oracle lagi, port tes Go yang kurang, simpan temuan sebagai kasus regresi, fuzz 600 detik, ukur waktu dan memori per aturan, review. |
-| `s3-dnsproxy` `b09cdea6` | Oracle Go, UDP/TCP, cache, ECS, routing, rate limit dan fastest-address, trait upstream. | Tes antara yang dilaporkan penulis mencakup 173 skrip dan sekitar 4.000 query dengan 0 beda. Ulang pada snapshot ini. Periksa EDNS, DNS64, pending, tiga mode upstream, fallback, source IP UDP, dan ID acak dari OS. |
-| `s5-dnscrypt` `6a109702` | Oracle Go `b0a69d04`, parser stamp Rust dan tes test-first. | `certificate`, `client`, dan `server` masih belum ada. Jalankan oracle Go, lanjutkan dari tes yang sudah ada. Uji Go klien ↔ Rust server dan Rust klien ↔ Go server melalui UDP dan TCP, serta kedua construction. Pakai library kriptografi yang tersedia di manifest untuk interoperabilitas. |
-| `harness` `143119c0` | `dnsdiff` punya skenario `fastest-addr` dan `aged-data`. | Go lawan Go 0 beda tetap dan 0 paket hilang. `aged-data` punya satu selisih TTL sementara yang hilang saat diulang. Skenario fastest memeriksa satu kandidat dari dua upstream. Uji beberapa kandidat yang memakai probe TCP secara terpisah dengan stub lokal dan port tinggi. |
-| `prep-config` `5512bfed` | Oracle `rust/oracle/config` dan `rust/spec/config.md`. Go lulus 35 transisi skema, round trip versi sama, kasus error, dan operasi dasar net/TLS/login/validasi. | Masih perlu oracle tambahan untuk bootstrap, perubahan berkas sertifikat, sesi, dan migrasi lengkap ke versi 35 dari semua versi lama. Scope Rust menunggu M1 dan bbolt. |
-| `prep-dhcp` `7a62e14a` | Oracle lease/index dan pembacaan `leases.json` dengan Go lama dan baru. Tes Go lulus, rencana veth di `rust/spec/dhcp.md`. | Oracle paket v4/v6, rute HTTP, dan veth masih terbuka. |
-| `prep-runtime` `b12e2b28` | Worktree sudah dibuat, masih kosong dari perubahan scope ini. | Isi oracle filter, client, querylog, stats, dan dnsforward beserta `rust/spec/runtime.md`. |
+| `s-bbolt` `cd2cfe78` | Perbaikan `aa89592f`, guard ID transaksi `2734430f`, dan **lolos 600s `scripts_same_as_go`** (`567` file, `1.203.595` baris skrip, seed `2026122601`, `0` beda, `602.19s`). | Jalankan `gob decode_same_as_go` 600s penuh (sempat terhenti ~3m56s saat stop), verifikasi ulang `real_stats_db`, audit kesetaraan tes `bbolt@v1.5.1`, gate, lalu review independen (`rust-reviewer`) sebelum merge pertama ke `rust-rewrite`. |
+| `s2-urlfilter` `584eb1f8` | Oracle Go, engine Rust, perbaikan regex/Unicode/hosts/`badfilter`, `matches` 3/3 lulus, `differential_urlfilter` (`AGH_FUZZ_SECS=2`) **5.747 tetap + 13.056 acak (`0` beda)**. | Audit tes Go `urlfilter@v0.23.4` (`rules/match_test.go`, `dnsengine_test.go`), jalankan fuzz 600s (`AGH_FUZZ_SECS=600`), ukur waktu dan memori per aturan secara solo (`bench.go` vs `examples/measure.rs`), gate, lalu review independen. |
+| `s3-dnsproxy` `314f56a1` | Oracle Go (`plain_proxy_go` sempat lolos 92 skrip/0 beda sebelum edit terakhir), UDP/TCP, cache, ECS, routing, rate limit, fastest-address. **Berhenti di tengah edit (`E0560`)**. | **Wajib perbaiki kompilasi dulu:** `src/server.rs:167,321` & `tests/behaviour.rs:67` mengisi `Request::custom_upstream: None`, tetapi `pub struct Request` di `src/lib.rs` belum menambahkan field tersebut; cek juga `agh_base::netutil::{SubnetSet, extract_reversed_addr}` untuk `Routes::validate_private` di `src/route.rs`. Lanjut verifikasi EDNS, DNS64, pending, 3 mode upstream (termasuk multi-kandidat `fastest_addr` port tinggi), fallback, source IP UDP, ID acak OS, fuzz 600s, gate, benchmark solo, review. |
+| `s5-dnscrypt` `6a109702` | Oracle Go `b0a69d04`, parser stamp Rust dan tes test-first. | `certificate`, `client`, dan `server` masih belum ada. Kerjakan di Slot A segera setelah `s-bbolt` berpindah ke reviewer/merge. Uji Go klien ↔ Rust server dan Rust klien ↔ Go server (UDP & TCP, kedua construction). |
+| `harness` `143119c0` | `dnsdiff` punya skenario `fastest-addr` dan `aged-data`. | Audit `go test ./rust/oracle/dnsdiff` & verifikasi cakupan multi-kandidat TCP probe `fastest_addr` dengan stub lokal port tinggi. |
+| `prep-config` `63d3d6d6` | Diperluas dari `5512bfed`: ditambah `bootstrap`, `sessions` (`sessions.db` + faketime), `tls_reload` (`FSWatcher`), dan `TestDirectMigrationsTo35` (`v1..v34 -> 35`). `go test ./rust/oracle/config ./internal/configmigrate` & `go vet` **lolos**. | Siap digabung setelah gelombang 1. |
+| `prep-runtime` `a8d63bbf` | Oracle Go `rust/oracle/runtime` + `rust/spec/runtime.md` untuk `filtering`, `client`, `querylog`, `stats`, `dnsforward`. `go test ./rust/oracle/runtime` (4 suite) & `go vet` **lolos**. | Siap digabung setelah gelombang 1. |
+| `prep-dhcp` `7a62e14a` | Oracle lease/index dan pembacaan `leases.json` dengan Go lama dan baru + rencana veth di `rust/spec/dhcp.md`. | Koordinator masih perlu melengkapi oracle paket `v4_frame`, `v6_frame` (lewat custom `dhcpsvc.NetworkDeviceManager`), rute HTTP `dhcpd.Create`, serta smoke test interface `veth0`/`veth1` lewat `rootlesskit unshare -nm`. |
 
-Fuzz `agh-base` 600 detik terbukti dengan 21 kasus tetap, 29.987.400 acak, seed `2026122601`, 0 perbedaan. Run `agh-os` dihentikan sebelum selesai, dan oracle `agh-sys` dalam antrean tersebut belum berjalan. Fuzz 600 detik untuk keduanya masih perlu. `features.done` masih **0/447**. Baris harus menunjuk kasus yang sudah lulus untuk perilaku yang dijanjikan. Jangan tandai protokol, API, atau penyimpanan tingkat aplikasi hanya dari bukti komponen parsial.
+Fuzz `agh-base` 600 detik terbukti dengan 21 kasus tetap, 29.987.400 acak, seed `2026122601`, 0 perbedaan. Fuzz `agh-os` (terhenti) dan `agh-sys` (belum jalan) 600 detik masih perlu dijalankan setelah merge gelombang 1 stabil. `features.done` masih **0/447**.
 
-### Blocker lingkungan yang sudah diperiksa
+### Status lingkungan yang sudah terverifikasi ulang (2026-12-27 WIB)
 
-`cargo test --workspace` di `b12e2b28` gagal dengan exit 101 pada `agh-sys::services_same_as_go`. `rootlesskit unshare -nm true` gagal karena `newuidmap` tidak bisa menulis `uid_map` (`Operation not permitted`, lingkungan `NoNewPrivs=1`). Sumber sub-ID statis dan dinamis sama-sama gagal. `unshare -Urnm` berhasil membuat namespace jaringan dan mount dalam diagnostik saja. Socket Docker tidak tersedia. Catat jika blocker berulang, teruskan scope independen, dan pertahankan tes serta gate final utuh. Jalankan ulang pada lingkungan yang mendukung metode namespace yang disetujui. Jangan pakai `AGH_SKIP_NAMESPACE_TESTS` sebagai bukti lulus.
+`cargo test --workspace` di `rust-rewrite` (`b12e2b28`/`ad66b47d`) **LOLOS 173 passed (23 suites, 46.52s)** termasuk `agh-sys --test service` (`0 fixed and 140 random cases, seed 1, 0 differences`). `rootlesskit unshare -nm true` exit `0`, dan pembuatan pair `veth0`/`veth1` dalam `rootlesskit unshare -nm` berhasil (`net:[4026532808]`). Blocker lama `NoNewPrivs=1` tidak terjadi di host saat ini; Docker socket lokal tetap tidak tersedia. Jangan pakai `AGH_SKIP_NAMESPACE_TESTS` sebagai bukti lulus.
 
 ## 3. Tiga subagen dan tugas pertama
 
@@ -70,13 +70,13 @@ git log --oneline -5
 (cd rust && cargo test --workspace)
 python3 rust/tools/features.py
 
-# Worktree s-bbolt/rust, jalankan secara berurutan.
-AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
+# Worktree s-bbolt/rust: scripts_same_as_go 600s sudah lolos (cd2cfe78); jalankan sisa decode_same_as_go + stats fixture.
 AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --test gob decode_same_as_go -- --exact --nocapture
+AGH_STATS_DB="$(cd .. && pwd)/bin/ageddata-tmp/stats.db" # atau uji fixture AGH_STATS_DB sesuai tests/gob.rs
 
 # Worktree s2-urlfilter/rust dan s3-dnsproxy/rust masing-masing.
 cargo test -p agh-urlfilter --test oracle -- --nocapture
-cargo test -p agh-dnsproxy --test oracle -- --nocapture
+cargo test -p agh-dnsproxy --test oracle -- --nocapture   # perbaiki dulu E0560 Request::custom_upstream di lib.rs
 cargo test -p agh-dnsproxy --test behaviour
 
 # Di akar worktree s5-dnscrypt, lalu dari rust/.
