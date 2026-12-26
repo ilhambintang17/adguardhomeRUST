@@ -24,8 +24,23 @@ oracle is unchanged.
   PASS, 600.40 s, 29,148,428 generated stamp/certificate cases, zero
   differences.
 - `cargo check --workspace --target aarch64-unknown-linux-gnu`: PASS, 30.97 s.
+- After W1's review findings, `cargo test -p agh-dnscrypt --all-targets --
+  --nocapture`: PASS, 21 unit tests and 2 oracle tests; 98,476 generated
+  parser cases, zero differences. Fixed both findings: TCP reads now enforce
+  Go's 2-second first-frame and 8-second idle deadlines; client timeout now
+  covers resolution, candidate connection attempts, and certificate exchange,
+  trying each resolved address. Added localhost regression tests for a stalled
+  first frame, idle timeout after a frame, fallback after a refused candidate,
+  and timeout during a stalled certificate exchange.
+- Post-review `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, and
+  `cargo check --workspace --target aarch64-unknown-linux-gnu`: PASS. The
+  600-second fuzz above predates the timeout changes and must be rerun.
 - `cargo test --workspace`: BLOCKED at `agh-sys/tests/service.rs::services_same_as_go`.
   Exact environment failure: `[rootlesskit:parent] error: failed to setup UID/GID map: newuidmap 127614 [0 1000 1 1 100000 65536] failed: newuidmap: write to uid_map failed: Operation not permitted: exit status 1`; the test panicked at `crates/agh-sys/tests/service.rs:606` with `rootlesskit unshare -nm does not work here; set AGH_SKIP_NAMESPACE_TESTS=1 to skip`. No skip was set.
+- The coordinator later ran the integrated workspace with a temporary
+  native-userns adapter: 197 passed, 1 ignored, 27 suites, 62.05 s. Direct
+  rootlesskit mode still fails at the UID/GID map.
 
 ## Go test audit notes
 
@@ -56,10 +71,12 @@ source was checked.
 
 Cargo updated the DNSCrypt dependency entry in this branch's `rust/Cargo.lock`
 to list those two already locked packages. The diff is intentionally left for
-the coordinator to merge. Temporary test directories were removed.
+the coordinator to merge. Review follow-up temporary files were removed after
+verification.
 
 ## Review/merge status
 
-No push or merge has happened. Request an independent DNSCrypt review before
-merge. Benchmarking was not run; it is held for the coordinator's solo M1/final
-benchmark slots.
+No push or merge has happened. W1's TCP read-deadline and client timeout/address
+candidate findings were fixed in a local follow-up. The final 600-second fuzz
+and W1's independent re-review of this follow-up are pending. Benchmarking was
+not run; it is held for the coordinator's solo M1/final benchmark slots.

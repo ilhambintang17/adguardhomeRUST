@@ -31,6 +31,20 @@ impl Client {
         udp_size: usize,
         request_timeout: Duration,
     ) -> Result<Self, Error> {
+        timeout(
+            request_timeout,
+            Self::connect_inner(stamp, transport, udp_size, request_timeout),
+        )
+        .await
+        .map_err(|_| Error::msg("connecting to dnscrypt resolver: timed out"))?
+    }
+
+    async fn connect_inner(
+        stamp: &Stamp,
+        transport: Transport,
+        udp_size: usize,
+        request_timeout: Duration,
+    ) -> Result<Self, Error> {
         if stamp.protocol != StampProtocol::DnsCrypt {
             return Err(Error::msg("invalid stamp"));
         }
@@ -43,11 +57,13 @@ impl Client {
         };
         let address_text = std::str::from_utf8(&stamp.address)
             .map_err(|e| Error::msg(format!("invalid server address: {e}")))?;
-        let resolver_address = lookup_host(address_text)
+        let resolver_addresses = lookup_host(address_text)
             .await
             .map_err(|e| Error::msg(format!("resolving server address: {e}")))?
-            .next()
-            .ok_or_else(|| Error::msg("resolving server address: no addresses"))?;
+            .collect::<Vec<_>>();
+        if resolver_addresses.is_empty() {
+            return Err(Error::msg("resolving server address: no addresses"));
+        }
         let provider_key: Option<[u8; 32]> = stamp.public_key.as_slice().try_into().ok();
 
         let mut query = Msg::default();
@@ -55,12 +71,8 @@ impl Client {
         let query = query
             .pack()
             .map_err(|e| Error::msg(format!("packing dns query: {e}")))?;
-        let response = timeout(
-            request_timeout,
-            exchange_plain(resolver_address, transport, &query, 1252),
-        )
-        .await
-        .map_err(|_| Error::msg("sending dns query: timed out"))??;
+        let (resolver_address, response) =
+            exchange_plain_any(resolver_addresses, transport, &query, 1252).await?;
         let response = Msg::unpack(&response)
             .map_err(|e| Error::msg(format!("unpacking certificate response: {e}")))?;
         if response.rcode != 0 {
@@ -241,6 +253,22 @@ async fn exchange_plain(
     }
 }
 
+async fn exchange_plain_any(
+    addresses: impl IntoIterator<Item = SocketAddr>,
+    transport: Transport,
+    query: &[u8],
+    udp_size: usize,
+) -> Result<(SocketAddr, Vec<u8>), Error> {
+    let mut last_error = None;
+    for address in addresses {
+        match exchange_plain(address, transport, query, udp_size).await {
+            Ok(response) => return Ok((address, response)),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| Error::msg("resolving server address: no addresses")))
+}
+
 async fn exchange_encrypted(
     address: SocketAddr,
     transport: Transport,
@@ -408,5 +436,66 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.to_string(), "invalid stamp");
+    }
+
+    #[tokio::test]
+    async fn plain_tcp_exchange_tries_each_resolved_candidate() {
+        let unavailable = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let unavailable_address = unavailable.local_addr().unwrap();
+        drop(unavailable);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = framing::read_tcp_frame(&mut stream).await.unwrap();
+            let query = Msg::unpack(&request).unwrap();
+            let mut response = Msg::default();
+            response.set_reply(&query);
+            framing::write_tcp_frame(&mut stream, &response.pack().unwrap())
+                .await
+                .unwrap();
+        });
+
+        let mut query = Msg::default();
+        query.set_question(b"candidate.example.test.".to_vec(), agh_dnsmsg::TYPE_A);
+        let query = query.pack().unwrap();
+        let (selected, response) =
+            exchange_plain_any([unavailable_address, address], Transport::Tcp, &query, 1252)
+                .await
+                .unwrap();
+        assert_eq!(selected, address);
+        assert!(Msg::unpack(&response).unwrap().response);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn connect_timeout_covers_tcp_certificate_exchange() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = framing::read_tcp_frame(&mut stream).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        });
+        let stamp = Stamp {
+            protocol: StampProtocol::DnsCrypt,
+            properties: 0,
+            address: address.to_string().into_bytes(),
+            provider: b"2.dnscrypt-cert.example.test".to_vec(),
+            public_key: vec![0; 32],
+            hashes: vec![],
+            path: vec![],
+        };
+        let started = std::time::Instant::now();
+        let error = Client::connect(&stamp, Transport::Tcp, 512, Duration::from_millis(100))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "connecting to dnscrypt resolver: timed out"
+        );
+        assert!(started.elapsed() < Duration::from_millis(500));
+        server.abort();
     }
 }

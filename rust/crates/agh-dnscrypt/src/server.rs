@@ -1,18 +1,22 @@
 //! Local DNSCrypt resolver over UDP or TCP.
 
-use std::{future::Future, net::SocketAddr, sync::Arc};
+use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
 
 use agh_dnsmsg::{Msg, RCODE_SERVER_FAILURE, RData, Record, TYPE_TXT};
 use tokio::{
     net::{TcpListener, TcpStream, UdpSocket},
     sync::oneshot,
     task::{JoinHandle, JoinSet},
+    time::timeout,
 };
 use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::{Certificate, Error, Transport, framing, packet};
 
 type Handler<F> = Arc<F>;
+
+const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(2);
+const DEFAULT_TCP_IDLE_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// A DNSCrypt resolver configured with its signed certificate and resolver key.
 #[derive(Clone, Debug)]
@@ -201,10 +205,11 @@ async fn serve_tcp_connection<F, Fut>(
     F: Fn(Msg, SocketAddr) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<Msg, Error>> + Send + 'static,
 {
+    let mut read_timeout = DEFAULT_READ_TIMEOUT;
     loop {
-        let request = match framing::read_tcp_frame(&mut stream).await {
-            Ok(packet) => packet,
-            Err(_) => return,
+        let request = match timeout(read_timeout, framing::read_tcp_frame(&mut stream)).await {
+            Ok(Ok(packet)) => packet,
+            Ok(Err(_)) | Err(_) => return,
         };
         if request.len() < 17 {
             return;
@@ -216,6 +221,7 @@ async fn serve_tcp_connection<F, Fut>(
                     .is_ok() => {}
             _ => return,
         }
+        read_timeout = DEFAULT_TCP_IDLE_TIMEOUT;
     }
 }
 
@@ -323,7 +329,10 @@ mod tests {
 
     use super::*;
     use std::time::Duration;
-    use tokio::net::UdpSocket;
+    use tokio::{
+        io::AsyncReadExt,
+        net::{TcpStream, UdpSocket},
+    };
 
     fn test_certificate(secret: [u8; 32], construction: crate::Construction) -> Certificate {
         Certificate {
@@ -503,6 +512,70 @@ mod tests {
             assert_eq!(Msg::unpack(&response).unwrap().id, id);
         }
         drop(stream);
+        server.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn tcp_stalled_first_frame_uses_two_second_read_deadline() {
+        let secret = [0x31; 32];
+        let resolver = Resolver::new(
+            "2.dnscrypt-cert.example.test",
+            test_certificate(secret, crate::Construction::XSalsa20Poly1305),
+            secret,
+        )
+        .unwrap();
+        let server = resolver
+            .start(
+                "127.0.0.1:0".parse().unwrap(),
+                Transport::Tcp,
+                |_, _| async { Err(Error::msg("unexpected encrypted request")) },
+            )
+            .await
+            .unwrap();
+        let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
+        let started = std::time::Instant::now();
+        let mut byte = [0; 1];
+        let result = tokio::time::timeout(Duration::from_secs(4), stream.read(&mut byte))
+            .await
+            .expect("server did not close stalled connection");
+        assert!(result.is_err() || result.unwrap() == 0);
+        assert!(started.elapsed() >= Duration::from_secs(1));
+        server.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn tcp_idle_connection_uses_eight_second_deadline_after_first_frame() {
+        let secret = [0x31; 32];
+        let resolver = Resolver::new(
+            "2.dnscrypt-cert.example.test",
+            test_certificate(secret, crate::Construction::XSalsa20Poly1305),
+            secret,
+        )
+        .unwrap();
+        let server = resolver
+            .start(
+                "127.0.0.1:0".parse().unwrap(),
+                Transport::Tcp,
+                |_, _| async { Err(Error::msg("unexpected encrypted request")) },
+            )
+            .await
+            .unwrap();
+        let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
+        let mut query = Msg::default();
+        query.set_question(b"2.dnscrypt-cert.example.test.".to_vec(), TYPE_TXT);
+        framing::write_tcp_frame(&mut stream, &query.pack().unwrap())
+            .await
+            .unwrap();
+        let response = framing::read_tcp_frame(&mut stream).await.unwrap();
+        assert!(!response.is_empty());
+
+        let started = std::time::Instant::now();
+        let mut byte = [0; 1];
+        let result = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut byte))
+            .await
+            .expect("server did not close idle connection");
+        assert!(result.is_err() || result.unwrap() == 0);
+        assert!(started.elapsed() >= Duration::from_secs(7));
         server.shutdown().await.unwrap();
     }
 }
