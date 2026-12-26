@@ -13,7 +13,7 @@ Branch `rust-rewrite`. Tidak ada push.
 | 1 | `agh-base`, `agh-json`, `agh-os` | selesai, direview, tergabung |
 | 1b | `agh-dnsmsg` | selesai, direview, tergabung |
 | 11 | `agh-sys` | selesai, direview, tergabung |
-| 3b | `agh-bbolt` | `s-bbolt` `290a7cd1` WIP, penulis selesai. Gob fuzz 600,30s / 14.016.855 stream / 0 beda; `real_stats_db` lolos 5 unit per page size 4096/8192/16384/65536; fmt, clippy, workspace test, aarch64 dan 68 tes Go lolos menurut run worktree. Review independen masih wajib. |
+| 3b | `agh-bbolt` | `s-bbolt` `c837be3` WIP. Menutup review P2 dengan mempertahankan buka langsung fixture historis plus empat repage; targeted `real_stats_db` lulus (5 unit asli + 5 per page size). Gob fuzz 600,30s/14.016.855 stream/0 beda; fmt, clippy, workspace test, aarch64 dan 68 tes Go dilaporkan lulus. Re-review independen dan merge masih wajib. |
 | 2 | `agh-urlfilter` | `s2-urlfilter` `36f6c944` WIP, worktree bersih. Final fuzz lulus 600,0013s (5.837 tetap + 3.625.536 acak, seed `2026122601`, 0 beda), fmt/clippy/crate tests/aarch64 PASS; workspace test gagal hanya di rootlesskit `uid_map` tanpa skip. Per-rule benchmark solo dan review independen tertunda. |
 | 3 | `agh-dnsproxy` | `s3-dnsproxy` `856af40f` WIP, worktree bersih. Behavior/oracle, fuzz 600s (15.865 scripts/0 beda), fmt, clippy, crate tests dan aarch64 PASS. Workspace test berhenti hanya di `agh-sys` namespace (`uid_map` EPERM), tanpa skip. Review independen sedang antre. |
 | 5 (DNSCrypt) | `agh-dnscrypt` | `s5-dnscrypt` `6a109702` WIP. Oracle Go, parser stamp dan tes Rust tersedia. Modul sertifikat, klien dan server belum ada. |

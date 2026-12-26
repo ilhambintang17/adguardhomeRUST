@@ -38,7 +38,7 @@ Snapshot ini diverifikasi pada repo saat prompt dibuat. Periksa ulang sebelum be
 
 | Worktree | Branch / commit | Status dan langkah berikut |
 |---|---|---|
-| `.worktrees/s-bbolt` | `s-bbolt` / `290a7cd1` | Penulis selesai. Gob fuzz 600,30s/14.016.855 stream/0 beda; `real_stats_db` 5 unit per page size 4096/8192/16384/65536; crate/workspace tests, fmt, clippy, aarch64 dan Go common/freelist 68 tests lulus menurut worktree. Perlu reviewer independen dan merge. |
+| `.worktrees/s-bbolt` | `s-bbolt` / `c837be3` (after `290a7cd1`) | P2 fixed: `real_stats_db` keeps direct open of original fixture plus four repage sizes; targeted test PASS (5 original units + 5 each page size). Gob fuzz/gates on base commit PASS per worktree; reviewer recheck of fix and merge pending. |
 | `.worktrees/s2-urlfilter` | `s2-urlfilter` / `36f6c944` | Final fuzz lulus 600,0013s: 5.837 fixed + 3.625.536 generated, seed 2026122601, 0 beda. fmt/clippy/crate tests/aarch64 lulus; workspace test gagal pada `uid_map` tanpa skip. Review dan benchmark per-rule masih perlu. |
 | `.worktrees/s3-dnsproxy` | `s3-dnsproxy` / `6f16077d` | Fuzz lulus 601,66s / 15.865 scripts / 0 beda, seed 2026122601. Behaviour 10 cases, oracle 92 scripts, dan repro race 10s (277 scripts/0 beda) lulus. Agen membekukan commit; gate dan review bbolt read-only sedang berjalan. |
 | `.worktrees/s5-dnscrypt` | `s5-dnscrypt` / `6a109702` | Oracle Go dan parser DNS stamp ada; certificate/client/server belum lengkap. Port DNSCrypt v0.0.3 dan uji interoperabilitas dua arah. |
