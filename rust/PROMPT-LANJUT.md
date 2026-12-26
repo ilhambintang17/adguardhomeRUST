@@ -39,7 +39,7 @@ Snapshot ini diverifikasi pada repo saat prompt dibuat. Periksa ulang sebelum be
 | Worktree | Branch / commit | Status dan langkah berikut |
 |---|---|---|
 | `.worktrees/s-bbolt` | `s-bbolt` / `c837be3` (after `290a7cd1`) | P2 fixed: `real_stats_db` keeps direct open of original fixture plus four repage sizes; targeted test PASS (5 original units + 5 each page size). Gob fuzz/gates on base commit PASS per worktree; reviewer recheck of fix and merge pending. |
-| `.worktrees/s2-urlfilter` | `s2-urlfilter` / `36f6c944` + map `1e65f144` | Final fuzz/crate gates lulus kecuali workspace uid_map. 96 test Go names dipetakan, Go suites lulus. Review tak menemukan source mismatch; partial/exceptions perlu ditinjau dan per-rule memory benchmark belum terbukti. |
+| `.worktrees/s2-urlfilter` | `s2-urlfilter` / `36f6c944` + map `1e65f144` + exact cases `141ef665` | Five exact DNS partial cases added after last 600s fuzz; Go tests/vet pass. Final corpus fuzz 600s queued after DNSCrypt/DNSProxy idle; prior crate gates PASS except workspace uid_map. Review found no source mismatch; web/API exceptions and per-rule memory still need closure. |
 | `.worktrees/s3-dnsproxy` | `s3-dnsproxy` / `856af40f` | Fuzz/gates lulus kecuali workspace uid_map. Review P2 meminta fixed tests DNS64 SOA TTL/CNAME/excluded AAAA/PTR stripping dan fuzz ulang 600s; W2 sedang menutup temuan. |
 | `.worktrees/s5-dnscrypt` | `s5-dnscrypt` / `6a109702` + WIP | Certificate/framing/packet/client/server first pass; TXT escape regression fixed. Go↔Rust client/server interop passes 4 UDP/TCP combinations; short parser run 93.404/0. Go audit, 600s fuzz, gates/review pending. |
 | `.worktrees/prep-config` | `prep-config` / `63d3d6d6` | Persiapan Go disebut lolos untuk bootstrap, sessions.db, TLS reload, dan migrasi langsung v1..v34 → 35. Verifikasi ulang output sebelum merge. |
@@ -52,7 +52,7 @@ Worktree lama `s-dnsmsg`, `s-sys`, `s1-base`, `s1-json`, dan `s1-os` juga ada. J
 - `rust/features.done` diketahui kosong: 0/447. Isi hanya setelah tes fitur lulus dan ada bukti yang dapat diulang.
 - Fuzz 600s `agh-base`: 21 tetap, 29.987.400 acak, seed 2026122601, 0 beda. Ulang fuzz `agh-os` dan `agh-sys` sesudah merge sesuai jadwal.
 - Snapshot tes workspace lama: 173 passed, 0 failed. Ini bukan pengganti tes baru saat resume.
-- Namespace bekerja pada sesi lama, tetapi saat resume ini `rootlesskit unshare -nm` gagal di `newuidmap` saat menulis `uid_map` (`Operation not permitted`, `NoNewPrivs: 1`). Jangan pakai `AGH_SKIP_NAMESPACE_TESTS` sebagai bukti lulus. Pair veth pernah berhasil dibuat pada sesi lama; socket Docker pernah tidak tersedia. Uji ulang setelah merge.
+- `rootlesskit unshare -nm` gagal pada resume (newuidmap/uid_map `Operation not permitted`, NoNewPrivs=1). Jangan pakai `AGH_SKIP_NAMESPACE_TESTS`. Native `unshare -Urnm` dapat membuat veth di namespace ephemeral tetapi DHCP/protocol tests belum jalan; gunakan native namespace jika pengujian aplikasi bisa berjalan di situ, dokumentasikan command/mekanisme. Socket Docker pernah tidak tersedia.
 
 ## 4. Tiga subagent: pembagian dan batas
 

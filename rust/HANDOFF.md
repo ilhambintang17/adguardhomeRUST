@@ -14,10 +14,10 @@ Branch `rust-rewrite`. Tidak ada push.
 | 1b | `agh-dnsmsg` | selesai, direview, tergabung |
 | 11 | `agh-sys` | selesai, direview, tergabung |
 | 3b | `agh-bbolt` | `s-bbolt` `c837be3` WIP. Menutup review P2 dengan mempertahankan buka langsung fixture historis plus empat repage; targeted `real_stats_db` lulus (5 unit asli + 5 per page size). Gob fuzz 600,30s/14.016.855 stream/0 beda; fmt, clippy, workspace test, aarch64 dan 68 tes Go dilaporkan lulus. Re-review independen dan merge masih wajib. |
-| 2 | `agh-urlfilter` | `s2-urlfilter` `36f6c944` + audit commit `1e65f144`, worktree bersih. Final fuzz 600,0013s (5.837 tetap + 3.625.536 acak/0 beda), crate gates PASS; workspace test gagal rootlesskit uid_map tanpa skip. Review tak menemukan source mismatch. Peta 96 Go tests ada; beberapa baris partial/exception tetap perlu dituntaskan/ditinjau. Per-rule memory measurement solo masih perlu. |
+| 2 | `agh-urlfilter` | `s2-urlfilter` `36f6c944` + audit `1e65f144` + regression `141ef665`, worktree bersih. Five exact DNS cases added (empty engine, whitelist, important, IP, agh1950); Go suites/vet PASS. Previous 600s fuzz predates these inputs, so final 600s rerun pending. Web/API exceptions still need review; per-rule memory solo remains. |
 | 3 | `agh-dnsproxy` | `s3-dnsproxy` `856af40f` + WIP belum commit. Review P2 ditanggapi dengan empat fixed cases (SOA TTL, CNAME chain, excluded AAAA, PTR local/global); focused Go parity lulus, fmt/clippy/all-target/fuzz 600s dan re-review sedang berjalan. Workspace sebelumnya berhenti hanya di `agh-sys` uid_map EPERM tanpa skip. |
 | 5 (DNSCrypt) | `agh-dnscrypt` | `s5-dnscrypt` `6a109702` + WIP belum commit. Certificate/framing/packet/client/server first pass ditambahkan; parser short differential 93.404 input/0 beda dan Go↔Rust interop 4 kombinasi UDP/TCP × dua arah lulus setelah TXT escape fix. Audit tes Go, final fuzz 600s, gate/review masih terbuka. |
-| Persiapan | harness, config, DHCP, runtime | `harness` `143119c0`, `prep-config` `63d3d6d6`, `prep-runtime` `a8d63bbf`; `prep-dhcp` `9e36a917` memperluas frame v4/v6, routes, config validation dan `GO-TEST-MAP.md`; `go test` 660 tests/3 packages + vet lolos. Rust parity dan veth namespace masih terbuka. |
+| Persiapan | harness, config, DHCP, runtime | `harness` `143119c0`, `prep-config` `63d3d6d6` + audit `caa086ca` (7 packages + vet PASS), `prep-runtime` `a8d63bbf` + audit `4b92f01c` (11 packages + vet PASS); `prep-dhcp` `9e36a917` (660 Go tests/3 packages + vet PASS). Semua oracle branches perlu review/integrasi; Rust parity, veth namespace dan residual Go cases masih terbuka. |
 | M1, 4 sampai 10, 12, 13 | - | Implementasi setelah pekerjaan Gelombang 1 masih terbuka. |
 
 `FEATURES.md`: 0 dari 447 baris ditandai di `features.done`. Penandaan belum pernah dikerjakan.
@@ -25,7 +25,7 @@ Branch `rust-rewrite`. Tidak ada push.
 ## Yang belum terbukti
 
 - `agh-bbolt`: commit `290a7cd1` memiliki gob fuzz 600,30s (14.016.855 stream/0 beda), tes page-size 4096/8192/16384/65536, Go common/freelist 68 tes, fmt, clippy, workspace, dan aarch64 PASS menurut run worktree. Belum review independen, belum merge, dan tes namespace utama masih harus direkonsiliasi.
-- `agh-urlfilter`: implementation `36f6c944` dan mapping `1e65f144` bersih. Mapping 96 Go test functions menyebut Rust case/partial/exceptions; upstream Go suites lulus. Review tidak menemukan source defect, tetapi beberapa partial rows serta per-rule memory measurement masih perlu dituntaskan; workspace test UID-map blocked tanpa skip.
+- `agh-urlfilter`: implementation `36f6c944`, mapping `1e65f144`, regression `141ef665` bersih. Five exact partial DNS cases added; Go tests/vet pass. Final corpus fuzz 600s pending. Remaining web/API partials/exceptions need review; per-rule memory solo remains; workspace UID-map blocked without skip.
 - `agh-dnsproxy`: commit `856af40f` punya fuzz/gates PASS (15.865 scripts, 0 beda; workspace hanya uid_map block). Review P2 ditanggapi dengan focused tests untuk SOA TTL, CNAME chain, excluded AAAA, PTR local/global; focused Go parity lulus. W2 menjalankan gate/fuzz ulang dan commit; re-review lalu benchmark solo masih perlu.
 - Fuzz 600 s `agh-base` terbukti lulus dengan zero diff, 21 kasus tetap dan 29.987.400 acak (`seed 2026122601`). `agh-os` dan `agh-sys` 600s fuzz masih dalam antrean setelah `rust-rewrite` stabil.
 - Di `rust-rewrite` (`b12e2b28`, diverifikasi sesi 2026-12-27): `cargo test --workspace` lolos **173 passed (23 suites, 46.52s)** termasuk `agh-sys::services_same_as_go` (`0 fixed and 140 random cases, seed 1, 0 differences`), `rootlesskit unshare -nm true` exit 0, dan uji pembuatan pair `veth0`/`veth1` dalam `rootlesskit unshare -nm` berhasil. Blocker lama `NoNewPrivs=1` tidak terjadi di host sesi ini; Docker socket lokal tetap tidak tersedia.
@@ -45,7 +45,7 @@ Branch `rust-rewrite`. Tidak ada push.
 ## Lingkungan
 
 - `export RUSTUP_TOOLCHAIN=1.97`. RAM 12 GB: 3 penulis plus reviewer sudah memakai 2,6 GB swap. Maksimal 4 penulis Rust bersamaan dengan `CARGO_BUILD_JOBS=2`.
-- `rootlesskit unshare -nm` berhasil di sesi lama tetapi gagal pada resume ini karena `newuidmap`/uid_map. Ulangi setelah merge; jangan anggap satu worktree mewakili branch utama.
+- `rootlesskit unshare -nm` gagal saat resume karena `newuidmap`/uid_map. Native `unshare -Urnm` bisa membuat namespace dan veth di namespace ephemeral (verified), tapi belum menjalankan tes DHCP/protokol; ulangi test setelah merge. Jangan pakai skip dan jangan anggap veth dasar sebagai parity.
 - Oracle pernah menghabiskan inode `/tmp`; setiap tes harus membersihkan direktori sementaranya.
 - Jangan jalankan binary Go dengan `--update`, `POST /control/update`, `autofix`, atau `set_static_ip`.
 
