@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 use std::io::Write;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use agh_base::netip::Prefix;
 use agh_dnsmsg::{
-    Edns0, Msg, RCODE_NAME_ERROR, RData, Record, Soa, Subnet, TYPE_A, TYPE_AAAA, TYPE_ANY, TYPE_SOA,
+    Edns0, Msg, RCODE_NAME_ERROR, RData, Record, Soa, Subnet, TYPE_A, TYPE_AAAA, TYPE_ANY,
+    TYPE_CNAME, TYPE_PTR, TYPE_SOA,
 };
 use agh_dnsproxy::{
     Config, ListenerConfig, PlainUpstream, Proxy, RateLimitConfig, Routes, Upstream, UpstreamMode,
@@ -39,6 +40,19 @@ fn question(id: u16, name: &[u8], kind: u16, edns: u16) -> Msg {
         msg.set_edns0(edns, id & 4 != 0);
     }
     msg
+}
+
+fn reverse_ipv6_name(address: Ipv6Addr) -> Vec<u8> {
+    let octets = address.octets();
+    let mut name = Vec::with_capacity(9 + 128);
+    for byte in octets.iter().rev() {
+        for nibble in [byte & 0x0f, byte >> 4] {
+            name.push(b"0123456789abcdef"[usize::from(nibble)]);
+            name.push(b'.');
+        }
+    }
+    name.extend_from_slice(b"ip6.arpa.");
+    name
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +103,74 @@ fn stub_reply(req: &Msg, udp: bool, behavior: StubBehavior) -> Msg {
                 minttl: 80,
             })),
         ));
+        return response;
+    }
+    if q.qtype == TYPE_PTR {
+        let target = if behavior.octet == 2 {
+            b"local.example.test.".to_vec()
+        } else {
+            b"global.example.test.".to_vec()
+        };
+        response.answer.push(Record::new(
+            q.name.clone(),
+            TYPE_PTR,
+            120,
+            RData::Ptr(target),
+        ));
+        return response;
+    }
+    if q.name.starts_with(b"soa.") && q.qtype == TYPE_AAAA {
+        response.ns.push(Record::new(
+            q.name.clone(),
+            TYPE_SOA,
+            50,
+            RData::Soa(Box::new(Soa {
+                ns: b"ns.example.test.".to_vec(),
+                mbox: b"admin.example.test.".to_vec(),
+                serial: 1,
+                refresh: 60,
+                retry: 60,
+                expire: 60,
+                minttl: 50,
+            })),
+        ));
+        return response;
+    }
+    if q.name.starts_with(b"cname.") {
+        let target = b"terminal.example.test.".to_vec();
+        response.answer.push(Record::new(
+            q.name.clone(),
+            TYPE_CNAME,
+            3600,
+            RData::Cname(target.clone()),
+        ));
+        if q.qtype == TYPE_A {
+            response.answer.push(Record::new(
+                target,
+                TYPE_A,
+                3600,
+                RData::A(Some(Ipv4Addr::new(192, 0, 2, 1))),
+            ));
+        }
+        return response;
+    }
+    if q.name.starts_with(b"filtered.") {
+        if q.qtype == TYPE_AAAA {
+            response.answer.push(Record::new(
+                q.name.clone(),
+                TYPE_AAAA,
+                120,
+                RData::Aaaa(Some(Ipv6Addr::from([
+                    0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 5, 6, 7, 8,
+                ]))),
+            ));
+            response.answer.push(Record::new(
+                q.name.clone(),
+                TYPE_CNAME,
+                120,
+                RData::Cname(b"another.example.test.".to_vec()),
+            ));
+        }
         return response;
     }
     if q.qtype != TYPE_A {
@@ -298,7 +380,7 @@ async fn run_script(
     };
     let other = if matches!(
         options.upstream_case,
-        "fastest" | "parallel" | "fallback" | "routes"
+        "fastest" | "parallel" | "fallback" | "routes" | "dns64-ptr"
     ) {
         let other = Stub::start(other_behavior).await;
         let upstream = Arc::new(PlainUpstream::udp(other.address, deadline));
@@ -329,6 +411,20 @@ async fn run_script(
                 );
                 assert!(errors.is_empty());
                 config.routes = routes;
+            }
+            "dns64-ptr" => {
+                let address = other.address.to_string();
+                let (routes, errors) = Routes::parse(
+                    &[address],
+                    |address| -> Result<Arc<dyn Upstream>, agh_dnsproxy::Error> {
+                        Ok(Arc::new(PlainUpstream::udp(
+                            address.parse().unwrap(),
+                            deadline,
+                        )))
+                    },
+                );
+                assert!(errors.is_empty());
+                config.private_routes = Some(routes);
             }
             _ => unreachable!(),
         }
@@ -497,6 +593,7 @@ async fn plain_proxy_go() {
         }
         query
     };
+    let dns64_ptr = reverse_ipv6_name("64:ff9b::c000:201".parse().unwrap());
     let fixed = [
         (
             Options {
@@ -628,6 +725,38 @@ async fn plain_proxy_go() {
                 ..Options::default()
             },
             vec![(true, question(24, b"example.test.", TYPE_AAAA, 0))],
+        ),
+        (
+            Options {
+                dns64: true,
+                ..Options::default()
+            },
+            vec![(true, question(61, b"soa.example.test.", TYPE_AAAA, 0))],
+        ),
+        (
+            Options {
+                dns64: true,
+                ..Options::default()
+            },
+            vec![(true, question(62, b"cname.example.test.", TYPE_AAAA, 0))],
+        ),
+        (
+            Options {
+                dns64: true,
+                ..Options::default()
+            },
+            vec![(true, question(63, b"filtered.example.test.", TYPE_AAAA, 0))],
+        ),
+        (
+            Options {
+                dns64: true,
+                upstream_case: "dns64-ptr",
+                ..Options::default()
+            },
+            vec![
+                (true, question(64, &dns64_ptr, TYPE_PTR, 0)),
+                (true, question(65, b"8.8.8.8.in-addr.arpa.", TYPE_PTR, 0)),
+            ],
         ),
     ];
     use std::io::BufRead as _;

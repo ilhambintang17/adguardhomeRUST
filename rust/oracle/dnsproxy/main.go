@@ -83,6 +83,54 @@ func upstreamReply(req *dns.Msg, network string, behavior upstreamBehavior) *dns
 		}}
 		return resp
 	}
+	if q.Qtype == dns.TypePTR {
+		target := "global.example.test."
+		if behavior.octet == 2 {
+			target = "local.example.test."
+		}
+		resp.Answer = []dns.RR{&dns.PTR{
+			Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypePTR, Class: dns.ClassINET, Ttl: 120},
+			Ptr: target,
+		}}
+		return resp
+	}
+	if strings.HasPrefix(q.Name, "soa.") && q.Qtype == dns.TypeAAAA {
+		resp.Ns = []dns.RR{&dns.SOA{
+			Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 50},
+			Ns:  "ns.example.test.", Mbox: "admin.example.test.", Serial: 1,
+			Refresh: 60, Retry: 60, Expire: 60, Minttl: 50,
+		}}
+		return resp
+	}
+	if strings.HasPrefix(q.Name, "cname.") {
+		const target = "terminal.example.test."
+		resp.Answer = append(resp.Answer, &dns.CNAME{
+			Hdr:    dns.RR_Header{Name: q.Name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 3600},
+			Target: target,
+		})
+		if q.Qtype == dns.TypeA {
+			resp.Answer = append(resp.Answer, &dns.A{
+				Hdr: dns.RR_Header{Name: target, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 3600},
+				A:   net.IPv4(192, 0, 2, 1),
+			})
+		}
+		return resp
+	}
+	if strings.HasPrefix(q.Name, "filtered.") {
+		if q.Qtype == dns.TypeAAAA {
+			resp.Answer = []dns.RR{
+				&dns.AAAA{
+					Hdr:  dns.RR_Header{Name: q.Name, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 120},
+					AAAA: net.ParseIP("64:ff9b::506:708"),
+				},
+				&dns.CNAME{
+					Hdr:    dns.RR_Header{Name: q.Name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 120},
+					Target: "another.example.test.",
+				},
+			}
+		}
+		return resp
+	}
 	if q.Qtype != dns.TypeA {
 		return resp
 	}
@@ -256,7 +304,7 @@ func runScript(s script) (res result, err error) {
 	}
 	var otherUDP, otherTCP *atomic.Uint64
 	switch s.UpstreamCase {
-	case "parallel", "fastest", "fallback", "routes":
+	case "parallel", "fastest", "fallback", "routes", "dns64-ptr":
 		otherAddr, udpCounter, tcpCounter, stopOther, startErr := startUpstream(otherBehavior)
 		if startErr != nil {
 			return res, startErr
@@ -287,6 +335,13 @@ func runScript(s script) (res result, err error) {
 			if err != nil {
 				return res, err
 			}
+		case "dns64-ptr":
+			conf.PrivateRDNSUpstreamConfig = &proxy.UpstreamConfig{
+				Upstreams: []upstream.Upstream{otherUpstream},
+			}
+			conf.PrivateSubnets = netutil.SubnetSetFunc(netip.Addr.IsLoopback)
+			conf.TrustedProxies = netutil.SubnetSetFunc(netip.Addr.IsLoopback)
+			conf.UsePrivateRDNS = true
 		}
 	case "pending":
 		conf.PendingRequests = &proxy.PendingRequestsConfig{Enabled: true}
