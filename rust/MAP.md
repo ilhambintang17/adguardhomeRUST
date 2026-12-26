@@ -8,7 +8,7 @@ Keputusan: `DECISIONS.md`. Istilah: `GLOSSARY.md`. Fitur: `FEATURES.md`. Posisi 
 | 0 | Pembanding | `oracle/`, `app-inputs/`, `app-cases/` | selesai, diverifikasi 2026-12-26 (Go lawan Go 0 beda di 12 skenario; `agh-mut` ketahuan) |
 | 1 | Dasar | `agh-base`, `agh-json`, `agh-os` | selesai 2026-12-26: direview, temuan diperbaiki, sudah di `rust-rewrite` (`f546816d`) |
 | 1b | Codec DNS (prasyarat Scope 2 & 3) | `agh-dnsmsg` | selesai 2026-12-26, sudah di `rust-rewrite` |
-| 2 | Mesin filter | `agh-urlfilter` | `s2-urlfilter` `584eb1f8` + WIP belum commit. Mismatch hostname `@@/*$ctag=test|~none` diperbaiki; 5.836 tetap + 24.192 acak, 4,013s, 0 beda. Fuzz ulang 600s sedang berjalan; audit tes Go, ukur memori, gate, review masih terbuka. |
+| 2 | Mesin filter | `agh-urlfilter` | `s2-urlfilter` `584eb1f8` + WIP belum commit. Fuzz pasca-fix lulus 600,0055s/5.836 tetap/3.627.168 acak/0 beda, seed 2026122601. Go test/gate sedang berjalan; benchmark per-rule dan review belum selesai. |
 | 3 | Proxy DNS dasar | `agh-dnsproxy` | `s3-dnsproxy` `6f16077d` WIP commit dibekukan. 10 behaviour tests, 92 oracle scripts, dan fuzz 600s (15.865 scripts/0 beda) lulus. Gate/review independen masih terbuka; benchmark dijadwalkan solo. |
 | M1 | Irisan tipis dan benchmark | `agh-slice` | terbuka |
 | 3b | Penyimpanan bbolt (prasyarat Scope 4) | `agh-bbolt` | `s-bbolt` `290a7cd1` WIP siap review. Gob fuzz 600,30s/14.016.855 stream/0 beda; page-size fixture, Go common/freelist, fmt, clippy, workspace, aarch64 lulus menurut laporan worktree; review independen dan integrasi masih wajib. |

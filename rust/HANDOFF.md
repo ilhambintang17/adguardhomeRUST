@@ -1,6 +1,6 @@
 # Serah terima
 
-Diperbarui saat pekerjaan dilanjutkan. Maksimal tiga subagen aktif: urlfilter dan dnsproxy sedang fuzz; agen ketiga melengkapi oracle Go DHCP. bbolt sudah commit `290a7cd1`, menunggu review independen. Belum ada merge wave 1.
+Diperbarui saat pekerjaan dilanjutkan. Maksimal tiga subagen aktif: urlfilter menjalankan gate, dnsproxy melakukan review bbolt read-only, agen ketiga melengkapi oracle Go DHCP. bbolt sudah commit `290a7cd1`; belum ada merge wave 1.
 Prompt penerus terbaru: [PROMPT-LANJUT.md](PROMPT-LANJUT.md). Pengguna meminta maksimal **3 subagen aktif** di luar koordinator. Jaga batas build/fuzz agar host RAM 12 GB tidak thrash; benchmark hanya saat semua pekerjaan build/fuzz berhenti. Aturan penuh ada di `../../PROMPT.md` dan bukti ada di [REPORT.md](REPORT.md).
 
 ## Posisi
@@ -14,7 +14,7 @@ Branch `rust-rewrite`. Tidak ada push.
 | 1b | `agh-dnsmsg` | selesai, direview, tergabung |
 | 11 | `agh-sys` | selesai, direview, tergabung |
 | 3b | `agh-bbolt` | `s-bbolt` `290a7cd1` WIP, penulis selesai. Gob fuzz 600,30s / 14.016.855 stream / 0 beda; `real_stats_db` lolos 5 unit per page size 4096/8192/16384/65536; fmt, clippy, workspace test, aarch64 dan 68 tes Go lolos menurut run worktree. Review independen masih wajib. |
-| 2 | `agh-urlfilter` | `s2-urlfilter` `584eb1f8` + perubahan belum commit. Mismatch `@@/*$ctag=test|~none` diperbaiki: Go hanya menganggap `^` asli sebagai match-nothing, bukan `/*` yang dinormalisasi. Regression lulus 5.836 tetap + 24.192 acak, seed `2026122601`, 0 beda; fuzz 600s setelah fix sedang berjalan. |
+| 2 | `agh-urlfilter` | `s2-urlfilter` `584eb1f8` + perubahan belum commit. Mismatch `@@/*$ctag=test|~none` diperbaiki. Full fuzz pasca-fix lulus 600,0055s (5.836 tetap + 3.627.168 acak, seed `2026122601`, 0 beda). Audit Go tests dan gate berjalan; benchmark/memory per rule dan review masih tertunda. |
 | 3 | `agh-dnsproxy` | `s3-dnsproxy` `6f16077d` WIP, commit dibekukan dan worktree bersih. Behavior 10 kasus, oracle 92 skrip, repro race 10s (277 scripts/0 beda), dan fuzz 600s (15.865 scripts/0 beda, seed `2026122601`) PASS. Gate tersisa dan review independen bbolt sedang dikerjakan agen yang berbeda. |
 | 5 (DNSCrypt) | `agh-dnscrypt` | `s5-dnscrypt` `6a109702` WIP. Oracle Go, parser stamp dan tes Rust tersedia. Modul sertifikat, klien dan server belum ada. |
 | Persiapan | harness, config, DHCP, runtime | `harness` `143119c0`, `prep-config` `63d3d6d6`, `prep-runtime` `a8d63bbf`; `prep-dhcp` `9bf9e9d` menambah oracle frame v4/v6 dan route HTTP, tes Go + vet lolos. Matriks handler penuh, parity Rust, dan veth namespace masih terbuka. |
@@ -25,7 +25,7 @@ Branch `rust-rewrite`. Tidak ada push.
 ## Yang belum terbukti
 
 - `agh-bbolt`: commit `290a7cd1` memiliki gob fuzz 600,30s (14.016.855 stream/0 beda), tes page-size 4096/8192/16384/65536, Go common/freelist 68 tes, fmt, clippy, workspace, dan aarch64 PASS menurut run worktree. Belum review independen, belum merge, dan tes namespace utama masih harus direkonsiliasi.
-- `agh-urlfilter`: mismatch hostname/domain ketiga telah diperbaiki dan regression pendek lulus 0 beda. Fuzz penuh 600s sesudah fix sedang berjalan; setelah pass audit seluruh tes `urlfilter@v0.23.4`, ukur waktu/memori per aturan, gate dan review independen.
+- `agh-urlfilter`: fuzz 600s pasca-fix lulus 0 beda (5.836 tetap + 3.627.168 acak). Audit tes Go dan gate sedang berjalan; pengukuran waktu/memori per aturan hanya saat koordinator menyendirikannya, kemudian review independen.
 - `agh-dnsproxy`: commit `6f16077d` memiliki fuzz 600s PASS (15.865 scripts, 0 beda), sesudah dua perbaikan race harness; 10 behaviour tests dan 92 oracle scripts lulus. Gate dan review independen masih berjalan; benchmark hanya setelah tidak ada build/fuzz.
 - Fuzz 600 s `agh-base` terbukti lulus dengan zero diff, 21 kasus tetap dan 29.987.400 acak (`seed 2026122601`). `agh-os` dan `agh-sys` 600s fuzz masih dalam antrean setelah `rust-rewrite` stabil.
 - Di `rust-rewrite` (`b12e2b28`, diverifikasi sesi 2026-12-27): `cargo test --workspace` lolos **173 passed (23 suites, 46.52s)** termasuk `agh-sys::services_same_as_go` (`0 fixed and 140 random cases, seed 1, 0 differences`), `rootlesskit unshare -nm true` exit 0, dan uji pembuatan pair `veth0`/`veth1` dalam `rootlesskit unshare -nm` berhasil. Blocker lama `NoNewPrivs=1` tidak terjadi di host sesi ini; Docker socket lokal tetap tidak tersedia.
