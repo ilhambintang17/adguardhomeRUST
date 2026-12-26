@@ -9,3 +9,4 @@
 | golibs `netutil.IsValidMACString` | Alamat 20 byte dengan pemisah titik dianggap sah, padahal `net.ParseMAC` menolaknya | `agh_base::netutil::is_valid_mac_string` |
 | golibs `stringutil.ContainsFold` | Lipatan huruf rune pertama hanya dicoba sekali: huruf ketiga dalam satu lipatan (K, k, tanda Kelvin; S, s, `ſ`) tidak dicari sebagai awal kecocokan. Potongan yang dibandingkan sepanjang byte `substr`, jadi huruf yang lipatannya beda panjang tidak cocok di tengah teks | `agh_base::stringutil::contains_fold` |
 | golibs `hostsfile.DefaultStorage.Add` | Record tanpa nama tetap membuat entri kosong untuk alamatnya, sehingga ikut terlihat di `RangeNames` dan `Equal` | `agh_base::hostsfile::DefaultStorage::add` |
+| `encoding/gob` (decoder) | Pembaca elemen `[]countPair` dibuat dari field pertama yang memakainya, lalu dipakai untuk semua field lain walau aliran memberi tipe berbeda untuk field itu | `agh_bbolt::gob` |

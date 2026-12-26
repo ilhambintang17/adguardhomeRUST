@@ -1,0 +1,986 @@
+//! The database: two meta pages, a list of free pages, and a tree of buckets,
+//! each of which is a tree.  A transaction never changes a page that the last
+//! meta page can reach, so a crash leaves the state before or after it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::ErrorKind;
+use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::page::{self, BUCKET, Branch, Child, Node};
+use crate::{Error, Result};
+
+const MAGIC: u32 = 0xED0C_DAED;
+const VERSION: u32 = 2;
+const PAGE_SIZE: usize = 4096;
+/// The page of the free list when a database does not store one.
+const NO_FREELIST: u64 = u64::MAX;
+const MAX_KEY: usize = 32768;
+const MAX_VALUE: usize = (1 << 31) - 2;
+/// Trees of real files are a few pages deep; a deeper one has a loop.
+const MAX_DEPTH: usize = 64;
+/// The bytes of a meta page after the page header.
+const META_LEN: usize = 64;
+/// A bucket value begins with its root page and its sequence.
+const BUCKET_HEADER: usize = 16;
+
+#[derive(Debug, Clone, Copy)]
+struct Meta {
+    page_size: u32,
+    root: u64,
+    sequence: u64,
+    freelist: u64,
+    /// The first page after the ones in use.
+    pgid: u64,
+    txid: u64,
+}
+
+impl Meta {
+    fn parse(b: &[u8]) -> Result<Self> {
+        let b = b
+            .get(page::HEADER..page::HEADER + META_LEN)
+            .ok_or(Error::Invalid)?;
+        if page::u32_at(b, 0) != MAGIC {
+            return Err(Error::Invalid);
+        }
+        if page::u32_at(b, 4) != VERSION {
+            return Err(Error::VersionMismatch);
+        }
+        if page::u64_at(b, 56) != fnv(&b[..56]) {
+            return Err(Error::Checksum);
+        }
+
+        Ok(Self {
+            page_size: page::u32_at(b, 8),
+            root: page::u64_at(b, 16),
+            sequence: page::u64_at(b, 24),
+            freelist: page::u64_at(b, 32),
+            pgid: page::u64_at(b, 40),
+            txid: page::u64_at(b, 48),
+        })
+    }
+
+    /// The whole meta page.
+    fn page(&self) -> Vec<u8> {
+        let mut b = vec![0; self.page_size as usize];
+        page::put_header(&mut b, self.txid % 2, page::META, 0, 0);
+        let m = &mut b[page::HEADER..page::HEADER + META_LEN];
+        page::put(m, 0, &MAGIC.to_le_bytes());
+        page::put(m, 4, &VERSION.to_le_bytes());
+        page::put(m, 8, &self.page_size.to_le_bytes());
+        for (i, v) in [
+            self.root,
+            self.sequence,
+            self.freelist,
+            self.pgid,
+            self.txid,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            page::put(m, 16 + 8 * i, &v.to_le_bytes());
+        }
+        let sum = fnv(&m[..56]);
+        page::put(m, 56, &sum.to_le_bytes());
+
+        b
+    }
+}
+
+/// FNV-1a.
+fn fnv(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+/// An open database.  Other processes are locked out until it is dropped.
+#[derive(Debug)]
+pub struct Db {
+    file: File,
+    meta: Meta,
+    free: BTreeSet<u64>,
+}
+
+impl Db {
+    /// Opens or creates the database.  It waits for the lock of another process
+    /// for `timeout`, or forever without one.
+    pub fn open(path: impl AsRef<Path>, mode: u32, timeout: Option<Duration>) -> Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(mode)
+            .open(path)?;
+        lock(&file, timeout)?;
+        if file.metadata()?.len() == 0 {
+            init(&file)?;
+        }
+
+        let meta = read_meta(&file)?;
+        let mut db = Self {
+            file,
+            meta,
+            free: BTreeSet::new(),
+        };
+        db.free = db.read_freelist()?;
+
+        Ok(db)
+    }
+
+    /// Begins a transaction.  Without [`Tx::commit`] it changes nothing.
+    pub fn begin(&mut self) -> Result<Tx<'_>> {
+        Ok(Tx {
+            root: Child::Disk(self.meta.root),
+            buckets: BTreeMap::new(),
+            pages: Pages {
+                avail: self.free.clone(),
+                pending: BTreeSet::new(),
+                pgid: self.meta.pgid,
+                writes: Vec::new(),
+            },
+            failed: false,
+            db: self,
+        })
+    }
+
+    fn page_size(&self) -> usize {
+        self.meta.page_size as usize
+    }
+
+    /// Reads a page and the ones that overflow from it.
+    fn read_page(&self, id: u64) -> Result<Vec<u8>> {
+        const BAD: Error = Error::Corrupt("page out of bounds");
+
+        if id < 2 || id >= self.meta.pgid {
+            return Err(BAD);
+        }
+        // `read_meta` checked that all pages below `pgid` are in the file.
+        let offset = id * u64::from(self.meta.page_size);
+        let mut data = vec![0; self.page_size()];
+        self.file.read_exact_at(&mut data, offset)?;
+        let pages = u64::from(page::u32_at(&data, 12)) + 1;
+        if pages > self.meta.pgid - id {
+            return Err(BAD);
+        }
+        if pages > 1 {
+            data.resize(pages as usize * self.page_size(), 0);
+            self.file.read_exact_at(
+                &mut data[self.page_size()..],
+                offset + self.page_size() as u64,
+            )?;
+        }
+
+        Ok(data)
+    }
+
+    /// Returns the node and the number of its pages.
+    fn read_node(&self, id: u64) -> Result<(Node, u64)> {
+        let data = self.read_page(id)?;
+
+        Ok((page::parse(&data)?, (data.len() / self.page_size()) as u64))
+    }
+
+    fn read_freelist(&self) -> Result<BTreeSet<u64>> {
+        const BAD: Error = Error::Corrupt("bad freelist");
+
+        if self.meta.freelist == NO_FREELIST {
+            // Every page that no tree uses is free.
+            let mut used = BTreeSet::new();
+            self.walk_pages(&Child::Disk(self.meta.root), &mut used, 0)?;
+
+            return Ok((2..self.meta.pgid).filter(|p| !used.contains(p)).collect());
+        }
+
+        let data = self.read_page(self.meta.freelist)?;
+        if page::u16_at(&data, 8) != page::FREELIST {
+            return Err(BAD);
+        }
+        let mut count = u64::from(page::u16_at(&data, 10));
+        let mut ids = &data[page::HEADER..];
+        if count == 0xFFFF {
+            count = page::u64_at(ids, 0);
+            ids = &ids[8..];
+        }
+        if count > ids.len() as u64 / 8 {
+            return Err(BAD);
+        }
+
+        let mut free = BTreeSet::new();
+        let own = self.meta.freelist..self.meta.freelist + (data.len() / self.page_size()) as u64;
+        for i in 0..count as usize {
+            let id = page::u64_at(ids, 8 * i);
+            if id < 2 || id >= self.meta.pgid || own.contains(&id) || !free.insert(id) {
+                return Err(BAD);
+            }
+        }
+
+        Ok(free)
+    }
+
+    /// Adds every page of a tree, and of the buckets in it, to `used`.
+    fn walk_pages(&self, tree: &Child, used: &mut BTreeSet<u64>, depth: usize) -> Result<()> {
+        if depth > MAX_DEPTH {
+            return Err(Error::Corrupt("tree too deep"));
+        }
+        let read;
+        let node = match tree {
+            Child::Mem(node) => node,
+            Child::Disk(id) => {
+                let (node, pages) = self.read_node(*id)?;
+                for p in *id..*id + pages {
+                    if !used.insert(p) {
+                        return Err(Error::Corrupt("page used twice"));
+                    }
+                }
+                read = node;
+                &read
+            }
+        };
+        match node {
+            Node::Branch(items) => {
+                for item in items {
+                    self.walk_pages(&item.child, used, depth + 1)?;
+                }
+            }
+            Node::Leaf(entries) => {
+                for e in entries.iter().filter(|e| e.flags & BUCKET != 0) {
+                    let bucket = Bucket::parse(&e.value)?;
+                    self.walk_pages(&bucket.root, used, depth + 1)?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Returns the flags and value of a key.
+    fn find(&self, tree: &Child, key: &[u8], depth: usize) -> Result<Option<(u32, Vec<u8>)>> {
+        if depth > MAX_DEPTH {
+            return Err(Error::Corrupt("tree too deep"));
+        }
+        let read;
+        let node = match tree {
+            Child::Mem(node) => node,
+            Child::Disk(id) => {
+                read = self.read_node(*id)?.0;
+                &read
+            }
+        };
+        match node {
+            Node::Leaf(entries) => {
+                let found = entries.binary_search_by(|e| e.key.as_slice().cmp(key));
+
+                Ok(found
+                    .ok()
+                    .map(|i| (entries[i].flags, entries[i].value.clone())))
+            }
+            Node::Branch(items) => self.find(&items[position(items, key)].child, key, depth + 1),
+        }
+    }
+
+    /// Calls `f` for every key of a tree, in order.
+    fn walk(
+        &self,
+        tree: &Child,
+        seen: &mut BTreeSet<u64>,
+        depth: usize,
+        f: &mut impl FnMut(&page::Entry),
+    ) -> Result<()> {
+        if depth > MAX_DEPTH {
+            return Err(Error::Corrupt("tree too deep"));
+        }
+        let read;
+        let node = match tree {
+            Child::Mem(node) => node,
+            Child::Disk(id) => {
+                if !seen.insert(*id) {
+                    return Err(Error::Corrupt("page used twice"));
+                }
+                read = self.read_node(*id)?.0;
+                &read
+            }
+        };
+        match node {
+            Node::Leaf(entries) => entries.iter().for_each(f),
+            Node::Branch(items) => {
+                for item in items {
+                    self.walk(&item.child, seen, depth + 1, f)?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// The child of a branch that holds `key`.
+fn position(items: &[Branch], key: &[u8]) -> usize {
+    items
+        .partition_point(|b| b.key.as_slice() <= key)
+        .saturating_sub(1)
+}
+
+fn lock(file: &File, timeout: Option<Duration>) -> Result<()> {
+    const RETRY: Duration = Duration::from_millis(50);
+
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::Error(e)) if e.kind() != ErrorKind::Interrupted => {
+                return Err(e.into());
+            }
+            Err(_) => {}
+        }
+        if timeout.is_some_and(|t| start.elapsed() > t.saturating_sub(RETRY)) {
+            return Err(Error::Timeout);
+        }
+        thread::sleep(RETRY);
+    }
+}
+
+/// Writes the pages of an empty database.
+fn init(file: &File) -> Result<()> {
+    let mut data = Vec::with_capacity(4 * PAGE_SIZE);
+    for txid in 0..2 {
+        let meta = Meta {
+            page_size: PAGE_SIZE as u32,
+            root: 3,
+            sequence: 0,
+            freelist: 2,
+            pgid: 4,
+            txid,
+        };
+        data.extend(meta.page());
+    }
+    data.resize(4 * PAGE_SIZE, 0);
+    page::put_header(&mut data[2 * PAGE_SIZE..], 2, page::FREELIST, 0, 0);
+    page::write_leaf(&mut data[3 * PAGE_SIZE..], 3, 0, &[]);
+    file.write_all_at(&data, 0)?;
+    file.sync_data()?;
+
+    Ok(())
+}
+
+/// Chooses the newest meta page that is whole.
+fn read_meta(file: &File) -> Result<Meta> {
+    let len = file.metadata()?.len();
+    let meta_at = |offset: u64| {
+        let mut b = [0; page::HEADER + META_LEN];
+        match file.read_exact_at(&mut b, offset) {
+            Ok(()) => Meta::parse(&b),
+            Err(_) => Err(Error::Invalid),
+        }
+    };
+
+    // The page size is in the first meta page, or in the second, whose place
+    // depends on it.
+    let first = meta_at(0);
+    let page_size = match &first {
+        Ok(m) => m.page_size,
+        Err(_) => (0..=14)
+            .map(|i| 1024u64 << i)
+            .take_while(|&at| at + 1024 < len)
+            .find_map(|at| meta_at(at).ok())
+            .map(|m| m.page_size)
+            .or((len >= PAGE_SIZE as u64).then_some(PAGE_SIZE as u32))
+            .ok_or(Error::Invalid)?,
+    };
+    if !(128..=1 << 16).contains(&page_size) {
+        return Err(Error::Invalid);
+    }
+
+    let mut meta = match (first, meta_at(u64::from(page_size))) {
+        (Ok(a), Ok(b)) => {
+            if b.txid > a.txid {
+                b
+            } else {
+                a
+            }
+        }
+        (Ok(m), Err(_)) | (Err(_), Ok(m)) => m,
+        (Err(e), Err(_)) => return Err(e),
+    };
+    meta.page_size = page_size;
+    let end = meta.pgid.checked_mul(u64::from(page_size));
+    if meta.pgid < 2 || end.is_none_or(|end| end > len) || meta.txid == u64::MAX {
+        return Err(Error::Invalid);
+    }
+
+    Ok(meta)
+}
+
+struct Bucket {
+    root: Child,
+    sequence: u64,
+}
+
+impl Bucket {
+    fn parse(value: &[u8]) -> Result<Self> {
+        if value.len() < BUCKET_HEADER {
+            return Err(Error::Corrupt("short bucket"));
+        }
+        let root = match page::u64_at(value, 0) {
+            // A small bucket is a page inside its value.
+            0 => match page::parse(&value[BUCKET_HEADER..])? {
+                node @ Node::Leaf(_) => Child::Mem(Box::new(node)),
+                Node::Branch(_) => return Err(Error::Corrupt("inline branch")),
+            },
+            id => Child::Disk(id),
+        };
+
+        Ok(Self {
+            root,
+            sequence: page::u64_at(value, 8),
+        })
+    }
+}
+
+/// The pages that a transaction takes and leaves.
+struct Pages {
+    /// Free before the transaction.
+    avail: BTreeSet<u64>,
+    /// Freed by the transaction.  The meta page before it still uses them.
+    pending: BTreeSet<u64>,
+    pgid: u64,
+    writes: Vec<(u64, Vec<u8>)>,
+}
+
+impl Pages {
+    fn release(&mut self, id: u64, count: u64) -> Result<()> {
+        for p in id..id + count {
+            if self.avail.contains(&p) || !self.pending.insert(p) {
+                return Err(Error::Corrupt("page freed twice"));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Returns the first of `count` pages in a row.
+    fn alloc(&mut self, count: u64) -> u64 {
+        let (mut start, mut len) = (0, 0);
+        for &id in &self.avail {
+            if len > 0 && id == start + len {
+                len += 1;
+            } else {
+                (start, len) = (id, 1);
+            }
+            if len == count {
+                break;
+            }
+        }
+        if len == count {
+            for id in start..start + count {
+                self.avail.remove(&id);
+            }
+
+            return start;
+        }
+        let start = self.pgid;
+        self.pgid += count;
+
+        start
+    }
+
+    /// Takes pages for `size` bytes and lets `fill` write them.
+    fn write(
+        &mut self,
+        page_size: usize,
+        size: usize,
+        fill: impl FnOnce(&mut [u8], u64, u32),
+    ) -> u64 {
+        let count = size.div_ceil(page_size);
+        let id = self.alloc(count as u64);
+        let mut data = vec![0; count * page_size];
+        fill(&mut data, id, (count - 1) as u32);
+        self.writes.push((id, data));
+
+        id
+    }
+}
+
+/// A key and its value.  A bucket inside the bucket has no value.
+pub type Entry = (Vec<u8>, Option<Vec<u8>>);
+
+/// A transaction.  Dropping it rolls it back.
+pub struct Tx<'db> {
+    db: &'db mut Db,
+    /// The tree of the buckets.
+    root: Child,
+    /// The buckets that were changed.
+    buckets: BTreeMap<Vec<u8>, Bucket>,
+    pages: Pages,
+    /// A change stopped in the middle, so nothing can be committed.
+    failed: bool,
+}
+
+impl Tx<'_> {
+    /// The names of the buckets, in order.
+    pub fn buckets(&self) -> Result<Vec<Vec<u8>>> {
+        let mut names = Vec::new();
+        self.db
+            .walk(&self.root, &mut BTreeSet::new(), 0, &mut |e| {
+                if e.flags & BUCKET != 0 {
+                    names.push(e.key.clone());
+                }
+            })?;
+
+        Ok(names)
+    }
+
+    /// All keys of a bucket, in order.
+    pub fn entries(&self, bucket: &[u8]) -> Result<Vec<Entry>> {
+        let mut entries = Vec::new();
+        self.with_bucket(bucket, |tree| {
+            self.db.walk(tree, &mut BTreeSet::new(), 0, &mut |e| {
+                let value = (e.flags & BUCKET == 0).then(|| e.value.clone());
+                entries.push((e.key.clone(), value));
+            })
+        })?;
+
+        Ok(entries)
+    }
+
+    /// The value of a key, if it is there.
+    pub fn get(&self, bucket: &[u8], key: &[u8]) -> Result<Option<Vec<u8>>> {
+        let found = self.with_bucket(bucket, |tree| self.db.find(tree, key, 0))?;
+
+        Ok(found.and_then(|(flags, value)| (flags & BUCKET == 0).then_some(value)))
+    }
+
+    pub fn put(&mut self, bucket: &[u8], key: &[u8], value: &[u8]) -> Result<()> {
+        let found = self.with_bucket(bucket, |tree| self.db.find(tree, key, 0))?;
+        if key.is_empty() {
+            return Err(Error::KeyRequired);
+        }
+        if key.len() > MAX_KEY {
+            return Err(Error::KeyTooLarge);
+        }
+        if value.len() > MAX_VALUE {
+            return Err(Error::ValueTooLarge);
+        }
+        if found.is_some_and(|(flags, _)| flags & BUCKET != 0) {
+            return Err(Error::IncompatibleValue);
+        }
+
+        let entry = page::Entry {
+            flags: 0,
+            key: key.to_vec(),
+            value: value.to_vec(),
+        };
+        self.change(|db, pages, root, buckets| {
+            let bucket = open_bucket(db, root, buckets, bucket)?;
+            insert(db, pages, &mut bucket.root, entry, 0)
+        })
+    }
+
+    /// Removes a key.  A missing key is no error.
+    pub fn delete(&mut self, bucket: &[u8], key: &[u8]) -> Result<()> {
+        match self.with_bucket(bucket, |tree| self.db.find(tree, key, 0))? {
+            None => Ok(()),
+            Some((flags, _)) if flags & BUCKET != 0 => Err(Error::IncompatibleValue),
+            Some(_) => self.change(|db, pages, root, buckets| {
+                let bucket = open_bucket(db, root, buckets, bucket)?;
+                remove(db, pages, &mut bucket.root, key, 0)
+            }),
+        }
+    }
+
+    pub fn create_bucket_if_not_exists(&mut self, name: &[u8]) -> Result<()> {
+        if name.is_empty() {
+            return Err(Error::BucketNameRequired);
+        }
+        match self.db.find(&self.root, name, 0)? {
+            Some((flags, _)) if flags & BUCKET != 0 => return Ok(()),
+            Some(_) => return Err(Error::IncompatibleValue),
+            None => {}
+        }
+
+        let entry = page::Entry {
+            flags: BUCKET,
+            key: name.to_vec(),
+            // Replaced at commit.
+            value: inline(0, &[]),
+        };
+        self.change(|db, pages, root, buckets| {
+            insert(db, pages, root, entry, 0)?;
+            let bucket = Bucket {
+                root: Child::Mem(Box::new(Node::empty())),
+                sequence: 0,
+            };
+            buckets.insert(name.to_vec(), bucket);
+
+            Ok(())
+        })
+    }
+
+    pub fn delete_bucket(&mut self, name: &[u8]) -> Result<()> {
+        let value = match self.db.find(&self.root, name, 0)? {
+            None => return Err(Error::BucketNotFound),
+            Some((flags, _)) if flags & BUCKET == 0 => return Err(Error::IncompatibleValue),
+            Some((_, value)) => value,
+        };
+
+        // The value still names the pages that the bucket had before the
+        // transaction.  Some of them may have been released by changes.
+        self.change(|db, pages, root, buckets| {
+            let mut used = BTreeSet::new();
+            db.walk_pages(&Bucket::parse(&value)?.root, &mut used, 0)?;
+            if !used.is_disjoint(&pages.avail) {
+                return Err(Error::Corrupt("page freed twice"));
+            }
+            pages.pending.extend(used);
+            buckets.remove(name);
+            remove(db, pages, root, name, 0)
+        })
+    }
+
+    /// Makes the changes permanent.
+    pub fn commit(mut self) -> Result<()> {
+        if self.failed {
+            return Err(Error::Corrupt("transaction failed before"));
+        }
+        let page_size = self.db.page_size();
+
+        for (name, mut bucket) in std::mem::take(&mut self.buckets) {
+            settle(self.db, &mut self.pages, &mut bucket.root)?;
+            let value = match bucket.root {
+                Child::Mem(node) => match *node {
+                    Node::Leaf(entries) if inlineable(&entries, page_size) => {
+                        inline(bucket.sequence, &entries)
+                    }
+                    node => {
+                        let root = spill_root(&mut self.pages, page_size, node);
+                        header(root, bucket.sequence)
+                    }
+                },
+                Child::Disk(root) => header(root, bucket.sequence),
+            };
+            let entry = page::Entry {
+                flags: BUCKET,
+                key: name,
+                value,
+            };
+            insert(self.db, &mut self.pages, &mut self.root, entry, 0)?;
+        }
+
+        settle(self.db, &mut self.pages, &mut self.root)?;
+        let root = match self.root {
+            Child::Mem(node) => spill_root(&mut self.pages, page_size, *node),
+            Child::Disk(id) => id,
+        };
+
+        if self.db.meta.freelist != NO_FREELIST {
+            let old = self.db.read_page(self.db.meta.freelist)?;
+            self.pages
+                .release(self.db.meta.freelist, (old.len() / page_size) as u64)?;
+        }
+        // Taking pages for the list only makes it shorter.
+        let count = self.pages.avail.len() + self.pages.pending.len();
+        let size = page::HEADER + 8 * (count + usize::from(count >= 0xFFFF));
+        let freelist = self.pages.alloc(size.div_ceil(page_size) as u64);
+        let free: BTreeSet<u64> = &self.pages.avail | &self.pages.pending;
+        let mut data = vec![0; size.div_ceil(page_size) * page_size];
+        let overflow = (data.len() / page_size - 1) as u32;
+        page::put_header(
+            &mut data,
+            freelist,
+            page::FREELIST,
+            free.len().min(0xFFFF) as u16,
+            overflow,
+        );
+        let long = (free.len() >= 0xFFFF).then_some(free.len() as u64);
+        for (i, id) in long.iter().chain(&free).enumerate() {
+            page::put(&mut data, page::HEADER + 8 * i, &id.to_le_bytes());
+        }
+        self.pages.writes.push((freelist, data));
+
+        let meta = Meta {
+            root,
+            freelist,
+            pgid: self.pages.pgid,
+            txid: self.db.meta.txid + 1,
+            ..self.db.meta
+        };
+        for (id, data) in &self.pages.writes {
+            self.db.file.write_all_at(data, id * page_size as u64)?;
+        }
+        self.db.file.sync_data()?;
+        self.db
+            .file
+            .write_all_at(&meta.page(), meta.txid % 2 * page_size as u64)?;
+        self.db.file.sync_data()?;
+        self.db.meta = meta;
+        self.db.free = free;
+
+        Ok(())
+    }
+
+    /// Calls `f` with the tree of a bucket.
+    fn with_bucket<T>(&self, name: &[u8], f: impl FnOnce(&Child) -> Result<T>) -> Result<T> {
+        if let Some(bucket) = self.buckets.get(name) {
+            return f(&bucket.root);
+        }
+        match self.db.find(&self.root, name, 0)? {
+            Some((flags, value)) if flags & BUCKET != 0 => f(&Bucket::parse(&value)?.root),
+            _ => Err(Error::BucketNotFound),
+        }
+    }
+
+    /// Runs a change and remembers if it failed halfway.
+    fn change(
+        &mut self,
+        f: impl FnOnce(&Db, &mut Pages, &mut Child, &mut BTreeMap<Vec<u8>, Bucket>) -> Result<()>,
+    ) -> Result<()> {
+        let done = f(self.db, &mut self.pages, &mut self.root, &mut self.buckets);
+        self.failed |= done.is_err();
+
+        done
+    }
+}
+
+/// The bucket to change.  The caller has checked that it exists.
+fn open_bucket<'a>(
+    db: &Db,
+    root: &Child,
+    buckets: &'a mut BTreeMap<Vec<u8>, Bucket>,
+    name: &[u8],
+) -> Result<&'a mut Bucket> {
+    Ok(match buckets.entry(name.to_vec()) {
+        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+        std::collections::btree_map::Entry::Vacant(e) => {
+            let (_, value) = db.find(root, name, 0)?.ok_or(Error::BucketNotFound)?;
+            e.insert(Bucket::parse(&value)?)
+        }
+    })
+}
+
+/// Reads a page into memory to change it, and releases it.
+fn load<'a>(db: &Db, pages: &mut Pages, child: &'a mut Child) -> Result<&'a mut Node> {
+    if let Child::Disk(id) = *child {
+        let (node, count) = db.read_node(id)?;
+        pages.release(id, count)?;
+        *child = Child::Mem(Box::new(node));
+    }
+    match child {
+        Child::Mem(node) => Ok(node),
+        Child::Disk(_) => Err(Error::Corrupt("page not loaded")),
+    }
+}
+
+fn insert(
+    db: &Db,
+    pages: &mut Pages,
+    tree: &mut Child,
+    entry: page::Entry,
+    depth: usize,
+) -> Result<()> {
+    if depth > MAX_DEPTH {
+        return Err(Error::Corrupt("tree too deep"));
+    }
+    match load(db, pages, tree)? {
+        Node::Leaf(entries) => match entries.binary_search_by(|e| e.key.cmp(&entry.key)) {
+            Ok(i) => entries[i] = entry,
+            Err(i) => entries.insert(i, entry),
+        },
+        Node::Branch(items) => {
+            let i = position(items, &entry.key);
+            insert(db, pages, &mut items[i].child, entry, depth + 1)?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Removes a key that is in the tree.
+fn remove(db: &Db, pages: &mut Pages, tree: &mut Child, key: &[u8], depth: usize) -> Result<()> {
+    if depth > MAX_DEPTH {
+        return Err(Error::Corrupt("tree too deep"));
+    }
+    match load(db, pages, tree)? {
+        Node::Leaf(entries) => {
+            if let Ok(i) = entries.binary_search_by(|e| e.key.as_slice().cmp(key)) {
+                entries.remove(i);
+            }
+        }
+        Node::Branch(items) => {
+            let i = position(items, key);
+            remove(db, pages, &mut items[i].child, key, depth + 1)?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Removes empty pages of a changed tree, merges small ones with a neighbor,
+/// and drops branches with one child from the top.
+fn settle(db: &Db, pages: &mut Pages, tree: &mut Child) -> Result<()> {
+    if let Child::Mem(node) = tree {
+        merge(db, pages, node)?;
+    }
+    while let Child::Mem(node) = tree {
+        match &mut **node {
+            Node::Branch(items) if items.len() == 1 => {
+                if let Some(only) = items.pop() {
+                    *tree = only.child;
+                }
+            }
+            Node::Branch(items) if items.is_empty() => **node = Node::empty(),
+            _ => break,
+        }
+    }
+
+    Ok(())
+}
+
+fn merge(db: &Db, pages: &mut Pages, node: &mut Node) -> Result<()> {
+    let Node::Branch(items) = node else {
+        return Ok(());
+    };
+    for item in items.iter_mut() {
+        if let Child::Mem(child) = &mut item.child {
+            merge(db, pages, child)?;
+        }
+    }
+
+    let mut i = 0;
+    while i < items.len() {
+        let small = match &items[i].child {
+            Child::Mem(child) if child.len() == 0 => {
+                items.remove(i);
+                continue;
+            }
+            Child::Mem(child) => child.size() < db.page_size() / 4,
+            Child::Disk(_) => false,
+        };
+        if !small || items.len() < 2 {
+            i += 1;
+            continue;
+        }
+
+        let left = i.saturating_sub(1);
+        load(db, pages, &mut items[left].child)?;
+        load(db, pages, &mut items[left + 1].child)?;
+        let right = items.remove(left + 1);
+        match (load(db, pages, &mut items[left].child)?, right.child) {
+            (Node::Leaf(a), Child::Mem(b)) if matches!(*b, Node::Leaf(_)) => {
+                if let Node::Leaf(b) = *b {
+                    a.extend(b);
+                }
+            }
+            (Node::Branch(a), Child::Mem(b)) if matches!(*b, Node::Branch(_)) => {
+                if let Node::Branch(b) = *b {
+                    a.extend(b);
+                }
+            }
+            _ => return Err(Error::Corrupt("uneven tree")),
+        }
+        i = left;
+    }
+
+    Ok(())
+}
+
+fn header(root: u64, sequence: u64) -> Vec<u8> {
+    let mut value = root.to_le_bytes().to_vec();
+    value.extend(sequence.to_le_bytes());
+
+    value
+}
+
+/// The value of a bucket that is small enough to have no page.
+fn inline(sequence: u64, entries: &[page::Entry]) -> Vec<u8> {
+    let size = page::HEADER + entries.iter().map(page::Item::size).sum::<usize>();
+    let mut value = header(0, sequence);
+    value.resize(BUCKET_HEADER + size, 0);
+    page::write_leaf(&mut value[BUCKET_HEADER..], 0, 0, entries);
+
+    value
+}
+
+fn inlineable(entries: &[page::Entry], page_size: usize) -> bool {
+    let size = page::HEADER + entries.iter().map(page::Item::size).sum::<usize>();
+
+    size <= page_size / 4 && entries.iter().all(|e| e.flags & BUCKET == 0)
+}
+
+/// Writes the changed pages of a node and returns the pages that hold it.
+fn spill(pages: &mut Pages, page_size: usize, node: Node) -> Vec<(Vec<u8>, u64)> {
+    let mut out = Vec::new();
+    match node {
+        Node::Leaf(entries) => {
+            let mut rest = entries.as_slice();
+            for n in page::split(&entries, page_size) {
+                let (part, tail) = rest.split_at(n);
+                rest = tail;
+                let size = page::HEADER + part.iter().map(page::Item::size).sum::<usize>();
+                let id = pages.write(page_size, size, |b, id, overflow| {
+                    page::write_leaf(b, id, overflow, part);
+                });
+                out.push((part.first().map(|e| e.key.clone()).unwrap_or_default(), id));
+            }
+        }
+        Node::Branch(items) => {
+            let mut flat = Vec::new();
+            for item in items {
+                match item.child {
+                    Child::Disk(id) => flat.push(Branch {
+                        key: item.key,
+                        child: Child::Disk(id),
+                    }),
+                    Child::Mem(child) => flat.extend(
+                        spill(pages, page_size, *child)
+                            .into_iter()
+                            .map(|(key, id)| Branch {
+                                key,
+                                child: Child::Disk(id),
+                            }),
+                    ),
+                }
+            }
+            let mut rest = flat.as_slice();
+            for n in page::split(&flat, page_size) {
+                let (part, tail) = rest.split_at(n);
+                rest = tail;
+                let size = page::HEADER + part.iter().map(page::Item::size).sum::<usize>();
+                let part: Vec<_> = part
+                    .iter()
+                    .filter_map(|b| match b.child {
+                        Child::Disk(id) => Some((b.key.clone(), id)),
+                        Child::Mem(_) => None,
+                    })
+                    .collect();
+                let id = pages.write(page_size, size, |b, id, overflow| {
+                    page::write_branch(b, id, overflow, &part);
+                });
+                out.push((part.first().map(|p| p.0.clone()).unwrap_or_default(), id));
+            }
+        }
+    }
+
+    out
+}
+
+/// Writes a tree and returns its root page.
+fn spill_root(pages: &mut Pages, page_size: usize, node: Node) -> u64 {
+    let mut level = spill(pages, page_size, node);
+    while let [_, _, ..] = level.as_slice() {
+        let items = level
+            .into_iter()
+            .map(|(key, id)| Branch {
+                key,
+                child: Child::Disk(id),
+            })
+            .collect();
+        level = spill(pages, page_size, Node::Branch(items));
+    }
+
+    // A node, even an empty one, takes at least one page.
+    level.first().map_or(0, |l| l.1)
+}

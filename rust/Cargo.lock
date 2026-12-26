@@ -7,6 +7,10 @@ name = "agh-base"
 version = "0.108.0"
 
 [[package]]
+name = "agh-bbolt"
+version = "0.108.0"
+
+[[package]]
 name = "agh-json"
 version = "0.108.0"
 dependencies = [
