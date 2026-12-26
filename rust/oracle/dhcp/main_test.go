@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/dhcpsvc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -80,6 +81,64 @@ func TestLeaseValidation(t *testing.T) {
 	res := ask(t, request{Op: "validate_lease", Lease: &dhcpsvc.Lease{}})
 	require.Contains(t, res.Err, "IP: invalid IP: must be valid")
 	require.Contains(t, res.Err, "HWAddr:")
+}
+
+func TestICMPValidationOracle(t *testing.T) {
+	t.Run("checker", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			conf *frameICMPValidationConfig
+			want string
+		}{
+			{name: "nil_conf", want: "no value"},
+			{
+				name: "valid",
+				conf: &frameICMPValidationConfig{Clock: true, Dialer: true, Logger: true, TimeoutMilliseconds: 100},
+			},
+			{
+				name: "zero_timeout",
+				conf: &frameICMPValidationConfig{Clock: true, Dialer: true, Logger: true},
+				want: "c.Timeout: not positive: 0s",
+			},
+			{
+				name: "nil_dialer",
+				conf: &frameICMPValidationConfig{Clock: true, Logger: true, TimeoutMilliseconds: 100},
+				want: "c.Dialer: no value",
+			},
+			{
+				name: "nil_clock",
+				conf: &frameICMPValidationConfig{Dialer: true, Logger: true, TimeoutMilliseconds: 100},
+				want: "c.Clock: no value",
+			},
+			{
+				name: "nil_logger",
+				conf: &frameICMPValidationConfig{Clock: true, Dialer: true, TimeoutMilliseconds: 100},
+				want: "c.Logger: no value",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				res := ask(t, request{Op: "validate_icmp_checker", ICMPValidation: tc.conf})
+				assert.Equal(t, tc.want, res.Err)
+			})
+		}
+	})
+
+	t.Run("default_dialer", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			conf *frameICMPValidationConfig
+			want string
+		}{
+			{name: "nil_conf", want: "no value"},
+			{name: "valid", conf: &frameICMPValidationConfig{Logger: true}},
+			{name: "nil_logger", conf: &frameICMPValidationConfig{}, want: "conf.Logger: no value"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				res := ask(t, request{Op: "validate_icmp_dialer", ICMPValidation: tc.conf})
+				assert.Equal(t, tc.want, res.Err)
+			})
+		}
+	})
 }
 
 func TestBadDatabaseJSON(t *testing.T) {

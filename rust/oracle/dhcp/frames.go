@@ -55,6 +55,13 @@ type frameValidationConfig struct {
 	Missing                 []string             `json:"missing"`
 }
 
+type frameICMPValidationConfig struct {
+	Clock               bool  `json:"clock"`
+	Dialer              bool  `json:"dialer"`
+	Logger              bool  `json:"logger"`
+	TimeoutMilliseconds int64 `json:"timeout_milliseconds"`
+}
+
 type frameValidateIface struct {
 	Name    string                 `json:"name"`
 	Present bool                   `json:"present"`
@@ -63,9 +70,24 @@ type frameValidateIface struct {
 }
 
 type frameResult struct {
-	Responses [][]byte         `json:"responses"`
-	Leases    []*dhcpsvc.Lease `json:"leases"`
-	File      []byte           `json:"file"`
+	Responses     [][]byte         `json:"responses"`
+	Leases        []*dhcpsvc.Lease `json:"leases"`
+	File          []byte           `json:"file"`
+	AddressChecks []netip.Addr     `json:"address_checks,omitempty"`
+}
+
+type frameAddressChecker struct {
+	unavailable map[netip.Addr]struct{}
+	checks      []netip.Addr
+}
+
+var _ dhcpsvc.AddressChecker = (*frameAddressChecker)(nil)
+
+func (c *frameAddressChecker) IsAvailable(_ context.Context, ip netip.Addr) (bool, error) {
+	c.checks = append(c.checks, ip)
+	_, unavailable := c.unavailable[ip]
+
+	return !unavailable, nil
 }
 
 type frameDeviceManager struct {
@@ -210,6 +232,15 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 	}()
 
 	manager := &frameDeviceManager{addr: localAddr}
+	addressChecker := dhcpsvc.AddressChecker(dhcpsvc.EmptyAddressChecker{})
+	var injectedChecker *frameAddressChecker
+	if req.AddressUnavailable != nil {
+		injectedChecker = &frameAddressChecker{unavailable: make(map[netip.Addr]struct{}, len(req.AddressUnavailable))}
+		for _, ip := range req.AddressUnavailable {
+			injectedChecker.unavailable[ip] = struct{}{}
+		}
+		addressChecker = injectedChecker
+	}
 	db := dhcpsvc.NewJSONDatabase(&dhcpsvc.JSONDatabaseConfig{
 		Logger:   logger,
 		FilePath: filepath.Join(dir, fileName),
@@ -225,7 +256,7 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 		Logger:               logger,
 		Enabled:              true,
 		LocalDomainName:      "local",
-		AddressChecker:       dhcpsvc.EmptyAddressChecker{},
+		AddressChecker:       addressChecker,
 		NetworkDeviceManager: manager,
 		Database:             db,
 		Interfaces: map[string]*dhcpsvc.InterfaceConfig{
@@ -267,6 +298,9 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 	}
 
 	result.Leases = ordered(srv.Leases(ctx))
+	if injectedChecker != nil {
+		result.AddressChecks = append([]netip.Addr(nil), injectedChecker.checks...)
+	}
 	result.File, err = os.ReadFile(filepath.Join(dir, fileName))
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
@@ -338,6 +372,54 @@ func validateFrameConfig(op string, input *frameValidationConfig) (any, error) {
 	default:
 		return nil, fmt.Errorf("unknown validation operation %q", op)
 	}
+}
+
+// validateICMPConfig validates the checker and production dialer configs
+// without opening a socket.  The fake dialer is only a non-nil dependency for
+// validation; its Dial method must never be called here.
+func validateICMPConfig(op string, input *frameICMPValidationConfig) (any, error) {
+	switch op {
+	case "validate_icmp_checker":
+		var conf *dhcpsvc.ICMPAddressCheckerConfig
+		if input != nil {
+			conf = &dhcpsvc.ICMPAddressCheckerConfig{
+				Timeout: time.Duration(input.TimeoutMilliseconds) * time.Millisecond,
+			}
+			if input.Clock {
+				conf.Clock = &faketime.Clock{OnNow: func() time.Time {
+					return time.Date(2025, 1, 1, 1, 1, 1, 0, time.UTC)
+				}}
+			}
+			if input.Dialer {
+				conf.Dialer = frameICMPDialer{}
+			}
+			if input.Logger {
+				conf.Logger = logger
+			}
+		}
+
+		return nil, conf.Validate()
+	case "validate_icmp_dialer":
+		var conf *dhcpsvc.DefaultICMPDialerConfig
+		if input != nil {
+			conf = &dhcpsvc.DefaultICMPDialerConfig{}
+			if input.Logger {
+				conf.Logger = logger
+			}
+		}
+
+		return nil, conf.Validate()
+	default:
+		return nil, fmt.Errorf("unknown ICMP validation operation %q", op)
+	}
+}
+
+// frameICMPDialer satisfies the validation dependency without providing any
+// network behavior.  Validation cases must not call Dial.
+type frameICMPDialer struct{}
+
+func (frameICMPDialer) Dial(context.Context, netip.Addr) (net.PacketConn, net.Addr, error) {
+	return nil, nil, errors.New("unexpected ICMP dial in validation oracle")
 }
 
 func (c *frameValidationConfig) ipv4Config() (conf *dhcpsvc.IPv4Config) {

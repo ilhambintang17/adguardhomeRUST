@@ -13,28 +13,34 @@ Rust parity test has been written or claimed.
 ## Oracle surface
 
 - `v4_frame` / `v6_frame`: raw frame sequences, optional `initial_leases`,
-  per-frame `no_response`, server `v4_options` / `v6_options`, response bytes,
-  active leases, and persisted lease file.
+  per-frame `no_response`, deterministic `address_unavailable` checker input
+  and `address_checks` output, server `v4_options` / `v6_options`, response
+  bytes, active leases, and persisted lease file.
 - `validate_v4`, `validate_v6`, `validate_service`, `validate_legacy_v4`:
   config values and exact Go validation errors.
+- `validate_icmp_checker` / `validate_icmp_dialer`: pure config validation with
+  fixed dependencies; this path does not open an ICMP socket.
 - `http_routes` / `http`: registered paths and HTTP status/body sequences.
 - `legacy_db`, `service_db`, `script`, and `validate_lease` retain their
   existing operations.
 
 ## Verified in this worktree
 
-- `TMPDIR="$PWD/rust/target/dhcp-tmp-final2" go test -count=1 ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc`: passed, 660 tests across all three packages.
-- `TMPDIR="$PWD/rust/target/dhcp-tmp-final2" go vet ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc`: passed.
-- Focused frame, config, static lease route, and route validation tests passed; `git diff --check` passed.
+- `rtk proxy env TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-dhcp/rust/target/dhcp-oracle-review-tmp go test -count=1 ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc`: passed all three packages.
+- `rtk proxy env TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-dhcp/rust/target/dhcp-oracle-review-tmp go vet ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc`: passed.
+- `rtk proxy gofmt -d rust/oracle/dhcp/main.go rust/oracle/dhcp/frames.go rust/oracle/dhcp/main_test.go rust/oracle/dhcp/frames_test.go`: clean; `rtk git diff --check`: passed.
+- Added expired-lease v4/v6, full fixed-pool v6 exhaustion, Solicit→Request, malformed/zero-MAC DISCOVER, INIT-REBOOT success, and deterministic unavailable-address probe cases. The Go test map records the remaining partial matrices.
 - No Rust build, veth namespace test, or live interface/low-port test was run.
 
 ## Remaining work
 
-- Clean the unique temporary directories, then commit local `wip:` and hand
+- The unique temporary directory has been removed. Commit local `wip:` and hand
   this branch to an independent reviewer.
-- `GO-TEST-MAP.md` explicitly lists the remaining DHCP handler subcases,
-  platform raw-socket behavior, legacy option parser/priority, full database
-  fault matrix, and ICMP checker cases.
+- `GO-TEST-MAP.md` retains partial coverage for the custom two-address v6
+  exhaustion range (the frame config is fixed), v6 rapid-commit request
+  sequence, remaining DHCPv4 INIT-REBOOT rows, reset/moved-lease state changes,
+  actual ICMP checker reply/error injection, platform raw-socket behavior,
+  legacy option parser/priority, and database fault matrices.
 - Go `dhcpsvc` has no DHCPv6 relay handler (source has a TODO); this is an
   upstream implementation limit. DHCPv4 relay-agent handling is tested.
 - Rootless namespace setup was previously blocked by `newuidmap`/`uid_map`

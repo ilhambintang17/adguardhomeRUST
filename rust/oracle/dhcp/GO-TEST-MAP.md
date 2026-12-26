@@ -77,12 +77,12 @@ represented by this packet/JSON oracle.
 | `TestDHCPServer_emptyHostname` | Partial: static empty hostname is exercised by `TestHTTPStaticLeaseRoutes`; dynamic empty hostname cases are not. |
 | `TestDHCPServer_Reset` | Partial: HTTP `reset` and `reset_leases` are exercised; concurrent reset and every persisted state case are not. |
 | `TestServer_Leases` | Partial: frame output returns sorted active leases for v4 and v6. |
-| `TestServer_Leases_expired` | Exception: fixed frame clock is supported, but a complete expired-lease matrix is not yet added. |
+| `TestServer_Leases_expired` | Covered: `TestDHCPFrameOracleExpiredLeases` seeds expired v4 and v6 leases under the fixed clock and checks that neither appears in active leases. |
 | `TestDHCPServer_ServeEther6_solicit` | Partial: rapid-commit and regular Advertise are covered; all existing/static/expired hostname subcases are not. |
-| `TestDHCPServer_ServeEther6_solicitExhausted` | Exception: the fixed small v6 pool is not fully saturated by a frame fixture. |
+| `TestDHCPServer_ServeEther6_solicitExhausted` | Partial: `TestDHCPv6FrameOracleSolicitExhausted` seeds all 256 addresses in the fixed frame pool and checks `NoAddrsAvail`; the input cannot reproduce the Go test's custom `2001:db8::fe`–`::ff` two-address range. |
 | `TestDHCPServer_ServeEther6_solicitRapidCommit` | Covered for successful rapid commit by `TestDHCPv6FrameOracle`; exhaustion and failed-store variants remain uncovered. |
 | `TestDHCPServer_ServeEther6_request` | Covered for successful Request and NotOnLink Reply by `TestDHCPv6FrameOracleRequestFlows`; static and extending existing binding variants remain uncovered. |
-| `TestDHCPServer_ServeEther6_requestWithSolicit` | Exception: correlated two-message solicit/request allocation state is not currently asserted. |
+| `TestDHCPServer_ServeEther6_requestWithSolicit` | Partial: `TestDHCPv6FrameOracleRequestWithSolicit` sends Solicit then Request on one server and checks Advertise, Reply, and the resulting lease; the rapid-commit variant remains uncovered. |
 | `TestDHCPServer_ServeEther6_confirm` | Covered for on-link success by `TestDHCPv6FrameOracleRequestFlows`; all-address and no-address variants remain uncovered. |
 | `TestDHCPServer_ServeEther6_renew` | Covered for successful renewal and NoBinding response by the v6 frame tests; static/expiry/no-IA variants remain uncovered. |
 | `TestDHCPServer_ServeEther6_rebind` | Covered for successful Rebind by `TestDHCPv6FrameOracleLeaseTransitions`; static/expiry/no-binding cases remain uncovered. |
@@ -93,29 +93,29 @@ represented by this packet/JSON oracle.
 | `TestJSONDatabase_Store` | Partial: frame and script cases verify persisted bytes and reopen; exact full Go fixture formatting/order table is not. |
 | `TestIPv4Config_Options` | Partial: custom v4 domain-name option is emitted exactly; all option priority/deletion/built-in cases are not. |
 | `TestBitSet` | Partial: allocation and block behavior exercise the bitset indirectly; every bit boundary case is not. |
-| `TestICMPAddressChecker_IsAvailable` | Exception: tests use ICMP/raw network behavior; DHCP oracle injects `EmptyAddressChecker` to avoid host/network access. |
-| `TestICMPAddressChecker_IsAvailable_unrelated` | Exception: requires ICMP packet exchange. |
-| `TestICMPAddressChecker_IsAvailable_otherPeer` | Exception: requires ICMP packet exchange. |
-| `TestICMPAddressChecker_IsAvailable_connError` | Exception: requires an injected network dialer error path not exposed by packet oracle. |
-| `TestICMPAddressChecker_IsAvailable_closeError` | Exception: requires injected raw connection close error path. |
-| `TestICMPAddressChecker_IsAvailable_badDialer` | Exception: constructor dependency validation, outside DHCP frame contract. |
-| `TestICMPAddressCheckerConfig_Validate` | Exception: ICMP checker configuration is not part of this oracle input; no checker is enabled. |
-| `TestDefaultICMPDialerConfig_Validate` | Exception: platform raw ICMP dialer config is not part of the current service JSON oracle. |
+| `TestICMPAddressChecker_IsAvailable` | Partial: upstream cases use `fakenet.PacketConn` and an injected fake dialer (`internal/dhcpsvc/icmp_test.go:97-98`), so they do not need live/raw sockets. Frame input only supports a generic deterministic `address_unavailable` checker, not scripted ICMP replies and peers. |
+| `TestICMPAddressChecker_IsAvailable_unrelated` | Partial: upstream uses fake packet data; the oracle has no scripted ICMP response field for unrelated replies. |
+| `TestICMPAddressChecker_IsAvailable_otherPeer` | Partial: upstream uses a fake packet connection and peer address; the oracle does not expose the ICMP peer. |
+| `TestICMPAddressChecker_IsAvailable_connError` | Partial: upstream injects a dialer error; the oracle has no ICMP dialer error input. |
+| `TestICMPAddressChecker_IsAvailable_closeError` | Partial: upstream injects a fake connection close error; the oracle has no close-result input. |
+| `TestICMPAddressChecker_IsAvailable_badDialer` | Partial: upstream injects a dialer error; the oracle has no ICMP dialer input. |
+| `TestICMPAddressCheckerConfig_Validate` | Covered without network access by `TestICMPValidationOracle/checker`, including nil, valid, timeout, dialer, clock, and logger cases through `validate_icmp_checker`. |
+| `TestDefaultICMPDialerConfig_Validate` | Covered without constructing a socket by `TestICMPValidationOracle/default_dialer` through `validate_icmp_dialer`. |
 | `TestNewIPRange` | Partial: valid config and packet allocation are covered; constructor error table is not. |
 | `TestIPRange_Contains` | Partial: on-link and out-of-range packet cases are covered; the full range table is not. |
 | `TestIPRange_Find` | Partial: ordinary address allocation and release are covered; exhaustion and all scan starts are not. |
 | `TestIPRange_Offset` | Exception: private range offset representation is not an external protocol contract. |
 | `TestDHCPServer_ServeEther4_discover` | Partial: new-client OFFER plus subsequent ACK are covered; static/dynamic/near-expiry/expired offers are not all represented. |
-| `TestDHCPServer_ServeEther4_discoverBadHWAddr` | Exception: malformed hardware-length packet is not in the fixed packet fixture matrix. |
-| `TestDHCPServer_ServeEther4_discoverZeroHWAddr` | Exception: zero source MAC case is not represented. |
-| `TestDHCPServer_ServeEther4_discoverExpired` | Exception: expired persisted lease reallocation case is not represented. |
-| `TestDHCPServer_ServeEther4_discoverReset` | Exception: runtime reset followed by DISCOVER is not represented. |
-| `TestDHCPServer_ServeEther4_discoverMovedLease` | Exception: runtime static IP move and host index update are not represented. |
-| `TestDHCPServer_ServeEther4_discoverUnavailable` | Exception: custom address checker probe outcomes are not injected; oracle uses `EmptyAddressChecker`. |
+| `TestDHCPServer_ServeEther4_discoverBadHWAddr` | Covered by `TestDHCPv4FrameOracleDiscoverEdgeCases/bad_hardware_address`, which sends the upstream malformed one-byte client hardware address with HLen 6 and expects silence. |
+| `TestDHCPServer_ServeEther4_discoverZeroHWAddr` | Covered by `TestDHCPv4FrameOracleDiscoverEdgeCases/zero_hardware_address`, which checks that a zero-MAC DISCOVER receives an Offer. |
+| `TestDHCPServer_ServeEther4_discoverExpired` | Covered by `TestDHCPv4FrameOracleDiscoverEdgeCases/expired_lease_reallocated`, which seeds the matching static/dynamic/expired/near-expiry v4 lease set and checks that an unknown client receives the first free range address. |
+| `TestDHCPServer_ServeEther4_discoverReset` | Partial: reset cannot be interleaved into the frame operation; it accepts initial leases and frames but has no reset step between them. |
+| `TestDHCPServer_ServeEther4_discoverMovedLease` | Partial: the frame operation cannot update a static lease/index between frames; `initial_leases` only sets initial state. |
+| `TestDHCPServer_ServeEther4_discoverUnavailable` | Covered by `TestDHCPv4FrameOracleDiscoverUnavailable`: `address_unavailable` injects a deterministic local busy-address result, and `address_checks` plus response/persisted lease assert probe order and allocation. |
 | `TestDHCPServer_ServeEther4_release` | Covered for matched lease removal by `TestDHCPv4FrameOracleLeaseTransitions`; unknown MAC, mismatched IP, and other subnet cases remain uncovered. |
 | `TestDHCPServer_ServeEther4_requestSelecting` | Partial: successful OFFER→REQUEST→ACK and wrong-IP NAK are covered; wrong server ID and non-zero ciaddr cases remain uncovered. |
 | `TestDHCPServer_ServeEther4_requestSelectingNoLease` | Covered by `TestDHCPv4FrameOracleLeaseTransitions/selecting_request_nak`. |
-| `TestDHCPServer_ServeEther4_requestInitReboot` | Exception: INIT-REBOOT request matrix is not currently represented. |
+| `TestDHCPServer_ServeEther4_requestInitReboot` | Partial: `TestDHCPv4FrameOracleRequestInitReboot` covers a successful static lease ACK with no Server Identifier; wrong-subnet, no-lease, mismatch, expired, and non-zero-ciaddr table rows remain uncovered. |
 | `TestDHCPServer_ServeEther4_requestRenewSuccess` | Covered for dynamic renewal and relay forwarding; static and near-expiry cases remain uncovered. |
 | `TestDHCPServer_ServeEther4_requestRenewFail` | Partial: wrong requested subnet NAK is covered; wrong-IP and unknown lease silent cases remain uncovered. |
 | `TestDHCPServer_ServeEther4_decline` | Covered for matched lease block/persistence; mismatch, bad-subnet, and missing requested-IP cases remain uncovered. |

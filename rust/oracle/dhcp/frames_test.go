@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/netip"
 	"testing"
@@ -237,6 +238,189 @@ func TestDHCPv6FrameOracleRequestFlows(t *testing.T) {
 	}
 }
 
+func TestDHCPFrameOracleExpiredLeases(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		op   string
+		ip   netip.Addr
+	}{
+		{name: "v4", op: "v4_frame", ip: netip.MustParseAddr("192.0.2.103")},
+		{name: "v6", op: "v6_frame", ip: netip.MustParseAddr("2001:db8::67")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lease := &dhcpsvc.Lease{
+				IP:       tc.ip,
+				Expiry:   time.Date(2024, 12, 31, 23, 59, 59, 0, time.UTC),
+				Hostname: "expired-lease",
+				HWAddr:   net.HardwareAddr{0, 0, 0, 0, 0, 4},
+			}
+			res := ask(t, request{
+				Op:            tc.op,
+				Frame:         []byte{0},
+				NoResponse:    []bool{true},
+				InitialLeases: []*dhcpsvc.Lease{lease},
+			})
+			require.Empty(t, res.Err)
+			got := decodeFrameResult(t, res)
+			require.Len(t, got.Responses, 1)
+			assert.Nil(t, got.Responses[0])
+			assert.Empty(t, got.Leases)
+		})
+	}
+}
+
+func TestDHCPv6FrameOracleSolicitExhausted(t *testing.T) {
+	leases := make([]*dhcpsvc.Lease, 0, 256)
+	ip := netip.MustParseAddr("2001:db8::100")
+	for i := 0; i < 256; i++ {
+		leases = append(leases, &dhcpsvc.Lease{
+			IP:       ip,
+			Hostname: fmt.Sprintf("occupied-%03d", i),
+			HWAddr:   net.HardwareAddr{0x02, 0, 0, 0, byte(i >> 8), byte(i)},
+			IsStatic: true,
+		})
+		ip = ip.Next()
+	}
+
+	res := ask(t, request{
+		Op:            "v6_frame",
+		Frame:         newDHCPFrame6(t, layers.DHCPv6MsgTypeSolicit, netip.MustParseAddr("2001:db8::100"), false),
+		InitialLeases: leases,
+	})
+	require.Empty(t, res.Err)
+	got := decodeFrameResult(t, res)
+	require.Len(t, got.Responses, 1)
+	require.Len(t, got.Leases, 256)
+
+	pkt := gopacket.NewPacket(got.Responses[0], layers.LinkTypeEthernet, gopacket.Default)
+	dhcp, ok := pkt.Layer(layers.LayerTypeDHCPv6).(*layers.DHCPv6)
+	require.True(t, ok, "response must contain DHCPv6")
+	require.Equal(t, layers.DHCPv6MsgTypeAdvertise, dhcp.MsgType)
+	var iana []byte
+	for _, option := range dhcp.Options {
+		if option.Code == layers.DHCPv6OptIANA {
+			iana = option.Data
+			break
+		}
+	}
+	require.NotEmpty(t, iana)
+	wantStatus := []byte{0, byte(layers.DHCPv6OptStatusCode), 0, 2, 0, byte(layers.DHCPv6StatusCodeNoAddrsAvail)}
+	assert.True(t, bytes.Contains(iana, wantStatus), "IA_NA response must report no addresses available")
+}
+
+func TestDHCPv6FrameOracleRequestWithSolicit(t *testing.T) {
+	ip := netip.MustParseAddr("2001:db8::100")
+	res := ask(t, request{Op: "v6_frame", Frames: [][]byte{
+		newDHCPFrame6(t, layers.DHCPv6MsgTypeSolicit, ip, false),
+		newDHCPFrame6(t, layers.DHCPv6MsgTypeRequest, ip, true),
+	}})
+	require.Empty(t, res.Err)
+	got := decodeFrameResult(t, res)
+	require.Len(t, got.Responses, 2)
+	require.Len(t, got.Leases, 1)
+	require.Equal(t, ip, got.Leases[0].IP)
+
+	for i, want := range []layers.DHCPv6MsgType{layers.DHCPv6MsgTypeAdvertise, layers.DHCPv6MsgTypeReply} {
+		pkt := gopacket.NewPacket(got.Responses[i], layers.LinkTypeEthernet, gopacket.Default)
+		dhcp, ok := pkt.Layer(layers.LayerTypeDHCPv6).(*layers.DHCPv6)
+		require.True(t, ok, "response must contain DHCPv6")
+		assert.Equal(t, want, dhcp.MsgType)
+	}
+}
+
+func TestDHCPv4FrameOracleDiscoverEdgeCases(t *testing.T) {
+	t.Run("bad_hardware_address", func(t *testing.T) {
+		res := ask(t, request{
+			Op:         "v4_frame",
+			Frame:      newDiscoverFrame4WithHardware(t, frameClientMAC, net.HardwareAddr{0}, uint8(len(frameClientMAC))),
+			NoResponse: []bool{true},
+		})
+		require.Empty(t, res.Err)
+		got := decodeFrameResult(t, res)
+		require.Len(t, got.Responses, 1)
+		assert.Nil(t, got.Responses[0])
+	})
+
+	t.Run("zero_hardware_address", func(t *testing.T) {
+		zero := net.HardwareAddr{0, 0, 0, 0, 0, 0}
+		res := ask(t, request{Op: "v4_frame", Frame: newDiscoverFrame4WithHardware(t, zero, zero, uint8(len(zero)))})
+		require.Empty(t, res.Err)
+		got := decodeFrameResult(t, res)
+		require.Len(t, got.Responses, 1)
+		assertMessageType4(t, got.Responses[0], layers.DHCPMsgTypeOffer)
+	})
+
+	t.Run("expired_lease_reallocated", func(t *testing.T) {
+		ip := netip.MustParseAddr("192.0.2.100")
+		initial := []*dhcpsvc.Lease{
+			{IP: netip.MustParseAddr("192.0.2.101"), Hostname: "static-client", HWAddr: net.HardwareAddr{0, 0, 0, 0, 0, 2}, IsStatic: true},
+			{IP: netip.MustParseAddr("192.0.2.102"), Expiry: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), Hostname: "dynamic-client", HWAddr: net.HardwareAddr{0, 0, 0, 0, 0, 3}},
+			{IP: netip.MustParseAddr("192.0.2.103"), Expiry: time.Date(2024, 12, 31, 23, 59, 59, 0, time.UTC), Hostname: "expired-client", HWAddr: net.HardwareAddr{0, 0, 0, 0, 0, 4}},
+			{IP: netip.MustParseAddr("192.0.2.104"), Expiry: time.Date(2025, 1, 1, 2, 1, 1, 0, time.UTC), Hostname: "renewing-client", HWAddr: net.HardwareAddr{0, 0, 0, 0, 0, 6}},
+		}
+		res := ask(t, request{
+			Op:            "v4_frame",
+			Frame:         newDiscoverFrame4(t),
+			InitialLeases: initial,
+		})
+		require.Empty(t, res.Err)
+		got := decodeFrameResult(t, res)
+		require.Len(t, got.Responses, 1)
+		assertMessageType4(t, got.Responses[0], layers.DHCPMsgTypeOffer)
+		pkt := gopacket.NewPacket(got.Responses[0], layers.LinkTypeEthernet, gopacket.Default)
+		assert.Equal(t, ip.AsSlice(), []byte(requireDHCPv4(t, pkt).YourClientIP))
+		require.Len(t, got.Leases, 3)
+	})
+}
+
+func TestDHCPv4FrameOracleRequestInitReboot(t *testing.T) {
+	ip := netip.MustParseAddr("192.0.2.120")
+	lease := &dhcpsvc.Lease{
+		IP:       ip,
+		Hostname: "static-client",
+		HWAddr:   frameClientMAC,
+		IsStatic: true,
+	}
+	res := ask(t, request{
+		Op:            "v4_frame",
+		Frame:         newDHCPFrame4(t, layers.DHCPMsgTypeRequest, netip.Addr{}, ip, netip.Addr{}, netip.Addr{}, ""),
+		InitialLeases: []*dhcpsvc.Lease{lease},
+	})
+	require.Empty(t, res.Err)
+	got := decodeFrameResult(t, res)
+	require.Len(t, got.Responses, 1)
+	assertMessageType4(t, got.Responses[0], layers.DHCPMsgTypeAck)
+	require.Len(t, got.Leases, 1)
+	assert.Equal(t, ip, got.Leases[0].IP)
+}
+
+func TestDHCPv4FrameOracleDiscoverUnavailable(t *testing.T) {
+	start := netip.MustParseAddr("192.0.2.100")
+	initial := []*dhcpsvc.Lease{
+		{IP: netip.MustParseAddr("192.0.2.101"), Hostname: "static-client", HWAddr: net.HardwareAddr{0, 0, 0, 0, 0, 2}, IsStatic: true},
+		{IP: netip.MustParseAddr("192.0.2.102"), Expiry: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), Hostname: "dynamic-client", HWAddr: net.HardwareAddr{0, 0, 0, 0, 0, 3}},
+		{IP: netip.MustParseAddr("192.0.2.103"), Expiry: time.Date(2024, 12, 31, 23, 59, 59, 0, time.UTC), Hostname: "expired-client", HWAddr: net.HardwareAddr{0, 0, 0, 0, 0, 4}},
+		{IP: netip.MustParseAddr("192.0.2.104"), Expiry: time.Date(2025, 1, 1, 2, 1, 1, 0, time.UTC), Hostname: "renewing-client", HWAddr: net.HardwareAddr{0, 0, 0, 0, 0, 6}},
+	}
+	res := ask(t, request{
+		Op:                 "v4_frame",
+		Frame:              newDiscoverFrame4(t),
+		InitialLeases:      initial,
+		AddressUnavailable: []netip.Addr{start},
+	})
+	require.Empty(t, res.Err)
+	got := decodeFrameResult(t, res)
+	require.Len(t, got.Responses, 1)
+	assertMessageType4(t, got.Responses[0], layers.DHCPMsgTypeOffer)
+	require.Equal(t, []netip.Addr{start, netip.MustParseAddr("192.0.2.105")}, got.AddressChecks)
+
+	pkt := gopacket.NewPacket(got.Responses[0], layers.LinkTypeEthernet, gopacket.Default)
+	dhcp := requireDHCPv4(t, pkt)
+	assert.Equal(t, netip.MustParseAddr("192.0.2.105").AsSlice(), []byte(dhcp.YourClientIP))
+	assert.Contains(t, string(got.File), `"ip": "192.0.2.100"`)
+	assert.Contains(t, string(got.File), `"mac": "00:00:00:00:00:00"`)
+}
+
 func newDHCPFrame4(
 	t *testing.T,
 	typ layers.DHCPMsgType,
@@ -391,6 +575,15 @@ func newRequestFrame4(t *testing.T) []byte {
 }
 
 func newDiscoverFrame4(t *testing.T) []byte {
+	return newDiscoverFrame4WithHardware(t, frameClientMAC, frameClientMAC, uint8(len(frameClientMAC)))
+}
+
+func newDiscoverFrame4WithHardware(
+	t *testing.T,
+	ethernetHWAddr net.HardwareAddr,
+	clientHWAddr net.HardwareAddr,
+	hardwareLen uint8,
+) []byte {
 	t.Helper()
 	serverMAC, err := net.ParseMAC(frameServerMAC)
 	require.NoError(t, err)
@@ -406,9 +599,9 @@ func newDiscoverFrame4(t *testing.T) []byte {
 	dhcp := &layers.DHCPv4{
 		Operation:    layers.DHCPOpRequest,
 		HardwareType: layers.LinkTypeEthernet,
-		HardwareLen:  uint8(len(frameClientMAC)),
+		HardwareLen:  hardwareLen,
 		Xid:          0x01020304,
-		ClientHWAddr: frameClientMAC,
+		ClientHWAddr: clientHWAddr,
 		Options: layers.DHCPOptions{
 			layers.NewDHCPOption(layers.DHCPOptMessageType, []byte{byte(layers.DHCPMsgTypeDiscover)}),
 		},
@@ -418,7 +611,7 @@ func newDiscoverFrame4(t *testing.T) []byte {
 		FixLengths:       true,
 		ComputeChecksums: true,
 	}, &layers.Ethernet{
-		SrcMAC:       frameClientMAC,
+		SrcMAC:       ethernetHWAddr,
 		DstMAC:       serverMAC,
 		EthernetType: layers.EthernetTypeIPv4,
 	}, ip, udp, dhcp)
