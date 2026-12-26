@@ -1166,6 +1166,50 @@ fn fixed() -> Vec<Input> {
             Query::new(b"\xffab".to_vec()),
         ],
     });
+
+    // Exact DNS equivalents for upstream network-engine and network-rule
+    // regressions that previously appeared only in the generated corpus.
+    cases.push(Input::Match {
+        lists: Vec::new(),
+        queries: vec![Query::new("example.org")],
+    });
+    cases.push(Input::Match {
+        lists: vec![(
+            1,
+            b"||example.org^$script\n@@http://example.org^".to_vec(),
+        )],
+        queries: vec![Query::new("example.org")],
+    });
+    cases.push(Input::Match {
+        lists: vec![(
+            1,
+            concat!(
+                "||test2.example.org^$important\n",
+                "@@||example.org^\n",
+                "||test1.example.org^"
+            )
+            .as_bytes()
+            .to_vec(),
+        )],
+        queries: vec![
+            Query::new("example.org"),
+            Query::new("test1.example.org"),
+            Query::new("test2.example.org"),
+        ],
+    });
+    cases.push(Input::rule(
+        "://104.154.",
+        &["104.154.1.1", "1.104.154.1"],
+    ));
+    cases.push(Input::rule(
+        "/sub.",
+        &[
+            "sub.example.org",
+            "sub.host.org",
+            "sub2.host.org",
+            "2sub.host.org",
+        ],
+    ));
     cases
 }
 

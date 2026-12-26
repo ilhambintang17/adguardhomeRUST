@@ -24,9 +24,19 @@ rule list as bytes and returns references into the stored snapshot.
   or not applicable with a Rust counterpart or a scope reason. The map keeps
   web/source-domain and Go filterlist-storage APIs separate from DNS parity.
 - Re-ran the three Go package suites with `-count=1`; all passed:
-  `urlfilter` 0.008s, `rules` 0.008s, `filterlist` 0.047s. Go fuzz tests ran
+  `urlfilter` 0.007s, `rules` 0.009s, `filterlist` 0.047s. `go vet` for the
+  same three packages exited 0 without diagnostics. Go fuzz tests ran
   their seed corpora under this command; the separate 600-second Rust
   differential evidence remains below.
+- Added exact fixed differential inputs for the DNS-relevant portions of
+  `TestEmptyNetworkEngine`, `TestMatchWhitelistRule`,
+  `TestMatchImportantRule`, `TestNetworkRule_Match_ip`, and
+  `TestNetworkRule_agh1950`. The map now marks those five cases `mapped`; the
+  remaining generic web engine/request-type boundaries are stated per row.
+  These new inputs are authored but have not yet run through the Rust
+  differential test; the recorded 600-second result predates them. Rerun the
+  targeted oracle and the full 600-second campaign after the shared Cargo slot
+  is clear.
 - Differential cases cover the DNS engine tests for priority, hostname and
   hosts-file results, protocol and regexp rules, multiple IPs, tags, clients,
   response country and ASN, badfilter, DNS type, slash, and rewrite ordering.

@@ -53,9 +53,9 @@ called out in the row. Entries marked not applicable state their scope reason.
 | `TestCosmeticEngine_Match_elementHidingNoGeneric` | not applicable | Generic cosmetic-rule selection is outside the DNS crate. |
 | `TestCosmeticEngine_Match_elementHidingNoCSS` | not applicable | CSS cosmetic output is outside the DNS crate. |
 | `FuzzCosmeticEngine_Match` | not applicable | Fuzzes the omitted cosmetic engine and CSS rules. |
-| `TestEmptyNetworkEngine` | partial | O includes nonmatching and empty/malformed rule inputs, but has no dedicated empty `DnsEngine` construction assertion; the Go `NetworkEngine` empty-index API is not separately ported. |
-| `TestMatchWhitelistRule` | partial | DNS allowlist precedence is covered by A and O; this test's script request type and URL-specific request context are not exposed by `DnsRequest`. |
-| `TestMatchImportantRule` | partial | O covers the same DNS priority classes; this test's generic `NetworkEngine` and request-type contexts are not ported. |
+| `TestEmptyNetworkEngine` | mapped | O includes an exact empty-list `DnsEngine` construction and `example.org` query, which asserts no match; the separate generic `NetworkEngine` API remains out of scope. |
+| `TestMatchWhitelistRule` | mapped | O includes the exact `||example.org^$script` and `@@http://example.org^` list and `example.org` DNS query; it checks the DNS-engine allow result. Generic `TypeScript` request handling remains outside this crate. |
+| `TestMatchImportantRule` | mapped | O includes the exact three rules and all three hosts from this test; it checks allow selection for the first two queries and important-rule selection for `test2.example.org`. The generic `NetworkEngine` API remains out of scope. |
 | `TestMatchSourceRule` | not applicable | Requires web source hostname/URL context; `DnsRequest` intentionally has no source request fields. |
 | `TestMatchSimplePattern` | not applicable | Matches a web URL path/query and source URL (`_prebid_`); this crate only matches DNS hostnames. |
 | `FuzzNetworkEngine_Match` | partial | O fuzzes DNS hostname/rule/list paths; generic web URL and source-request behavior in `NetworkEngine` is outside this crate. |
@@ -90,8 +90,8 @@ called out in the row. Entries marked not applicable state their scope reason.
 | `TestNetworkRule_Match_source` | not applicable | Tests source URL/hostname and web request context not present in the DNS API. |
 | `TestNetworkRule_invalidRule` | mapped | O `Input::Rule` compares malformed, wide, host and network rule parse outcomes. |
 | `TestNetworkRule_IsHostLevelNetworkRule` | mapped | O `Input::Rule` returns and compares the host-level classification for fixed modifier cases. |
-| `TestNetworkRule_Match_ip` | partial | O has IP hostname inputs and URL-prefix patterns, but not the exact `://104.154.` rule and `104.154.1.1` pair from this test. |
-| `TestNetworkRule_agh1950` | partial | O fuzzes regex/hostname matching, but the exact `/sub.` cases and expected hosts from this regression are not in `fixed()`; the generator is not evidence that those exact seeds ran. |
+| `TestNetworkRule_Match_ip` | mapped | O has the exact `://104.154.` rule and both `104.154.1.1`/`1.104.154.1` hostname inputs; matching results are compared with Go. |
+| `TestNetworkRule_agh1950` | mapped | O has the exact `/sub.` rule and all four hosts from this regression; matching results are compared with Go. |
 | `TestNetworkRule_Match_dnsType` | mapped | O checks DNS type match, negative types, multi-type values and parse errors. |
 | `FuzzNetworkRule_Match` | mapped | O's generated `Input::Rule` queries compare rule matching; generation includes hostname and invalid-byte mutations. |
 | `FuzzNewNetworkRule` | mapped | O's generated rule parser inputs compare errors and parsed rule metadata; fixed inputs include malformed modifiers. |
