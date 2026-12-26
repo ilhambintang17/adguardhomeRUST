@@ -1,0 +1,350 @@
+// Command dnsproxy is a JSONL oracle for plain DNS proxy behavior on loopback.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/netip"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/AdguardTeam/dnsproxy/proxy"
+	"github.com/AdguardTeam/dnsproxy/ratelimit"
+	"github.com/AdguardTeam/dnsproxy/upstream"
+	"github.com/AdguardTeam/golibs/netutil"
+	"github.com/c2h5oh/datasize"
+	"github.com/miekg/dns"
+)
+
+type query struct {
+	Network string `json:"network"`
+	Wire    string `json:"wire"`
+}
+
+type script struct {
+	Queries        []query `json:"queries"`
+	Mode           string  `json:"mode"`
+	CacheSize      uint64  `json:"cache_size"`
+	MinTTL         uint32  `json:"min_ttl"`
+	MaxTTL         uint32  `json:"max_ttl"`
+	RefuseAny      bool    `json:"refuse_any"`
+	DNS64          bool    `json:"dns64"`
+	UseTCPUpstream bool    `json:"use_tcp_upstream"`
+	RateLimit      uint    `json:"rate_limit"`
+	Allowlisted    bool    `json:"allowlisted"`
+	ECS            bool    `json:"ecs"`
+	DNSSEC         bool    `json:"dnssec"`
+	UpstreamCase   string  `json:"upstream_case"`
+	Concurrent     bool    `json:"concurrent"`
+}
+
+type result struct {
+	Replies  []string `json:"replies"`
+	UDP      uint64   `json:"udp"`
+	TCP      uint64   `json:"tcp"`
+	OtherUDP uint64   `json:"other_udp"`
+	OtherTCP uint64   `json:"other_tcp"`
+}
+
+type upstreamBehavior struct {
+	delay       time.Duration
+	fail        bool
+	unspecified bool
+	octet       byte
+}
+
+func upstreamReply(req *dns.Msg, network string, behavior upstreamBehavior) *dns.Msg {
+	resp := new(dns.Msg).SetReply(req)
+	resp.RecursionAvailable = true
+	resp.Authoritative = true
+	resp.AuthenticatedData = true
+	q := req.Question[0]
+	if strings.HasPrefix(q.Name, "truncated.") && network == "udp" {
+		resp.Truncated = true
+		return resp
+	}
+	if strings.HasPrefix(q.Name, "nxdomain.") {
+		resp.Rcode = dns.RcodeNameError
+		resp.Ns = []dns.RR{&dns.SOA{
+			Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 120},
+			Ns:  "ns.example.", Mbox: "admin.example.", Serial: 1, Refresh: 60,
+			Retry: 60, Expire: 60, Minttl: 80,
+		}}
+		return resp
+	}
+	if q.Qtype != dns.TypeA {
+		return resp
+	}
+	h := dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 120}
+	ip := net.IPv4(192, 0, 2, behavior.octet)
+	if behavior.unspecified {
+		ip = net.IPv4zero
+	}
+	resp.Answer = append(resp.Answer, &dns.A{Hdr: h, A: ip})
+	if strings.HasPrefix(q.Name, "large.") {
+		for i := 2; i <= 50; i++ {
+			resp.Answer = append(resp.Answer, &dns.A{Hdr: h, A: net.IPv4(192, 0, 2, byte(i))})
+		}
+	}
+	if opt := req.IsEdns0(); opt != nil {
+		resp.SetEdns0(opt.UDPSize(), opt.Do())
+		if strings.HasPrefix(q.Name, "ecs.") {
+			for _, option := range opt.Option {
+				if subnet, isSubnet := option.(*dns.EDNS0_SUBNET); isSubnet {
+					echoed := *subnet
+					echoed.SourceScope = 16
+					resp.IsEdns0().Option = append(resp.IsEdns0().Option, &echoed)
+				}
+			}
+		}
+	}
+	resp.Compress = true
+	return resp
+}
+
+func startUpstream(behavior upstreamBehavior) (addr string, udpCount, tcpCount *atomic.Uint64, cleanup func(), err error) {
+	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	addr = tcp.Addr().String()
+	udp, err := net.ListenPacket("udp4", addr)
+	if err != nil {
+		_ = tcp.Close()
+		return "", nil, nil, nil, err
+	}
+	serve := func(srv *dns.Server, network string, count *atomic.Uint64) {
+		started := make(chan struct{})
+		srv.NotifyStartedFunc = func() { close(started) }
+		srv.Handler = dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+			count.Add(1)
+			if behavior.fail {
+				_ = w.Close()
+				return
+			}
+			time.Sleep(behavior.delay)
+			if len(req.Question) == 1 {
+				_ = w.WriteMsg(upstreamReply(req, network, behavior))
+			}
+		})
+		go func() { _ = srv.ActivateAndServe() }()
+		<-started
+	}
+	udpServer := &dns.Server{PacketConn: udp}
+	tcpServer := &dns.Server{Listener: tcp}
+	udpCount, tcpCount = new(atomic.Uint64), new(atomic.Uint64)
+	serve(udpServer, "udp", udpCount)
+	serve(tcpServer, "tcp", tcpCount)
+	cleanup = func() {
+		_ = udpServer.Shutdown()
+		_ = tcpServer.Shutdown()
+	}
+	return addr, udpCount, tcpCount, cleanup, nil
+}
+
+func exchange(ctx context.Context, addr string, q query) (reply string, err error) {
+	req, err := hex.DecodeString(q.Wire)
+	if err != nil {
+		return "", err
+	}
+	if q.Network != "udp" && q.Network != "tcp" {
+		return "", fmt.Errorf("unknown transport %q", q.Network)
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, q.Network, addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(250 * time.Millisecond))
+	if q.Network == "tcp" {
+		req = append([]byte{byte(len(req) >> 8), byte(len(req))}, req...)
+	}
+	if _, err = conn.Write(req); err != nil {
+		return "", err
+	}
+	response := make([]byte, dns.MaxMsgSize)
+	var n int
+	if q.Network == "tcp" {
+		if _, err = io.ReadFull(conn, response[:2]); err != nil {
+			return "", err
+		}
+		size := int(response[0])<<8 | int(response[1])
+		n, err = io.ReadFull(conn, response[:size])
+	} else {
+		n, err = conn.Read(response)
+		if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+			return "timeout", nil
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(response[:n]), nil
+}
+
+func runScript(s script) (res result, err error) {
+	mainBehavior := upstreamBehavior{octet: 1}
+	otherBehavior := upstreamBehavior{octet: 2}
+	switch s.UpstreamCase {
+	case "parallel", "pending":
+		mainBehavior.delay = 100 * time.Millisecond
+	case "fastest":
+		mainBehavior.unspecified = true
+		otherBehavior.delay = 30 * time.Millisecond
+	case "fallback":
+		mainBehavior.fail = true
+	}
+	addr, udpCount, tcpCount, stop, err := startUpstream(mainBehavior)
+	if err != nil {
+		return res, err
+	}
+	defer stop()
+
+	log := slog.New(slog.DiscardHandler)
+	if s.UseTCPUpstream || s.UpstreamCase == "fallback" {
+		addr = "tcp://" + addr
+	}
+	u, err := upstream.AddressToUpstream(addr, &upstream.Options{Timeout: 300 * time.Millisecond, Logger: log})
+	if err != nil {
+		return res, err
+	}
+	mode := proxy.UpstreamModeLoadBalance
+	if s.Mode != "" {
+		if err = mode.UnmarshalText([]byte(s.Mode)); err != nil {
+			return res, err
+		}
+	}
+	conf := &proxy.Config{
+		Logger:                 log,
+		UDPListenAddr:          []*net.UDPAddr{{IP: net.IPv4(127, 0, 0, 1)}},
+		TCPListenAddr:          []*net.TCPAddr{{IP: net.IPv4(127, 0, 0, 1)}},
+		UpstreamConfig:         &proxy.UpstreamConfig{Upstreams: []upstream.Upstream{u}},
+		UpstreamMode:           mode,
+		CacheEnabled:           s.CacheSize > 0,
+		CacheSizeBytes:         datasize.ByteSize(s.CacheSize),
+		CacheMinTTL:            s.MinTTL,
+		CacheMaxTTL:            s.MaxTTL,
+		RefuseAny:              s.RefuseAny,
+		EnableEDNSClientSubnet: s.ECS,
+		DNSSECEnabled:          s.DNSSEC,
+		UseDNS64:               s.DNS64,
+	}
+	var otherUDP, otherTCP *atomic.Uint64
+	switch s.UpstreamCase {
+	case "parallel", "fastest", "fallback", "routes":
+		otherAddr, udpCounter, tcpCounter, stopOther, startErr := startUpstream(otherBehavior)
+		if startErr != nil {
+			return res, startErr
+		}
+		defer stopOther()
+		otherUDP, otherTCP = udpCounter, tcpCounter
+		otherUpstream, uErr := upstream.AddressToUpstream(otherAddr, &upstream.Options{
+			Timeout: 300 * time.Millisecond,
+			Logger:  log,
+		})
+		if uErr != nil {
+			return res, uErr
+		}
+		switch s.UpstreamCase {
+		case "parallel":
+			conf.UpstreamMode = proxy.UpstreamModeParallel
+			conf.UpstreamConfig.Upstreams = append(conf.UpstreamConfig.Upstreams, otherUpstream)
+		case "fastest":
+			conf.UpstreamMode = proxy.UpstreamModeFastestAddr
+			conf.UpstreamConfig.Upstreams = append(conf.UpstreamConfig.Upstreams, otherUpstream)
+		case "fallback":
+			conf.Fallbacks = &proxy.UpstreamConfig{Upstreams: []upstream.Upstream{otherUpstream}}
+		case "routes":
+			conf.UpstreamConfig, err = proxy.ParseUpstreamsConfig(
+				[]string{addr, "[/*.example.test/]" + otherAddr, "[/excepted.example.test/]#"},
+				&upstream.Options{Timeout: 300 * time.Millisecond, Logger: log},
+			)
+			if err != nil {
+				return res, err
+			}
+		}
+	case "pending":
+		conf.PendingRequests = &proxy.PendingRequestsConfig{Enabled: true}
+	}
+	if s.RateLimit > 0 {
+		config := &ratelimit.Config{Logger: log, Ratelimit: s.RateLimit, SubnetLenIPv4: 24, SubnetLenIPv6: 56}
+		if s.Allowlisted {
+			config.AllowlistAddrs = netutil.SliceSubnetSet{netip.MustParsePrefix("127.0.0.1/32")}
+		}
+		conf.RequestHandler = ratelimit.NewMiddleware(config).Wrap(proxy.DefaultHandler{})
+	}
+	if s.DNS64 {
+		conf.DNS64Prefs = []netip.Prefix{netip.MustParsePrefix("64:ff9b::/96")}
+	}
+	p, err := proxy.New(conf)
+	if err != nil {
+		return res, err
+	}
+	ctx := context.Background()
+	if err = p.Start(ctx); err != nil {
+		return res, err
+	}
+	defer func() { _ = p.Shutdown(ctx) }()
+	res.Replies = make([]string, len(s.Queries))
+	if s.Concurrent {
+		var wg sync.WaitGroup
+		errs := make([]error, len(s.Queries))
+		for i, q := range s.Queries {
+			wg.Go(func() {
+				res.Replies[i], errs[i] = exchange(ctx, p.Addr(proxy.Proto(q.Network)).String(), q)
+			})
+		}
+		wg.Wait()
+		for _, err = range errs {
+			if err != nil {
+				return res, err
+			}
+		}
+	} else {
+		for i, q := range s.Queries {
+			res.Replies[i], err = exchange(ctx, p.Addr(proxy.Proto(q.Network)).String(), q)
+			if err != nil {
+				return res, err
+			}
+		}
+	}
+	if otherUDP != nil {
+		res.OtherUDP = otherUDP.Load()
+		res.OtherTCP = otherTCP.Load()
+	}
+	res.UDP = udpCount.Load()
+	res.TCP = tcpCount.Load()
+	return res, nil
+}
+
+func main() {
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(make([]byte, 4096), 8<<20)
+	out := json.NewEncoder(os.Stdout)
+	for in.Scan() {
+		var s script
+		err := json.Unmarshal(in.Bytes(), &s)
+		var value result
+		if err == nil {
+			value, err = runScript(s)
+		}
+		if err != nil {
+			_ = out.Encode(map[string]string{"err": err.Error()})
+		} else {
+			_ = out.Encode(map[string]result{"ok": value})
+		}
+	}
+	if err := in.Err(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
