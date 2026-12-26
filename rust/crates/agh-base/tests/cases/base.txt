@@ -1,0 +1,34 @@
+# One call per line: the name of the operation and its arguments.  %XX is a byte.
+duration -9223372036854775808ns9223372036854775808ns
+duration %C2%B5s
+day_duration 9999999999999999d
+day_duration 1h%FF
+addr ::1.2.3.4x%25z
+addr 1:2:3:4:5:6:7::8
+addr fe80::1%25%FF
+addr_text 
+format_float 4801045870428092320 4
+
+# An IPv4 address in IPv6 form is not an IPv4 address.
+networks ::ffff:127.0.0.1
+reversed ::ffff:1.2.3.4.in-addr.arpa
+ip_text 1:2:3:4:5:6:1:53.2.3.4
+ip_text 1:2:3:4:5:6:1:53.2.3.4%25a
+ip_text 1:2:3:4:5:6:1:53.2.3.4/128
+
+# Splitting into characters keeps invalid bytes.
+stringutil_split_trimmed a%C2%FF 
+
+# A zone with invalid bytes is written back as it is.
+hostsfile_record_unmarshal fe80::1%25%FF%20host
+
+# The last line is handled before a read error.
+hostsfile_parse  fail 1.2.3.4%20a%0A1.2.3.5%20b
+
+# Zones keep bytes that are not UTF-8.
+addr fe80::1%25%FF
+addr_text fe80::1%25%FF
+addr_port [fe80::1%25%FF]:53
+
+# Of two invalid addresses the first is the greater one.
+prefer  
