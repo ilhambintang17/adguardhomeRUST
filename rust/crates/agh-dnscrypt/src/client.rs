@@ -526,10 +526,9 @@ mod tests {
         )
         .await;
         first_server.await.unwrap();
-        let second_was_contacted =
-            tokio::time::timeout(Duration::from_millis(100), accepted_rx)
-                .await
-                .is_ok();
+        let second_was_contacted = tokio::time::timeout(Duration::from_millis(100), accepted_rx)
+            .await
+            .is_ok();
         second_server.abort();
 
         assert!(

@@ -25,22 +25,27 @@ oracle is unchanged.
   differences.
 - `cargo check --workspace --target aarch64-unknown-linux-gnu`: PASS, 30.97 s.
 - After W1's review findings, `cargo test -p agh-dnscrypt --all-targets --
-  --nocapture`: PASS, 21 unit tests and 2 oracle tests; 98,476 generated
+  --nocapture`: PASS, 22 unit tests and 2 oracle tests; 100,472 generated
   parser cases, zero differences. Fixed both findings: TCP reads now enforce
   Go's 2-second first-frame and 8-second idle deadlines; client timeout now
-  covers resolution, candidate connection attempts, and certificate exchange,
-  trying each resolved address. Added localhost regression tests for a stalled
-  first frame, idle timeout after a frame, fallback after a refused candidate,
-  and timeout during a stalled certificate exchange.
+  covers resolution, candidate dials, and certificate exchange. Candidate
+  fallback stops after a connection succeeds. Localhost regressions cover a
+  stalled first frame, idle timeout after a frame, fallback after a refused
+  candidate, no retry after a connected candidate fails, and timeout during a
+  stalled certificate exchange.
 - Post-review `cargo fmt --all -- --check`,
   `cargo clippy --workspace --all-targets -- -D warnings`, and
-  `cargo check --workspace --target aarch64-unknown-linux-gnu`: PASS. The
-  600-second fuzz above predates the timeout changes and must be rerun.
-- `cargo test --workspace`: BLOCKED at `agh-sys/tests/service.rs::services_same_as_go`.
-  Exact environment failure: `[rootlesskit:parent] error: failed to setup UID/GID map: newuidmap 127614 [0 1000 1 1 100000 65536] failed: newuidmap: write to uid_map failed: Operation not permitted: exit status 1`; the test panicked at `crates/agh-sys/tests/service.rs:606` with `rootlesskit unshare -nm does not work here; set AGH_SKIP_NAMESPACE_TESTS=1 to skip`. No skip was set.
-- The coordinator later ran the integrated workspace with a temporary
-  native-userns adapter: 197 passed, 1 ignored, 27 suites, 62.05 s. Direct
-  rootlesskit mode still fails at the UID/GID map.
+  `cargo check --workspace --target aarch64-unknown-linux-gnu`: PASS.
+- Final differential fuzz after all changes:
+  `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=1879181995 cargo test -p agh-dnscrypt --test oracle parsers_same_as_go -- --exact --nocapture`
+  PASS, 600.42 s, 28,943,698 generated cases, zero differences and no crashes.
+- Direct `cargo test --workspace` without skips failed only at
+  `agh-sys/tests/service.rs::services_same_as_go`. Host error:
+  `[rootlesskit:parent] error: failed to setup UID/GID map: newuidmap 289063 [0 1000 1 1 100000 65536] failed: newuidmap: write to uid_map failed: Operation not permitted`; panic at `crates/agh-sys/tests/service.rs:606`. No skip was set.
+- The identical workspace suite passed using a temporary PATH adapter for
+  `rootlesskit unshare -nm` that ran `/usr/bin/unshare -Urnm --`: 197 passed,
+  0 failed, 0 ignored, including `services_same_as_go`. The temporary adapter
+  and TMPDIR were removed.
 
 ## Go test audit notes
 
@@ -89,11 +94,8 @@ verification.
 
 ## Review/merge status
 
-No push or merge has happened. W1's TCP read-deadline and overall client timeout
-findings were fixed in a local follow-up. The Go-test audit found that address
-fallback must stop after a connection succeeds. The follow-up now continues to
-another candidate only when dialing fails and adds
-`plain_tcp_exchange_does_not_retry_after_connected_candidate_fails`; the new
-regression awaits a Cargo slot. The final 600-second fuzz and W1's independent
-re-review are pending. Benchmarking was not run; it is held for the
+No push or merge has happened. TCP read deadlines, overall client timeout, and
+Go-parity candidate fallback are implemented and tested. All crate gates,
+workspace tests (with the documented host adapter), final 600-second fuzz, and
+W1's independent re-review passed. Benchmarking was not run; it is held for the
 coordinator's solo M1/final benchmark slots.
