@@ -1,9 +1,9 @@
 //! Parsing and selection of reserved upstreams.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use agh_base::netutil::validate_domain_name;
+use agh_base::netutil::{SubnetSet, extract_reversed_addr, validate_domain_name};
 
 use crate::{Error, Upstream};
 
@@ -116,6 +116,52 @@ impl Routes {
         Ok(())
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.default.is_empty()
+            && self.reserved.is_empty()
+            && self.wildcards.is_empty()
+            && self.exact.is_empty()
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        if !self.default.is_empty() {
+            return Ok(());
+        }
+        if self.reserved.is_empty() && self.wildcards.is_empty() && self.exact.is_empty() {
+            return Err(Error::new("no upstream specified"));
+        }
+        Err(Error::new("default upstreams: no value"))
+    }
+
+    pub fn validate_private(&self, private_nets: &dyn SubnetSet) -> Result<(), Error> {
+        self.validate()?;
+        let domains: BTreeSet<&[u8]> = self
+            .reserved
+            .keys()
+            .chain(self.wildcards.keys())
+            .map(Vec::as_slice)
+            .collect();
+        let mut errors = Vec::new();
+        for domain in domains {
+            match extract_reversed_addr(domain) {
+                Err(err) => errors.push(err.to_string()),
+                Ok(prefix) if prefix.bits() == 0 => {}
+                Ok(prefix) if !private_nets.contains(prefix.addr()) => {
+                    errors.push(format!(
+                        "reversed subnet in {} is not private",
+                        agh_base::quote::quote(domain)
+                    ));
+                }
+                Ok(_) => {}
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::new(errors.join("\n")))
+        }
+    }
+
     pub fn select(&self, fqdn: &[u8], ds: bool) -> &[Arc<dyn Upstream>] {
         self.select_with_default(fqdn, ds, &self.default)
     }
@@ -162,7 +208,10 @@ impl Routes {
             }
             domain = suffix;
         }
-        if name.ends_with(b".") && !name[..name.len() - 1].contains(&b'.') && name.len() > 1 {
+        if !name.is_empty()
+            && name != b"."
+            && !name.strip_suffix(b".").unwrap_or(name).contains(&b'.')
+        {
             return self
                 .reserved
                 .get(UNQUALIFIED)

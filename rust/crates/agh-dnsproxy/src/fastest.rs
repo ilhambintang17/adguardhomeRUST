@@ -115,8 +115,7 @@ impl Fastest {
 }
 
 impl Recent {
-    fn add(&mut self, ip: IpAddr, elapsed: Option<Duration>) {
-        let address = ip.to_canonical();
+    fn add(&mut self, address: IpAddr, elapsed: Option<Duration>) {
         let now = Instant::now();
         if self.entries.get(&address).is_some_and(|probe| {
             probe.expires > now

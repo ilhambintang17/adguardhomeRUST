@@ -352,8 +352,17 @@ async fn run_script(
     writeln!(
         oracle,
         "{{\"cache_size\":{},\"use_tcp_upstream\":{},\"refuse_any\":{},\"dns64\":{},\"max_ttl\":{},\"rate_limit\":{},\"allowlisted\":{},\"ecs\":{},\"dnssec\":{},\"upstream_case\":\"{}\",\"concurrent\":{},\"queries\":[{}]}}",
-        options.cache_size, options.use_tcp, options.refuse_any, options.dns64, options.max_ttl,
-        options.rate_limit, options.allowlisted, options.ecs, options.dnssec,
+        options.cache_size,
+        options.use_tcp,
+        options.refuse_any,
+        options.dns64,
+        options.max_ttl,
+        options.rate_limit,
+        options.allowlisted,
+        options.ecs,
+        options.dnssec,
+        options.upstream_case,
+        options.concurrent,
         args.join(",")
     )
     .unwrap();

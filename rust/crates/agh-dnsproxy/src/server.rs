@@ -164,6 +164,7 @@ async fn handle_udp(
             protocol: Protocol::Udp,
             peer,
             local,
+            custom_upstream: None,
         })
         .await
 }
@@ -317,6 +318,7 @@ async fn connection(
                 protocol: Protocol::Tcp,
                 peer,
                 local,
+                custom_upstream: None,
             })
             .await
         else {

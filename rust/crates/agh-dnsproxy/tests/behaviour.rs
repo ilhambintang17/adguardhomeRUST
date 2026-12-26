@@ -64,6 +64,7 @@ fn request(id: u16, name: &[u8], qtype: u16) -> Request {
         protocol: Protocol::Udp,
         peer: LOOPBACK,
         local: LOOPBACK,
+        custom_upstream: None,
     }
 }
 
