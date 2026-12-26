@@ -6,7 +6,7 @@ Keputusan: `DECISIONS.md`. Istilah: `GLOSSARY.md`. Fitur: `FEATURES.md`. Posisi 
 | # | Scope | Crate | Status |
 |---|---|---|---|
 | 0 | Pembanding | `oracle/`, `app-inputs/`, `app-cases/` | selesai, diverifikasi 2026-12-26 (Go lawan Go 0 beda di 12 skenario; `agh-mut` ketahuan) |
-| 1 | Dasar | `agh-base`, `agh-json`, `agh-os` | dikerjakan lagi sejak 2026-12-26 oleh tiga agen di `s1-base`, `s1-json`, `s1-os` ||
+| 1 | Dasar | `agh-base`, `agh-json`, `agh-os` | selesai 2026-12-26: direview, temuan diperbaiki, sudah di `rust-rewrite` (`f546816d`) |
 | 1b | Codec DNS (prasyarat Scope 2 & 3) | `agh-dnsmsg` | dikerjakan sejak 2026-12-26, branch `s-dnsmsg` |
 | 2 | Mesin filter | `agh-urlfilter` | terbuka (butuh Scope 1 + `agh-dnsmsg`) |
 | 3 | Proxy DNS dasar | `agh-dnsproxy` | terbuka (butuh Scope 1 + `agh-dnsmsg`) |

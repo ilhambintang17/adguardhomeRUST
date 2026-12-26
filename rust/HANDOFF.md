@@ -6,6 +6,13 @@ Baca file ini dulu, lalu `MAP.md`, `REVIEW-PLAN.md`, `DECISIONS.md`, dan `../../
 
 ## Posisi
 
+Pembaruan 2026-12-26 malam: Scope 1 selesai dan sudah di `rust-rewrite`. Berjalan: `agh-bbolt` (`.worktrees/s-bbolt`), `agh-sys` (`.worktrees/s-sys`), review `agh-dnsmsg` (`.worktrees/s-dnsmsg`, `327f26a2`). Tabel Scope 1 di bawah sudah usang.
+
+Catatan terbuka:
+- Satu kali `location_local_tz_env` gagal di run penuh; tidak muncul lagi dalam 23 run. Dugaan (belum terbukti): proses anak membangun oracle menimpa biner induk. Path sudah dibuat unik per proses.
+- **Butuh keputusan pengguna:** `agh-os` membuang baris log (dihitung dan dilaporkan) bila antrean 1 MiB penuh dan penulisnya task tokio; Go hanya menahan goroutine. Ini beda yang bisa terlihat pengguna (`PROMPT.md` bagian 11). Baris level Error tetap ditulis langsung.
+- `agh-json` butuh Go atau `GOROOT` saat build (`build.rs` menanam zoneinfo Go).
+
 Pembaruan 2026-12-26: Tahap A lolos verifikasi penuh (Go lawan Go 0 beda di 12 skenario; `agh-mut` pada `default` gagal dengan 238 beda). Uji `agh-mut` butuh sekitar 60 detik, jadi jangan dibatasi 55 detik. Tiga agen sedang menyelesaikan Scope 1.
 
 ### Tahap A (`rust/REVIEW-PLAN.md` & harness, di `rust-rewrite`)
