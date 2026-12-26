@@ -18,9 +18,12 @@ impl Oracle {
     /// Builds and starts `rust/oracle/<name>`.
     pub fn start(name: &str, env: &[(&str, &str)]) -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        // Tests run in parallel, so each one has its own file.
+        // Tests run in parallel, and some run themselves again as a child
+        // process, so each process and test has its own file.
         let test = std::thread::current().name().unwrap_or("main").to_owned();
-        let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("oracle-{name}-{test}"));
+        let pid = std::process::id();
+        let bin =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("oracle-{name}-{test}-{pid}"));
         let status = Command::new("go")
             .arg("build")
             .arg("-o")
@@ -31,12 +34,14 @@ impl Oracle {
             .expect("go must be installed");
         assert!(status.success(), "building the oracle");
 
-        let mut child = Command::new(bin)
+        let mut child = Command::new(&bin)
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .unwrap();
+            .unwrap_or_else(|err| panic!("starting {}: {err}", bin.display()));
+        // A running program may be unlinked; this keeps target/tmp small.
+        _ = std::fs::remove_file(&bin);
 
         Self {
             stdin: child.stdin.take(),
