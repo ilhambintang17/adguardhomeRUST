@@ -56,11 +56,19 @@ fn shortcut_collisions_change_rewrite_order() {
     let e = engine(&[(1, &format!("{first}\n{second}"))]);
     let result = e.match_request(&DnsRequest::new(b"ads.com"));
     assert!(!result.matched());
-    let rewrites: Vec<_> = result.dns_rewrites().iter().map(|rule| rule.text()).collect();
+    let rewrites: Vec<_> = result
+        .dns_rewrites()
+        .iter()
+        .map(|rule| rule.text())
+        .collect();
     assert_eq!(rewrites, [first.as_bytes(), second.as_bytes()]);
 
     let e = engine(&[(1, &format!("||ads.cxx^\n{first}\n{second}"))]);
     let result = e.match_request(&DnsRequest::new(b"ads.com"));
-    let rewrites: Vec<_> = result.dns_rewrites().iter().map(|rule| rule.text()).collect();
+    let rewrites: Vec<_> = result
+        .dns_rewrites()
+        .iter()
+        .map(|rule| rule.text())
+        .collect();
     assert_eq!(rewrites, [second.as_bytes(), first.as_bytes()]);
 }

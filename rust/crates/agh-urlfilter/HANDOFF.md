@@ -26,8 +26,13 @@ sebagai byte dan mengembalikan referensi ke aturan dari satu snapshot.
 
 ## Belum selesai
 
-Tes diferensial sedang ditulis. Fuzz 600 s, pengukuran memori dan waktu, fmt,
-clippy, seluruh workspace, aarch64 dan review independen masih diperlukan.
+Penulis melaporkan 1.555 kasus tetap cocok. Input acak singkat masih menemukan
+perbedaan sintaks regex Go/Rust. Saat stop, tes `oracle` belum menghasilkan
+laporan akhir. Jalankan `cargo test -p agh-urlfilter --test oracle -- --nocapture`,
+selesaikan perbedaan, lalu ulang dengan `AGH_FUZZ_SECS=600`.
+Bandingkan memori per aturan dan waktu dengan pembanding
+`rust/oracle/urlfilter/bench.go` serta `examples/measure.rs` ketika build dan
+fuzz lain berhenti. fmt, clippy, workspace, aarch64 dan review masih diperlukan.
 API kosmetik, engine iklan web dan cara penyimpanan indeks web berada di luar
 port DNS. Audit padanan setiap tes Go masih diperlukan.
 

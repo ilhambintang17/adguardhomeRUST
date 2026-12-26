@@ -30,8 +30,16 @@ pub enum RewriteValue {
     None,
     Address(Addr),
     Text(ByteString),
-    Mx { exchange: ByteString, preference: u16 },
-    Srv { target: ByteString, priority: u16, weight: u16, port: u16 },
+    Mx {
+        exchange: ByteString,
+        preference: u16,
+    },
+    Srv {
+        target: ByteString,
+        priority: u16,
+        weight: u16,
+        port: u16,
+    },
     Svcb {
         params: Option<BTreeMap<ByteString, ByteString>>,
         target: ByteString,
@@ -53,7 +61,10 @@ impl DnsRewrite {
 
         let rcode = string_to_rcode(&upper(first))
             .ok_or_else(|| format!("unknown rcode: {}", quote(first)))?;
-        let mut rewrite = Self { rcode, ..Self::default() };
+        let mut rewrite = Self {
+            rcode,
+            ..Self::default()
+        };
         if rcode != RCODE_SUCCESS || (rr.is_empty() && value.is_empty()) {
             return Ok(rewrite);
         }
@@ -78,7 +89,10 @@ impl DnsRewrite {
             }
             TYPE_MX => mx(value)?,
             TYPE_PTR => {
-                hostname(value.strip_suffix(b".").unwrap_or(value), "invalid ptr host")?;
+                hostname(
+                    value.strip_suffix(b".").unwrap_or(value),
+                    "invalid ptr host",
+                )?;
                 RewriteValue::Text(ByteString::from(agh_dnsmsg::fqdn(value)))
             }
             TYPE_TXT => RewriteValue::Text(ByteString::from(value)),
@@ -156,7 +170,11 @@ fn upper(value: &[u8]) -> Vec<u8> {
         return value.to_ascii_uppercase();
     }
 
-    lossy(value).chars().map(rune_to_upper).collect::<String>().into_bytes()
+    lossy(value)
+        .chars()
+        .map(rune_to_upper)
+        .collect::<String>()
+        .into_bytes()
 }
 
 fn hostname(value: &[u8], context: &str) -> Result<(), String> {
@@ -172,11 +190,16 @@ fn uint16(value: &[u8], context: &str) -> Result<u16, String> {
 fn mx(value: &[u8]) -> Result<RewriteValue, String> {
     let mut fields = value.splitn(2, |&b| b == b' ');
     let preference = fields.next().unwrap_or_default();
-    let exchange = fields.next().ok_or_else(|| format!("invalid mx: {}", quote(value)))?;
+    let exchange = fields
+        .next()
+        .ok_or_else(|| format!("invalid mx: {}", quote(value)))?;
     let preference = uint16(preference, "invalid mx preference")?;
     hostname(exchange, "invalid mx exchange")?;
 
-    Ok(RewriteValue::Mx { exchange: ByteString::from(exchange), preference })
+    Ok(RewriteValue::Mx {
+        exchange: ByteString::from(exchange),
+        preference,
+    })
 }
 
 fn srv(value: &[u8]) -> Result<RewriteValue, String> {
@@ -193,15 +216,20 @@ fn srv(value: &[u8]) -> Result<RewriteValue, String> {
         hostname(target, "invalid srv target")?;
     }
 
-    Ok(RewriteValue::Srv { target: ByteString::from(target), priority, weight, port })
+    Ok(RewriteValue::Srv {
+        target: ByteString::from(target),
+        priority,
+        weight,
+        port,
+    })
 }
 
 fn svcb(value: &[u8], name: &str) -> Result<RewriteValue, String> {
     let mut fields = value.split(|&b| b == b' ');
     let priority = fields.next().unwrap_or_default();
-    let target = fields.next().ok_or_else(|| {
-        format!("invalid {name} {}: need at least two fields", quote(value))
-    })?;
+    let target = fields
+        .next()
+        .ok_or_else(|| format!("invalid {name} {}: need at least two fields", quote(value)))?;
     let priority = uint16(priority, &format!("invalid {name} priority"))?;
     if target != b"." {
         hostname(target, &format!("invalid {name} target"))?;
@@ -217,7 +245,9 @@ fn svcb(value: &[u8], name: &str) -> Result<RewriteValue, String> {
             params.insert(ByteString::from(key), ByteString::from(val));
         } else {
             let count = if val.is_some() { 2 + extra } else { 1 };
-            return Err(format!("invalid {name} param at index {i}: got {count} fields"));
+            return Err(format!(
+                "invalid {name} param at index {i}: got {count} fields"
+            ));
         }
     }
 

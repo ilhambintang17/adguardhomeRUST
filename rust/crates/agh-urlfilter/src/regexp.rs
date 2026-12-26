@@ -9,7 +9,10 @@ use crate::pattern::regexp_builder;
 /// Compiles a filter regexp. An invalid syntax is a rule that matches nothing.
 pub fn compile_regexp(source: &[u8], case_sensitive: bool) -> Option<Regex> {
     let source = std::str::from_utf8(source).ok()?;
-    let mut translator = Translator { rest: source, out: String::with_capacity(source.len()), };
+    let mut translator = Translator {
+        rest: source,
+        out: String::with_capacity(source.len()),
+    };
     translator.translate()?;
 
     regexp_builder(&translator.out)
@@ -32,19 +35,28 @@ impl Translator<'_> {
     fn translate(&mut self) -> Option<()> {
         let mut quantified = false;
         let mut may_lazy = false;
+        let mut outer = Vec::new();
+        let mut earlier = 1_usize;
+        let mut current = 1_usize;
         while let Some(ch) = self.next() {
             match ch {
-                '\\' => {
-                    self.escape_outside()?;
-                    quantified = false;
-                }
-                '[' => {
-                    self.class()?;
-                    quantified = false;
-                }
+                '\\' => self.escape_outside()?,
+                '[' => self.class()?,
                 '(' => {
-                    self.group()?;
+                    if self.group()? {
+                        outer.push(earlier.max(current));
+                        earlier = 1;
+                        current = 1;
+                        quantified = false;
+                    }
+                    continue;
+                }
+                ')' => {
+                    self.out.push(')');
+                    current = current.max(earlier);
+                    earlier = outer.pop()?;
                     quantified = false;
+                    continue;
                 }
                 '*' | '+' | '?' => {
                     if quantified && (ch != '?' || !may_lazy) {
@@ -53,33 +65,40 @@ impl Translator<'_> {
                     may_lazy = !quantified;
                     quantified = true;
                     self.out.push(ch);
+                    continue;
                 }
                 '{' => {
-                    if let Some((quantifier, rest)) = count(self.rest)? {
+                    if let Some(rep) = count(self.rest)? {
                         if quantified {
                             return None;
                         }
+                        current *= rep.copies;
+                        if current > 1000 {
+                            return None;
+                        }
                         self.out.push('{');
-                        self.out.push_str(quantifier);
-                        self.rest = rest;
+                        self.out.push_str(rep.spelling);
+                        self.rest = rep.tail;
                         quantified = true;
                         may_lazy = true;
-                    } else {
-                        self.out.push_str(r"\{");
-                        quantified = false;
+                        continue;
                     }
+                    self.out.push_str(r"\{");
                 }
                 _ => {
                     if ch == '}' {
                         self.out.push('\\');
                     }
                     self.out.push(ch);
-                    quantified = false;
                 }
             }
+
+            quantified = false;
+            earlier = earlier.max(current);
+            current = 1;
         }
 
-        Some(())
+        outer.is_empty().then_some(())
     }
 
     fn next(&mut self) -> Option<char> {
@@ -89,10 +108,10 @@ impl Translator<'_> {
         Some(next)
     }
 
-    fn group(&mut self) -> Option<()> {
+    fn group(&mut self) -> Option<bool> {
         self.out.push('(');
         let Some(rest) = self.rest.strip_prefix('?') else {
-            return Some(());
+            return Some(true);
         };
         self.rest = rest;
         if let Some(name) = rest.strip_prefix("P<").or_else(|| rest.strip_prefix('<')) {
@@ -104,11 +123,16 @@ impl Translator<'_> {
 
             // Captures are discarded and Go permits duplicate capture names.
             self.out.push_str("?:");
-            return Some(());
+            return Some(true);
         }
 
         let close = rest.find([':', ')'])?;
         let (flags, tail) = rest.split_at(close);
+        if flags.is_empty() && tail.starts_with(')') {
+            self.out.pop();
+            self.rest = &tail[1..];
+            return Some(false);
+        }
         let (on, off) = flags.split_once('-').unwrap_or((flags, ""));
         let mut seen = [false; 4];
         if flags.ends_with('-') {
@@ -137,7 +161,7 @@ impl Translator<'_> {
         self.rest = &tail[1..];
         self.out.push(char::from(tail.as_bytes()[0]));
 
-        Some(())
+        Some(tail.starts_with(':'))
     }
 
     fn escape_outside(&mut self) -> Option<()> {
@@ -196,13 +220,18 @@ impl Translator<'_> {
                 }
             }
             '0'..='7' => {
-                let n = self.rest.bytes().take(2).take_while(|b| matches!(b, b'0'..=b'7')).count();
+                let n = self
+                    .rest
+                    .bytes()
+                    .take(2)
+                    .take_while(|b| matches!(b, b'0'..=b'7'))
+                    .count();
                 if n == 0 && ch != '0' {
                     return None;
                 }
-                let val = self.rest.as_bytes()[..n].iter().fold(ch as u32 - 48, |val, b| {
-                    val * 8 + u32::from(*b - b'0')
-                });
+                let val = self.rest.as_bytes()[..n]
+                    .iter()
+                    .fold(ch as u32 - 48, |val, b| val * 8 + u32::from(*b - b'0'));
                 self.rest = &self.rest[n..];
                 val
             }
@@ -232,7 +261,10 @@ impl Translator<'_> {
 
         // Go's syntax admits category and script aliases but not the general
         // binary-property or "=" expressions of regex-syntax.
-        if !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'-')) {
+        if !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'-'))
+        {
             return None;
         }
         let canonical: String = name
@@ -241,17 +273,15 @@ impl Translator<'_> {
             .map(|c| c.to_ascii_lowercase())
             .collect();
         let group = match canonical.as_str() {
-            "any" | "ascii" | "assigned" => name.to_owned(),
-            _ => {
-                let mut gc = regexp_builder(&format!(r"\p{{gc={name}}}"));
-                if gc.build().is_ok() {
-                    format!("gc={name}")
-                } else {
-                    gc = regexp_builder(&format!(r"\p{{sc={name}}}"));
-                    let _ = gc.build().ok()?;
-                    format!("sc={name}")
-                }
-            }
+            "any" => "Any",
+            "ascii" => "ASCII",
+            "assigned" => "Assigned",
+            _ => include_str!("unicode_properties.tsv")
+                .lines()
+                .find_map(|line| {
+                    let (key, val) = line.split_once('\t')?;
+                    (key == canonical).then_some(val)
+                })?,
         };
         let sign = if negated { 'P' } else { 'p' };
 
@@ -304,6 +334,26 @@ impl Translator<'_> {
             }
             '[' if self.rest.starts_with(':') => {
                 if let Some((name, rest)) = self.rest[1..].split_once(":]") {
+                    let class = name.strip_prefix('^').unwrap_or(name);
+                    if !matches!(
+                        class,
+                        "alnum"
+                            | "alpha"
+                            | "ascii"
+                            | "blank"
+                            | "cntrl"
+                            | "digit"
+                            | "graph"
+                            | "lower"
+                            | "print"
+                            | "punct"
+                            | "space"
+                            | "upper"
+                            | "word"
+                            | "xdigit"
+                    ) {
+                        return None;
+                    }
                     self.rest = rest;
                     Some(ClassAtom::Group(format!("[[:{name}:]]")))
                 } else {
@@ -346,7 +396,13 @@ fn append_rune(out: &mut String, ch: u32) {
     let _ = write!(out, r"\x{{{ch:x}}}");
 }
 
-fn count(input: &str) -> Option<Option<(&str, &str)>> {
+struct Repeat<'a> {
+    spelling: &'a str,
+    tail: &'a str,
+    copies: usize,
+}
+
+fn count(input: &str) -> Option<Option<Repeat<'_>>> {
     let Some((inside, rest)) = input.split_once('}') else {
         return Some(None);
     };
@@ -355,12 +411,20 @@ fn count(input: &str) -> Option<Option<(&str, &str)>> {
         return Some(None);
     }
     let min: usize = min.parse().ok()?;
-    let max = if max.is_empty() { min } else { max.parse().ok()? };
+    let max = if max.is_empty() {
+        min
+    } else {
+        max.parse().ok()?
+    };
     if min > 1000 || max > 1000 || min > max {
         return None;
     }
 
-    Some(Some((&input[..inside.len() + 1], rest)))
+    Some(Some(Repeat {
+        spelling: &input[..inside.len() + 1],
+        tail: rest,
+        copies: max,
+    }))
 }
 
 fn count_digits(s: &str) -> bool {

@@ -49,6 +49,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "agh-urlfilter"
+version = "0.108.0"
+dependencies = [
+ "agh-base",
+ "agh-dnsmsg",
+ "agh-json",
+ "regex",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

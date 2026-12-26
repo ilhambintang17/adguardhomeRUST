@@ -82,11 +82,23 @@ fn find(label: &[u8], mut low: usize, mut high: usize) -> Option<u64> {
 fn node(index: usize) -> u64 {
     let i = index * 5;
     u64::from_be_bytes([
-        0, 0, 0, NODES[i], NODES[i + 1], NODES[i + 2], NODES[i + 3], NODES[i + 4],
+        0,
+        0,
+        0,
+        NODES[i],
+        NODES[i + 1],
+        NODES[i + 2],
+        NODES[i + 3],
+        NODES[i + 4],
     ])
 }
 
 fn child(index: usize) -> usize {
     let i = index * 4;
-    u32::from_be_bytes([CHILDREN[i], CHILDREN[i + 1], CHILDREN[i + 2], CHILDREN[i + 3]]) as usize
+    u32::from_be_bytes([
+        CHILDREN[i],
+        CHILDREN[i + 1],
+        CHILDREN[i + 2],
+        CHILDREN[i + 3],
+    ]) as usize
 }

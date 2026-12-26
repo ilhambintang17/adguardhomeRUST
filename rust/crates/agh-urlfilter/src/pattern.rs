@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use agh_base::bytestring::lossy;
 use agh_base::lower::{equal_fold, to_lower_bytes};
-use regex::{Regex, RegexBuilder};
+use regex::RegexBuilder;
+use regex::bytes::Regex;
 
 /// The synthetic URL in urlfilter's DNS request preserves the hostname bytes.
 const HTTP: &[u8] = b"http://";
@@ -14,8 +14,15 @@ pub(crate) struct HostUrl<'a> {
     pub hostname: &'a [u8],
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "keep the DNS-sized URL on the stack"
+)]
 enum UrlBytes {
-    Inline { data: [u8; INLINE_HOST_CAPACITY + 7], len: usize },
+    Inline {
+        data: [u8; INLINE_HOST_CAPACITY + 7],
+        len: usize,
+    },
     Heap(Vec<u8>),
 }
 
@@ -64,7 +71,10 @@ pub(crate) fn shortcut(pattern: &[u8]) -> Cow<'_, [u8]> {
 }
 
 fn longest<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> &'a [u8] {
-    parts.into_iter().fold(b"", |old, new| if new.len() > old.len() { new } else { old })
+    parts.into_iter().fold(
+        b"",
+        |old, new| if new.len() > old.len() { new } else { old },
+    )
 }
 
 fn regex_shortcut(pattern: &[u8]) -> Vec<u8> {
@@ -76,10 +86,10 @@ fn regex_shortcut(pattern: &[u8]) -> Vec<u8> {
     // parse the regexp or verify that a chosen substring is required by it.
     static BRACKETS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         [
-            r"([^\\])\{.*[^\\]\}",
-            r"([^\\])\(.*[^\\]\)",
-            r"([^\\])\[.*[^\\]\]",
-            r"([^\\])\[a-zA-Z]",
+            r"(?-u)([^\\])\{.*[^\\]\}",
+            r"(?-u)([^\\])\(.*[^\\]\)",
+            r"(?-u)([^\\])\[.*[^\\]\]",
+            r"(?-u)([^\\])\[a-zA-Z]",
         ]
         .iter()
         .filter_map(|pattern| Regex::new(pattern).ok())
@@ -87,12 +97,12 @@ fn regex_shortcut(pattern: &[u8]) -> Vec<u8> {
     });
     static SEPARATORS: &[u8] = b"\\^$*+?.()|[]{}";
 
-    let mut text = String::from("...");
-    text.push_str(&lossy(pattern));
+    let mut text = b"...".to_vec();
+    text.extend_from_slice(pattern);
     for re in &*BRACKETS {
-        text = re.replace_all(&text, "${1}...").into_owned();
+        text = re.replace_all(&text, b"${1}...".as_slice()).into_owned();
     }
-    let raw = longest(text.as_bytes().split(|b| SEPARATORS.contains(b)));
+    let raw = longest(text.split(|b| SEPARATORS.contains(b)));
     if raw.len() > 1 {
         to_lower_bytes(raw).into_owned()
     } else {
@@ -136,12 +146,15 @@ pub(crate) fn target<'a>(pattern: &[u8], req: &'a HostUrl<'_>) -> &'a [u8] {
 
 pub(crate) fn regexp_builder(pattern: &str) -> RegexBuilder {
     let mut builder = RegexBuilder::new(pattern);
-    builder.size_limit(2 * 1024 * 1024).dfa_size_limit(128 * 1024).nest_limit(1000);
+    builder
+        .size_limit(2 * 1024 * 1024)
+        .dfa_size_limit(128 * 1024)
+        .nest_limit(1000);
     builder
 }
 
 pub(crate) fn matches_plain(pattern: &[u8], req: &HostUrl<'_>, case_sensitive: bool) -> bool {
-    if pattern == b"^" {
+    if pattern == b"^" || std::str::from_utf8(pattern).is_err() {
         return false;
     }
     if matches!(pattern, b"||" | b"|" | b"*" | b"") {
@@ -200,7 +213,8 @@ pub(crate) fn matches_ascii_domain(domain: &[u8], hostname: &[u8]) -> bool {
     let is_match = |rest: &[u8]| {
         // Once the exact lowercased shortcut is present, alternate occurrences
         // can still use Unicode case folding, as with the original regexp.
-        rest.get(..domain.len()).is_some_and(|head| head.eq_ignore_ascii_case(domain))
+        rest.get(..domain.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(domain))
             && (rest.len() == domain.len() || separator_byte(rest[domain.len()]))
     };
 
@@ -339,7 +353,10 @@ fn same_char(a: char, b: char, case_sensitive: bool) -> bool {
 
     let mut aa = [0; 4];
     let mut bb = [0; 4];
-    equal_fold(a.encode_utf8(&mut aa).as_bytes(), b.encode_utf8(&mut bb).as_bytes())
+    equal_fold(
+        a.encode_utf8(&mut aa).as_bytes(),
+        b.encode_utf8(&mut bb).as_bytes(),
+    )
 }
 
 fn rune(bytes: &[u8]) -> Option<(char, usize)> {

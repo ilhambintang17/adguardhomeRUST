@@ -7,12 +7,12 @@ use agh_base::netip::Addr;
 use agh_base::stringutil::trim_space_bytes;
 use regex::Regex;
 
+use crate::DnsRequest;
 use crate::pattern::{self, HostUrl};
 use crate::rewrite::DnsRewrite;
 use crate::rule::{
     self, BADFILTER, COOKIE, CSP, IMPORTANT, NetworkSpec, REDIRECT, REPLACE, STEALTH,
 };
-use crate::DnsRequest;
 
 /// One complete list. The engine keeps the original byte buffer.
 #[derive(Debug)]
@@ -23,7 +23,10 @@ pub struct RuleList {
 
 impl RuleList {
     pub fn new(id: u64, text: impl Into<Box<[u8]>>) -> Self {
-        Self { id, text: text.into() }
+        Self {
+            id,
+            text: text.into(),
+        }
     }
 }
 
@@ -72,7 +75,7 @@ impl DnsEngine {
         let mut ids = HashSet::with_capacity(lists.len());
         for (i, list) in lists.iter().enumerate() {
             if !ids.insert(list.id) {
-                return Err(format!("at index {i}: id: duplicated: {}", list.id));
+                return Err(format!("at index {i}: id: duplicated value: {}", list.id));
             }
         }
         let mut e = Self {
@@ -195,7 +198,8 @@ impl DnsEngine {
             } else if rule::is_ignored(input) {
                 continue;
             } else if let Some((ip, names)) = hosts_line(input) {
-                let ip_idx = u32::try_from(self.host_ips.len()).map_err(|_| "too many host rules")?;
+                let ip_idx =
+                    u32::try_from(self.host_ips.len()).map_err(|_| "too many host rules")?;
                 self.host_ips.push(ip);
                 entry.kind = RuleKind::Host(ip_idx);
                 let id = self.push(entry)?;
@@ -206,14 +210,14 @@ impl DnsEngine {
                         self.hosts.insert(Box::from(name), vec![id]);
                     }
                 }
-            } else if let Ok(spec) = NetworkSpec::parse(input) {
-                if spec.is_host_level() {
-                    let spec_idx =
-                        u32::try_from(self.network.len()).map_err(|_| "too many network rules")?;
-                    entry.kind = RuleKind::Network(spec_idx);
-                    if self.add_network(entry, input, &spec.shortcut, seen)? {
-                        self.network.push(spec);
-                    }
+            } else if let Ok(spec) = NetworkSpec::parse(input)
+                && spec.is_host_level()
+            {
+                let spec_idx =
+                    u32::try_from(self.network.len()).map_err(|_| "too many network rules")?;
+                entry.kind = RuleKind::Network(spec_idx);
+                if self.add_network(entry, input, &spec.shortcut, seen)? {
+                    self.network.push(spec);
                 }
             }
         }
@@ -245,7 +249,14 @@ impl DnsEngine {
                 bucket.last = id;
                 bucket.len += 1;
             } else {
-                self.shortcuts.insert(key, ShortcutBucket { first: id, last: id, len: 1 });
+                self.shortcuts.insert(
+                    key,
+                    ShortcutBucket {
+                        first: id,
+                        last: id,
+                        len: 1,
+                    },
+                );
             }
         } else {
             self.no_index.push(id);
@@ -287,19 +298,29 @@ impl DnsEngine {
         match entry.kind {
             RuleKind::AsciiDomain { allow } => {
                 let domain = &text[if allow { 4 } else { 2 }..text.len() - 1];
-                if !pattern::contains(url.bytes(), domain)
+                if (domain.len() > 1 && !pattern::contains(url.bytes(), domain))
                     || !pattern::matches_ascii_domain(domain, request.hostname)
                 {
                     return None;
                 }
-                Some(MatchedNetworkRule { text, list_id, allow, spec: None })
+                Some(MatchedNetworkRule {
+                    text,
+                    list_id,
+                    allow,
+                    spec: None,
+                })
             }
             RuleKind::Network(spec_index) => {
                 let spec = &self.network[spec_index as usize];
                 if !spec.matches(request, url, |target| self.regexp(index, spec, target)) {
                     return None;
                 }
-                Some(MatchedNetworkRule { text, list_id, allow: spec.allow, spec: Some(spec) })
+                Some(MatchedNetworkRule {
+                    text,
+                    list_id,
+                    allow: spec.allow,
+                    spec: Some(spec),
+                })
             }
             RuleKind::Host(_) => None,
         }
@@ -344,10 +365,14 @@ impl RegexCache {
 }
 
 fn ascii_domain(text: &[u8]) -> Option<(&[u8], bool)> {
-    let (text, allow) = text.strip_prefix(b"@@").map_or((text, false), |s| (s, true));
+    let (text, allow) = text
+        .strip_prefix(b"@@")
+        .map_or((text, false), |s| (s, true));
     let stem = text.strip_prefix(b"||")?.strip_suffix(b"^")?;
     if stem.is_empty()
-        || !stem.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+        || !stem.iter().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        })
     {
         return None;
     }
@@ -360,7 +385,10 @@ fn hosts_line(line: &[u8]) -> Option<(Addr, impl Iterator<Item = &[u8]>)> {
         Some(comment) if comment != 0 => &line[..comment - 1],
         _ => line,
     };
-    let names = || line.split(|&b| matches!(b, b' ' | b'\t')).filter(|part| !part.is_empty());
+    let names = || {
+        line.split(|&b| matches!(b, b' ' | b'\t'))
+            .filter(|part| !part.is_empty())
+    };
     let mut fields = names();
     let first = fields.next()?;
     if fields.clone().next().is_some() {
@@ -375,9 +403,15 @@ fn hosts_line(line: &[u8]) -> Option<(Addr, impl Iterator<Item = &[u8]>)> {
 }
 
 fn is_any_url(shortcut: &[u8]) -> bool {
-    [(b"ws:".as_slice(), 6), (b"wss:", 7), (b"|ws", 8), (b"http", 9), (b"|http", 10)]
-        .iter()
-        .any(|&(prefix, limit)| shortcut.len() < limit && shortcut.starts_with(prefix))
+    [
+        (b"ws:".as_slice(), 6),
+        (b"wss:", 7),
+        (b"|ws", 8),
+        (b"http", 9),
+        (b"|http", 10),
+    ]
+    .iter()
+    .any(|&(prefix, limit)| shortcut.len() < limit && shortcut.starts_with(prefix))
 }
 
 /// A matching network rule and its original list and text.
@@ -473,7 +507,9 @@ pub struct DnsResult<'a> {
 
 impl<'a> DnsResult<'a> {
     pub fn matched(&self) -> bool {
-        self.network_rule.is_some() || !self.host_rules_v4.is_empty() || !self.host_rules_v6.is_empty()
+        self.network_rule.is_some()
+            || !self.host_rules_v4.is_empty()
+            || !self.host_rules_v6.is_empty()
     }
 
     pub fn reset(&mut self) {
@@ -484,7 +520,10 @@ impl<'a> DnsResult<'a> {
     }
 
     pub fn dns_rewrites_all(&self) -> impl Iterator<Item = MatchedNetworkRule<'a>> + '_ {
-        self.network_rules.iter().copied().filter(|r| r.rewrite().is_some())
+        self.network_rules
+            .iter()
+            .copied()
+            .filter(|r| r.rewrite().is_some())
     }
 
     /// Includes effective DNS rewrites after applying matching exceptions in the
@@ -499,7 +538,9 @@ impl<'a> DnsResult<'a> {
             }
 
             rewrites.remove(i);
-            let Some(exception) = rule.rewrite() else { continue };
+            let Some(exception) = rule.rewrite() else {
+                continue;
+            };
             rewrites.retain(|r| {
                 r.rewrite().is_some_and(|rewrite| {
                     !exception.excepts(rewrite, rule.is_important(), r.is_important())
@@ -529,7 +570,12 @@ fn basic_rule<'a>(rules: &[MatchedNetworkRule<'a>]) -> Option<MatchedNetworkRule
         }
         true
     };
-    let badfilters = || rules.iter().copied().filter(|r| r.enabled() & BADFILTER != 0);
+    let badfilters = || {
+        rules
+            .iter()
+            .copied()
+            .filter(|r| r.enabled() & BADFILTER != 0)
+    };
     if badfilters().next().is_some() {
         for bad in badfilters() {
             for &rule in rules {

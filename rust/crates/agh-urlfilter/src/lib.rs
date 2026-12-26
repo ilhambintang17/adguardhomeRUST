@@ -34,6 +34,9 @@ pub struct DnsRequest<'a> {
 impl<'a> DnsRequest<'a> {
     /// A request with a name, no client, and no DNS type or response data.
     pub fn new(hostname: &'a [u8]) -> Self {
-        Self { hostname, ..Self::default() }
+        Self {
+            hostname,
+            ..Self::default()
+        }
     }
 }

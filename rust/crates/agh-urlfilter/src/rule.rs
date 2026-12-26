@@ -9,11 +9,11 @@ use agh_base::quote::quote;
 use agh_base::strconv::parse_uint;
 use regex::Regex;
 
+use crate::DnsRequest;
 use crate::pattern::{self, HostUrl};
 use crate::regexp::compile_regexp;
 use crate::rewrite::{DnsRewrite, rr_type};
 use crate::suffix::public_suffix;
-use crate::DnsRequest;
 
 const THIRD_PARTY: u32 = 1;
 const MATCH_CASE: u32 = 1 << 1;
@@ -42,13 +42,15 @@ const DOCUMENT: u16 = 1;
 
 pub(crate) fn is_ignored(line: &[u8]) -> bool {
     const COSMETIC: &[&[u8]] = &[
-        b"##", b"#@#", b"#?#", b"#@?#", b"#$#", b"#@$#", b"#$?#", b"#@$?#", b"#%#", b"#@%#",
-        b"$$", b"$@$",
+        b"##", b"#@#", b"#?#", b"#@?#", b"#$#", b"#@$#", b"#$?#", b"#@$?#", b"#%#", b"#@%#", b"$$",
+        b"$@$",
     ];
 
     line.is_empty()
         || matches!(line[0], b'!' | b'#')
-        || COSMETIC.iter().any(|marker| pattern::contains(line, marker))
+        || COSMETIC
+            .iter()
+            .any(|marker| pattern::contains(line, marker))
 }
 
 /// A DNS network rule parsed independently of a filter list or engine.
@@ -129,9 +131,14 @@ impl NetworkSpec {
         if matches!(text, b"" | b"@@") {
             return Err(format!("rule {} is too short", quote(text)));
         }
-        let (text, allow) = text.strip_prefix(b"@@").map_or((text, false), |s| (s, true));
+        let (text, allow) = text
+            .strip_prefix(b"@@")
+            .map_or((text, false), |s| (s, true));
         let (original, options) = split_pattern(text);
-        let mut rule = Self { allow, ..Self::default() };
+        let mut rule = Self {
+            allow,
+            ..Self::default()
+        };
         for option in split_escaped(&options, b',') {
             let (name, value) = match option.iter().position(|&b| b == b'=') {
                 Some(i) if i > 0 => (&option[..i], &option[i + 1..]),
@@ -158,13 +165,26 @@ impl NetworkSpec {
     fn option(&mut self, name: &[u8], value: &[u8]) -> Result<(), String> {
         let (negative, type_name) = restricted(name);
         if let Some(index) = [
-            b"subdocument".as_slice(), b"script", b"stylesheet", b"object", b"image",
-            b"xmlhttprequest", b"media", b"font", b"websocket", b"ping", b"other",
+            b"subdocument".as_slice(),
+            b"script",
+            b"stylesheet",
+            b"object",
+            b"image",
+            b"xmlhttprequest",
+            b"media",
+            b"font",
+            b"websocket",
+            b"ping",
+            b"other",
         ]
         .iter()
         .position(|&t| t == type_name)
         {
-            let types = if negative { &mut self.denies } else { &mut self.permits };
+            let types = if negative {
+                &mut self.denies
+            } else {
+                &mut self.permits
+            };
             *types |= 1 << (index + 1);
 
             return Ok(());
@@ -231,16 +251,24 @@ impl NetworkSpec {
                 self.limits().countries = countries;
                 Ok(())
             }
-            _ => Err(format!("unknown filter modifier: {}={}", quote(name), quote(value))),
+            _ => Err(format!(
+                "unknown filter modifier: {}={}",
+                quote(name),
+                quote(value)
+            )),
         }
     }
 
     fn set_flag(&mut self, flag: u32, on: bool) -> Result<(), String> {
         if self.allow && flag & BLOCK_ONLY != 0 {
-            return Err(format!("modifier cannot be used in whitelist rules: {flag}"));
+            return Err(format!(
+                "modifier cannot be used in whitelist rules: {flag}"
+            ));
         }
         if !self.allow && flag & ALLOW_ONLY != 0 {
-            return Err(format!("modifier cannot be used in blacklist rules: {flag}"));
+            return Err(format!(
+                "modifier cannot be used in blacklist rules: {flag}"
+            ));
         }
         if on {
             self.enabled |= flag;
@@ -259,7 +287,10 @@ impl NetworkSpec {
         (self.permits == 0 || self.denies == 0)
             && self.disabled == 0
             && self.enabled & !(IMPORTANT | BADFILTER) == 0
-            && self.limits.as_deref().is_none_or(|limits| limits.domains.is_empty())
+            && self
+                .limits
+                .as_deref()
+                .is_none_or(|limits| limits.domains.is_empty())
     }
 
     pub(crate) fn specs(&self) -> u32 {
@@ -271,7 +302,10 @@ impl NetworkSpec {
     }
 
     pub(crate) fn compile_regexp(&self) -> Option<Regex> {
-        compile_regexp(&self.pattern[1..self.pattern.len() - 1], self.enabled & MATCH_CASE != 0)
+        compile_regexp(
+            &self.pattern[1..self.pattern.len() - 1],
+            self.enabled & MATCH_CASE != 0,
+        )
     }
 
     pub(crate) fn matches(
@@ -284,7 +318,10 @@ impl NetworkSpec {
             || (self.permits != 0 && self.permits & DOCUMENT == 0)
             || self.denies & DOCUMENT != 0
             || !pattern::contains(url.bytes(), &self.shortcut)
-            || self.limits.as_deref().is_some_and(|limits| !limits.matches(request))
+            || self
+                .limits
+                .as_deref()
+                .is_some_and(|limits| !limits.matches(request))
         {
             return false;
         }
@@ -307,7 +344,10 @@ struct Restrictions<T> {
 
 impl<T> Default for Restrictions<T> {
     fn default() -> Self {
-        Self { allow: Vec::new(), deny: Vec::new() }
+        Self {
+            allow: Vec::new(),
+            deny: Vec::new(),
+        }
     }
 }
 
@@ -368,7 +408,10 @@ impl Limits {
         self.domains.allows(|dom| domain_matches(b"", dom))
             && (self.deny_allow.is_empty()
                 || (!netutil::is_valid_ip_string(r.hostname)
-                    && !self.deny_allow.iter().any(|d| domain_matches(r.hostname, d))))
+                    && !self
+                        .deny_allow
+                        .iter()
+                        .any(|d| domain_matches(r.hostname, d))))
             && self.rr_types.allows(|t| *t == r.rr_type)
             && self.tags.allows(|t| r.client_tags.contains(&t.as_bytes()))
             && self.clients.allows(|c| c.matches(r))
@@ -470,7 +513,9 @@ fn split_escaped(input: &[u8], sep: u8) -> Vec<Cow<'_, [u8]>> {
 }
 
 fn restricted(value: &[u8]) -> (bool, &[u8]) {
-    value.strip_prefix(b"~").map_or((false, value), |v| (true, v))
+    value
+        .strip_prefix(b"~")
+        .map_or((false, value), |v| (true, v))
 }
 
 fn dns_types(value: &[u8]) -> Result<Restrictions<u16>, String> {
@@ -483,8 +528,9 @@ fn dns_types(value: &[u8]) -> Result<Restrictions<u16>, String> {
             return Err(format!("parsing dns type: at index {i}: empty value"));
         }
         let (deny, part) = restricted(part);
-        let rr = rr_type(part)
-            .map_err(|err| format!("parsing dns type: at index {i}: converting string to RRType: {err}"))?;
+        let rr = rr_type(part).map_err(|err| {
+            format!("parsing dns type: at index {i}: converting string to RRType: {err}")
+        })?;
         restrictions.push(deny, rr);
     }
     Ok(restrictions)
@@ -498,7 +544,10 @@ fn domains(value: &[u8]) -> Result<Restrictions<ByteString>, String> {
     for part in value.split(|&b| b == b'|') {
         let (deny, part) = restricted(part);
         if !valid_domain(part) && !part.ends_with(b".*") {
-            return Err(format!("invalid domain specified: {}", agh_base::bytestring::lossy(value)));
+            return Err(format!(
+                "invalid domain specified: {}",
+                agh_base::bytestring::lossy(value)
+            ));
         }
         restrictions.push(deny, ByteString::from(part));
     }
@@ -525,19 +574,29 @@ fn valid_label(label: &[u8]) -> bool {
         && (!label.starts_with(b"xn--") || label.len() >= 8)
         && label.first() != Some(&b'-')
         && label.last() != Some(&b'-')
-        && label.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        && label
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
 }
 
 fn domain_matches(domain: &[u8], rule: &[u8]) -> bool {
     if rule == domain || is_subdomain(domain, rule) {
         return true;
     }
-    let Some(prefix) = rule.strip_suffix(b"*").filter(|prefix| prefix.ends_with(b".")) else {
+    let Some(prefix) = rule
+        .strip_suffix(b"*")
+        .filter(|prefix| prefix.ends_with(b"."))
+    else {
         return false;
     };
     let has_label = domain.starts_with(prefix)
-        || (domain.windows(prefix.len()).position(|w| w == prefix).is_some_and(|i| i > 0)
-            && domain.windows(prefix.len() + 1).position(|w| w[0] == b'.' && &w[1..] == prefix)
+        || (domain
+            .windows(prefix.len())
+            .position(|w| w == prefix)
+            .is_some_and(|i| i > 0)
+            && domain
+                .windows(prefix.len() + 1)
+                .position(|w| w[0] == b'.' && &w[1..] == prefix)
                 .is_some_and(|i| i > 0));
     if !has_label {
         return false;
@@ -555,7 +614,10 @@ fn tags(value: &[u8]) -> Result<Restrictions<ByteString>, String> {
     let mut restrictions = Restrictions::default();
     for part in value.split(|&b| b == b'|') {
         let (deny, part) = restricted(part);
-        if !part.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_') {
+        if !part
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+        {
             return Err(format!("invalid ctag specified: {}", quote(value)));
         }
         restrictions.push(deny, ByteString::from(part));
@@ -584,10 +646,14 @@ fn clients(value: &[u8]) -> Result<Restrictions<Client>, String> {
         return Err("empty value".into());
     }
 
-    let mut restrictions = Restrictions { allow: Vec::new(), deny: Vec::new() };
+    let mut restrictions = Restrictions {
+        allow: Vec::new(),
+        deny: Vec::new(),
+    };
     for part in split_escaped(value, b'|') {
         let (deny, name) = restricted(&part);
-        let quoted = name.len() >= 2 && matches!(name[0], b'\'' | b'"') && name[0] == name[name.len() - 1];
+        let quoted =
+            name.len() >= 2 && matches!(name[0], b'\'' | b'"') && name[0] == name[name.len() - 1];
         let name = if quoted {
             let quote = name[0];
             let name = replace_pair(&name[1..name.len() - 1], b',', b',');
@@ -596,7 +662,10 @@ fn clients(value: &[u8]) -> Result<Restrictions<Client>, String> {
             replace_pair(name, b',', b',')
         };
         if name.is_empty() {
-            return Err(format!("invalid $client value: invalid value {}", quote(&part)));
+            return Err(format!(
+                "invalid $client value: invalid value {}",
+                quote(&part)
+            ));
         }
         let client = if let Some(ip) = Addr::try_parse(&name) {
             let bits = ip.bit_len();
@@ -610,7 +679,9 @@ fn clients(value: &[u8]) -> Result<Restrictions<Client>, String> {
     }
     let cmp = |a: &Client, b: &Client| match (a, b) {
         (Client::Id(a), Client::Id(b)) => a.cmp(b),
-        (Client::Network(a), Client::Network(b)) => a.bits().cmp(&b.bits()).then(a.addr().cmp(&b.addr())),
+        (Client::Network(a), Client::Network(b)) => {
+            a.bits().cmp(&b.bits()).then(a.addr().cmp(&b.addr()))
+        }
         (Client::Id(_), Client::Network(_)) => std::cmp::Ordering::Less,
         (Client::Network(_), Client::Id(_)) => std::cmp::Ordering::Greater,
     };

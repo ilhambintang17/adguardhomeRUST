@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/netip"
@@ -198,6 +199,20 @@ func (i input) run() (res any, err error) {
 }
 
 func main() {
+	count := flag.Int("bench-rules", 0, "measure indexing and matching count synthetic rules")
+	unicodeProperties := flag.Bool("go-unicode-properties", false, "print normalized Go regexp property names")
+	flag.Parse()
+	if *unicodeProperties {
+		printProperties()
+
+		return
+	}
+	if *count > 0 {
+		benchRules(*count)
+
+		return
+	}
+
 	dec := json.NewDecoder(bufio.NewReader(os.Stdin))
 	enc := json.NewEncoder(os.Stdout)
 	for {
