@@ -2,7 +2,7 @@
 
 Dibuat oleh `rust/tools/features.py`. Jangan diedit tangan: tandai baris di `rust/features.done`.
 
-**0 dari 447 baris selesai.**
+**3 dari 447 baris selesai.**
 
 
 ## Route HTTP (0/73)
@@ -466,21 +466,21 @@ Dibuat oleh `rust/tools/features.py`. Jangan diedit tangan: tandai baris di `rus
 | `dns:ipset` | ipset Linux | - | belum |
 | `dns:etc-hosts` | berkas hosts | - | belum |
 
-## Format file (0/9)
+## Format file (2/9)
 
 | Id | Keterangan | Kasus uji | Status |
 |---|---|---|---|
 | `file:AdGuardHome.yaml` | config skema 35, dibaca dan ditulis | - | belum |
-| `file:stats.db` | bbolt + gob | - | belum |
+| `file:stats.db` | bbolt + gob | cargo test -p agh-bbolt --test gob real_stats_db -- --ignored --nocapture PASS (1 passed; Go-written stats.db; 5 units on four page sizes) | selesai |
 | `file:sessions.db` | bbolt | - | belum |
 | `file:querylog.json` | JSON per baris, rotasi `.1` | - | belum |
 | `file:filters` | `data/filters/<id>.txt` | - | belum |
 | `file:leases.json` | lease DHCP | - | belum |
 | `file:dnscrypt.yaml` | config resolver DNSCrypt | - | belum |
-| `file:pidfile` | berkas PID | - | belum |
+| `file:pidfile` | berkas PID | agh-sys/tests/oracle.rs::same_as_go pidfile cases; included in adapted cargo test --workspace PASS (197 passed, 0 failed, 0 ignored) | selesai |
 | `file:logfile` | log dan syslog | - | belum |
 
-## Aplikasi (0/12)
+## Aplikasi (1/12)
 
 | Id | Keterangan | Kasus uji | Status |
 |---|---|---|---|
@@ -493,7 +493,7 @@ Dibuat oleh `rust/tools/features.py`. Jangan diedit tangan: tandai baris di `rus
 | `app:sighup` | SIGHUP memuat ulang | - | belum |
 | `app:sigterm` | berhenti bersih | - | belum |
 | `app:service` | kontrol service | - | belum |
-| `app:permcheck` | izin berkas | - | belum |
+| `app:permcheck` | izin berkas | agh-sys/tests/oracle.rs::same_as_go perm case; included in adapted cargo test --workspace PASS (197 passed, 0 failed, 0 ignored) | selesai |
 | `app:pprof` | pprof | - | belum |
 | `app:e2e` | tes Playwright client_v2 | - | belum |
 

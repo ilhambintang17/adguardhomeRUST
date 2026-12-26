@@ -1,0 +1,3 @@
+app:permcheck agh-sys/tests/oracle.rs::same_as_go perm case; included in adapted cargo test --workspace PASS (197 passed, 0 failed, 0 ignored)
+file:pidfile agh-sys/tests/oracle.rs::same_as_go pidfile cases; included in adapted cargo test --workspace PASS (197 passed, 0 failed, 0 ignored)
+file:stats.db cargo test -p agh-bbolt --test gob real_stats_db -- --ignored --nocapture PASS (1 passed; Go-written stats.db; 5 units on four page sizes)
