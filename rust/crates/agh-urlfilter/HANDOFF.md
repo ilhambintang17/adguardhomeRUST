@@ -26,15 +26,17 @@ sebagai byte dan mengembalikan referensi ke aturan dari satu snapshot.
 
 ## Belum selesai
 
-Penulis melaporkan 1.555 kasus tetap cocok. Input acak singkat masih menemukan
-perbedaan sintaks regex Go/Rust. Saat stop, tes `oracle` belum menghasilkan
-laporan akhir. Jalankan `cargo test -p agh-urlfilter --test oracle -- --nocapture`,
-selesaikan perbedaan, lalu ulang dengan `AGH_FUZZ_SECS=600`.
-Bandingkan memori per aturan dan waktu dengan pembanding
-`rust/oracle/urlfilter/bench.go` serta `examples/measure.rs` ketika build dan
-fuzz lain berhenti. fmt, clippy, workspace, aarch64 dan review masih diperlukan.
-API kosmetik, engine iklan web dan cara penyimpanan indeks web berada di luar
-port DNS. Audit padanan setiap tes Go masih diperlukan.
+Diperbarui saat pengguna meminta stop (2026-12-27 WIB). Perubahan di `src/regexp.rs`, `src/rule.rs`, dan `tests/oracle.rs` mencakup perbaikan sintaks regex/Unicode, hosts/$badfilter, dan penambahan kasus tetap menjadi 5.747 input.
+Verifikasi terakhir pada snapshot WIP ini:
+- `AGH_FUZZ_SECS=2 cargo test -p agh-urlfilter --all-targets`: `tests/matches.rs` lolos 3 tes; `tests/oracle.rs` (`differential_urlfilter`) lolos dengan `5747 fixed inputs, 0 differences` dan `13056 generated inputs, 0 differences, seed 1` (2.92s) — sebelumnya `22848 generated inputs, 0 differences` dalam 4.00s pada `AGH_FUZZ_SECS=4`.
+
+Langkah berikutnya sebelum merge:
+1. Selesaikan audit padanan tes `github.com/AdguardTeam/urlfilter@v0.23.4` (`rules/match_test.go`, `dnsengine_test.go`, dsb.) dan pastikan tidak ada kasus yang terlewat.
+2. Jalankan fuzz penuh `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-urlfilter --test oracle -- --nocapture`.
+3. Saat tidak ada build/fuzz lain yang berjalan, ukur waktu dan memori per aturan membandingkan `rust/oracle/urlfilter/bench.go` vs `examples/measure.rs`.
+4. Jalankan `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, dan `cargo check --workspace --target aarch64-unknown-linux-gnu`.
+5. Kirim ke agen `rust-reviewer` independen (bukan penulis).
+Catatan: API kosmetik, engine iklan web, dan cara penyimpanan indeks web berada di luar port DNS.
 
 ## Perilaku Go yang perlu dicatat
 

@@ -399,6 +399,26 @@ fn fixed() -> Vec<Input> {
         "foo.example.kawasaki.jp",
         "example.com.br",
         "K.example.org",
+        "example.com",
+        "sub.example.com",
+        "example.co.uk",
+        "sub.example.co.uk",
+        "example.blogspot.com",
+        "example.kawasaki.jp",
+        "city.kawasaki.jp",
+        "example.city.kawasaki.jp",
+        "example.ck",
+        "www.ck",
+        "example.local",
+        "example.com.",
+        ".example.com",
+        "EXAMPLE.com",
+        "1:2:3:4:5:6:7:1.2.3.4",
+        "a\nb",
+        "\na",
+        "aaaaaa.aaaaaa",
+        "example",
+        "example.org",
     ];
     let mut cases: Vec<_> = [
         "||example.org^",
@@ -470,6 +490,35 @@ fn fixed() -> Vec<Input> {
         "||example.org^$dnsrewrite=NOERROR;TXT",
         "||example.org^$dnsrewrite=BADCOOKIE;..;ignored",
         "||example.org^$dnsrewrite=NOERROR;HTTPS;3 . a=b=c",
+        "||example.org^$dnsrewrite=NOERROR;A;::ffff:127.0.0.1",
+        "||example.org^$dnsrewrite=NOERROR;AAAA;::ffff:127.0.0.1",
+        "||example.org^$dnsrewrite=NOERROR;SRV;10 20 80 target extra",
+        "||example.org^$dnsrewrite=NOERROR;HTTPS;1 . a=b a=c",
+        "||example.org^$dnsrewrite=NOERROR;SVCB;1 . key=",
+        "||example.org^$dnsrewrite=NOERROR;SVCB;1 . =val",
+        "||example.org^$dnsrewrite=NOERROR;SVCB;1 . ",
+        "||example.org^$dnsrewrite=NOERROR;PTR;.",
+        "||example.org^$dnsrewrite=NOERROR;TXT;a;b",
+        "||example.org^$dnsrewrite=::ffff:127.0.0.1",
+        "*$denyallow=.*",
+        "||*example.org^",
+        "|||example.org",
+        "|||",
+        "||a||",
+        "a||b",
+        "|http://example.org",
+        "///*",
+        "a/*",
+        "||/*",
+        "/example.org/.",
+        "/.*/",
+        "**$client=127.0.0.1",
+        "|*$client=127.0.0.1",
+        "||*$client=127.0.0.1",
+        "|*a$client=127.0.0.1",
+        "||k^",
+        "||example.org^$client='a\\\\,b'",
+        "||example.org^$script,~image",
     ]
     .into_iter()
     .map(|rule| Input::rule(rule, &hosts))
@@ -541,6 +590,13 @@ fn fixed() -> Vec<Input> {
         "||example.org^$dnstype=A\n||example.org^$ctag=browser|~none\n||example.org^$client=127.0.0.0/24|example-client\n||example.org^$respgeo=us|AS123",
         " ||a^ \n||b^\n||foo.bar^\n\t\u{a0} ||example.org^ \u{a0}\r\n",
         "||example.org^$respgeo=--\n||example.org^$respgeo=AS--\n||example.org^$respgeo=~US",
+        "127.0.0.1 example.com # comment ##phishing\n0.0.0.0 sub.example.com  ## phishing\n127.0.0.1\texample.org\t##phishing\n||example.org^$dnsrewrite=NOERROR;TXT;#foo##bar\n||example.org^$dnsrewrite=NOERROR;TXT; $$\n||example.org^$dnsrewrite=NOERROR;TXT;$$\n||example.org^ ##bar\n||example.org^##bar\n||example.org^$$bar\nfoo#bar$$baz",
+        "127.0.0.1 # comment\n127.0.0.1 example.org#comment\nexample.org#comment\n::ffff:192.0.2.1 example.org\nfe80::1%eth0 example.org\n127.0.0.1 example.org example.org\nexample.com\nEXAMPLE.COM",
+        "||example.org^\n||example.org^\n||a^\n||a^\n||example.org^$script\n||example.org^$~script\n||example.org^$script,~image\n||example.org^$~extension",
+        "||aaaaaa^$dnsrewrite=NOERROR;MX;10 mx.example.org\n@@||aaaaaa^$dnsrewrite=NOERROR;MX;10 mx.example.org",
+        "||example.org^\n||example.org^$badfilter\n||example.org^$dnstype=A,badfilter\n@@||example.org^$dnsrewrite=127.0.0.1",
+        "*$denyallow=example.*",
+        "||example.org^$client=127.0.0.1|127.0.0.0/24|::1|fe80::/10|0.0.0.0|::",
     ] {
         let mut queries: Vec<_> = hosts.iter().map(|h| Query::new(*h)).collect();
         queries.extend([
@@ -640,16 +696,102 @@ fn fixed() -> Vec<Input> {
         r"[a-\d]",
         r"a-",
         r"\e",
+        r"(?i)[[:lower:]]",
+        r"(?i)[[:upper:]]",
+        r"(?i)[[:alpha:]]",
+        r"(?i)[[:^lower:]]",
+        r"(?i)[[:^upper:]]",
+        r"(?i)[[:^word:]]",
+        r"(?i)[[:^ascii:]]",
+        r"(?i)[^A-Z]",
+        r"(?i)\P{ASCII}",
+        r"(?i)[^\p{ASCII}]",
+        r"(?i)\p{Ll}",
+        r"(?i)\P{Ll}",
+        r"(?i)\p{Lu}",
+        r"(?i)\P{Lu}",
+        r"(?i)\p{Greek}",
+        r"(?i)\P{Greek}",
+        r"(?i)[^\w]",
+        r"[!-[:digit:]]",
+        r"[!-[:digit:]]]",
+        r"[[:alpha:-z]",
+        r"[[:alpha:]",
+        r"[[a]",
+        r"[]]",
+        r"[^]]",
+        r"[-]",
+        r"[a--]",
+        r"[a-b-c]",
+        r"(?<foo>bar)",
+        r"(?i-m-s)a",
+        r"(?i--m)a",
+        r"(?-i)A",
+        r"(?i)(?-i)A",
+        r"(?i)a(?-i)B|c",
+        r"(?U)a*",
+        r"(?U)a*?",
+        r"a(?i)*",
+        r"a*\Q\E*",
+        r"a\Q\E*",
+        r"^*",
+        r"\A*",
+        r"\b*",
+        r"\Qfoo",
+        r"\Qab\E*",
+        r"[\Q-\E]",
+        r"\777",
+        r"\400",
+        r"\077",
+        r"\08",
+        r"\x{0000000000000041}",
+        r"[^\x{d800}]",
+        r"\ ",
+        r"a{002}",
+        r"a{00,2}",
+        r"a{1,02}",
+        r"(a{40}){0}",
+        r"((a{40}){0}){40}",
+        r"((a{40})*){40}",
+        r"(a{40}|b{40}){25}",
+        r"(a{40}|b{40}){26}",
+        r"(a{3}){333}",
+        r"(a{3}){334}",
+        r"(a{2}){500}",
+        r"((a{40}){1}){40}",
+        r"(a{2}b{2}){300}",
+        r"(?i)a|b",
+        r"(?i)a(?-i)B|C",
+        r"a(?i)b|c",
+        r"((?i)a|b)|c",
+        r"a*(?i)*",
+        r"(?i)a(?-i){2}b",
     ] {
         for target in [
             "a", "A", "[", "ᾠ", "α", "S4", "K", "ſ", "7", "９", "\n", "x\n", "abc", "x{", "a{,5}",
             "&", "~", "\t", "\x0b", "-", "\0", "�",
+            "!", ":", "]", "!]", "bar", "aaa", "abb", "foo", " ", "aa", "ǿ", "Ā", "C", "Α", "b", "B", "c", "AAb", "aaB",
         ] {
             cases.push(Input::regexp(text, target));
         }
     }
+    cases.push(Input::regexp(r"(a{40}|b{40}){25}", "a".repeat(40)));
+    cases.push(Input::regexp(r"(a{3}){333}", "a".repeat(999)));
+    cases.push(Input::regexp(r"(a{2}){500}", "a".repeat(1000)));
     cases.push(Input::regexp(r"^..$", vec![0xe2, 0x82]));
     cases.push(Input::rule(b"@@/\xfe[a-b]./".to_vec(), &hosts));
+    cases.push(Input::Rule {
+        text: b"||\xfe^".to_vec(),
+        queries: vec![Query::new(b"\xfe".to_vec()), Query::new("\u{fffd}")],
+    });
+    cases.push(Input::Rule {
+        text: b"||a\xfe^".to_vec(),
+        queries: vec![Query::new(b"a\xff".to_vec()), Query::new("a\u{fffd}")],
+    });
+    cases.push(Input::Match {
+        lists: vec![(1, b"||a\xfe^".to_vec()), (2, b"@@/\xfe[a-b]./".to_vec())],
+        queries: vec![Query::new(b"\xfeab".to_vec()), Query::new(b"\xffab".to_vec())],
+    });
     cases
 }
 
@@ -707,6 +849,21 @@ impl Rng {
     }
 
     fn dns_rule(&mut self) -> Vec<u8> {
+        if self.next() % 5 == 0 {
+            return (*self.pick(&[
+                b"127.0.0.1 example.org sub.example.org # comment ##ad".as_slice(),
+                b"0.0.0.0 example.org\t##ad",
+                b"::1 example.org#nospace",
+                b":: example.org  # ##phishing",
+                b"192.0.2.1 localhost a.test # tail",
+                b"example.org##.ad",
+                b"! comment line",
+                b"# hosts comment line",
+                b"||example.org^$dnsrewrite=NOERROR;TXT;#foo##bar",
+                b"||example.org^$dnsrewrite=NOERROR;TXT;$$",
+            ]))
+            .to_vec();
+        }
         let mut rule = Vec::new();
         if self.coin() {
             rule.extend(b"@@");
@@ -721,28 +878,46 @@ impl Rng {
             b"||exam*org^",
             b"/example\\.org/",
             b"/example.*/",
+            b"/example.*/i",
+            b"/(?i)EXAMPLE/",
             b"test",
             b"::1 example.org",
             b"a||bc",
             b"/[a-b]./",
             b"x--y",
             b"example.org",
+            b"||example.*^",
+            b"||aaaaa.org^",
+            b"||example.org.org^",
+            b"||sub.example.co.uk^",
         ]));
         let opts = [
             b"dnstype=A|AAAA".as_slice(),
             b"dnstype=A|~MX",
+            b"dnstype=~A|HTTPS",
             b"important",
             b"badfilter",
             b"mp4",
             b"empty",
             b"ctag=test|~none",
+            b"ctag=~device_pc|test",
             b"client=127.0.0.1|test",
+            b"client=192.0.2.0/24|~127.0.0.1|'Test'",
             b"respgeo=AS100|~US",
+            b"respgeo=AS0|US|uk",
             b"denyallow=example.*|test.com",
+            b"denyallow=example.*|sub.example.*",
             b"domain=~bad.example",
             b"respgeo=--|AS--",
             b"dnsrewrite=NOERROR;TXT;test",
             b"dnsrewrite=127.0.0.1",
+            b"dnsrewrite=::1",
+            b"dnsrewrite=NXDOMAIN",
+            b"dnsrewrite=REFUSED",
+            b"dnsrewrite=NOERROR;MX;10 mail.example.org.",
+            b"dnsrewrite=NOERROR;SRV;1 2 443 srv.example.org.",
+            b"dnsrewrite=NOERROR;HTTPS;1 . alpn=h2",
+            b"dnsrewrite=NOERROR;CNAME;target.example.org.",
             b"dnsrewrite",
             b"dnsrewrite=NOERROR;PTR;example.org.",
             b"match-case",
@@ -770,26 +945,33 @@ impl Rng {
         let mut q = Query::new(*self.pick(&[
             "example.org",
             "EXAMPLE.org",
+            "Sub.Example.ORG",
+            "sub.example.org",
             "test",
             "test.com",
+            "test.co.uk",
             "example.co.uk",
+            "sub.example.co.uk",
             "example.org.org",
+            "example.org.uk",
             "example.blogspot.com",
+            "sub.example.blogspot.com",
+            "aaaaa.org",
             "127.0.0.1",
             "a",
             "A",
             "à.example.org",
             "K",
         ]));
-        q.rrtype = *self.pick(&[0, 1, 16, 28, 255]);
-        q.ip = (*self.pick(&["", "127.0.0.1", "::1", "192.0.2.7"])).into();
+        q.rrtype = *self.pick(&[0, 1, 2, 5, 12, 15, 16, 28, 33, 64, 65, 255]);
+        q.ip = (*self.pick(&["", "127.0.0.1", "::1", "192.0.2.7", "10.0.0.1", "fe80::1"])).into();
         q.country = (*self.pick(&["", "us", "US", "uk"])).into();
         q.asn = *self.pick(&[0, 1, 100, u32::MAX]);
         if self.coin() {
-            q.tags.push("test".into());
+            q.tags.push((*self.pick(&["test", "device_pc"])).into());
         }
         if self.coin() {
-            q.clients.push("test".into());
+            q.clients.push((*self.pick(&["test", "Test", "127.0.0.1"])).into());
         }
         if self.next() % 11 == 0 {
             self.mutate(&mut q.host, b"a\xff\xfe.");
@@ -812,17 +994,22 @@ impl Rng {
                 }
             }
             1 => {
-                let mut list = Vec::new();
-                for _ in 0..1 + self.next() % 7 {
-                    let mut text = self.dns_rule();
-                    if self.coin() {
-                        self.mutate(&mut text, ALPHABET);
+                let list_count = 1 + (self.next() as usize % 3);
+                let mut lists = Vec::with_capacity(list_count);
+                for id in 1..=list_count as u32 {
+                    let mut list = Vec::new();
+                    for _ in 0..1 + self.next() % 8 {
+                        let mut text = self.dns_rule();
+                        if self.coin() {
+                            self.mutate(&mut text, ALPHABET);
+                        }
+                        list.extend_from_slice(&text);
+                        list.push(b'\n');
                     }
-                    list.extend_from_slice(&text);
-                    list.push(b'\n');
+                    lists.push((id, list));
                 }
                 Input::Match {
-                    lists: vec![(1, list)],
+                    lists,
                     queries: (0..4).map(|_| self.query()).collect(),
                 }
             }
@@ -830,41 +1017,81 @@ impl Rng {
                 let mut text = self
                     .pick(&[
                         b"(?i)[a-z]".as_slice(),
+                        b"(?-i)a|B",
+                        b"(?i)a(?-i)B|C",
+                        b"(?im-s:.*?)",
+                        b"(?m:a(?i)b|c)",
                         b"^a.*b$",
                         b"[^a-w]+",
                         br"\Q.a\E",
+                        br"\Q[a\E.*",
+                        br"a*\Q\E*",
+                        b"a(?i)*",
+                        b"a*(?i)?",
                         br"\p{Letter}",
+                        br"\P{Latin}",
+                        br"\p{Greek}",
                         b"a{,7}",
                         b"a{8,900}",
+                        b"a{1,2}?",
                         b"(.?)",
                         b"^(.+)$",
                         b"([[:word:]]+)",
+                        b"[[:^xdigit:]]",
+                        b"[!-[:digit:]]",
                         b"(?s)^..$",
-                        br"\w+",
+                        br"[\w\d\s-.]",
                         b"[az-]",
                         b"[a&&b]",
                         br"\x{D800}",
-                        br"[\w-.]",
+                        br"\x7f",
+                        br"\777",
+                        br"\x{10ffff}",
                         br"\p{^Greek}",
                         b"a{002}",
                         b"(?:ab){1,5}",
+                        b"(?P<n>a)(?P<n>b)",
+                        b"((a{40}){0}){40}",
+                        b"((a{2}){3}){4}",
                     ])
                     .to_vec();
+                if self.coin() {
+                    let second = *self.pick(&[
+                        b"a".as_slice(),
+                        b"|c",
+                        b"*",
+                        b"?",
+                        b"{1,2}",
+                        b"(?i)",
+                        b"(?-i)",
+                        b")",
+                    ]);
+                    text.extend_from_slice(second);
+                }
                 if self.coin() {
                     self.mutate(&mut text, ALPHABET);
                 }
                 let target = self
                     .pick(&[
                         b"a".as_slice(),
+                        b"C",
+                        b"c",
                         b"a?b",
+                        b"a*a",
+                        b"[",
+                        b"[a",
                         b"\n",
+                        b"\r\n",
                         b"ab",
+                        b"AB",
                         b"AA",
                         b"missing",
                         b"abc.example",
                         "ñ".as_bytes(),
                         "K".as_bytes(),
-                        "α".as_bytes(),
+                        "αβ".as_bytes(),
+                        "\u{01ff}".as_bytes(),
+                        b"\x7f",
                         b"\xff\xfe",
                         b"",
                     ])

@@ -9,11 +9,19 @@ use crate::pattern::regexp_builder;
 /// Compiles a filter regexp. An invalid syntax is a rule that matches nothing.
 pub fn compile_regexp(source: &[u8], case_sensitive: bool) -> Option<Regex> {
     let source = std::str::from_utf8(source).ok()?;
+    let initial = Flags {
+        i: !case_sensitive,
+        m: false,
+        s: false,
+        u: false,
+    };
     let mut translator = Translator {
         rest: source,
         out: String::with_capacity(source.len()),
+        flags: initial,
+        emitted: initial,
     };
-    translator.translate()?;
+    translator.translate(initial)?;
 
     regexp_builder(&translator.out)
         .case_insensitive(!case_sensitive)
@@ -21,9 +29,83 @@ pub fn compile_regexp(source: &[u8], case_sensitive: bool) -> Option<Regex> {
         .ok()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Flags {
+    i: bool,
+    m: bool,
+    s: bool,
+    u: bool,
+}
+
+impl Flags {
+    fn apply(mut self, flags: &str) -> Option<Self> {
+        if flags.ends_with('-') {
+            return None;
+        }
+        let (on, off) = flags.split_once('-').unwrap_or((flags, ""));
+        for (part, value) in [(on, true), (off, false)] {
+            for flag in part.chars() {
+                match flag {
+                    'i' => self.i = value,
+                    'm' => self.m = value,
+                    's' => self.s = value,
+                    'U' => self.u = value,
+                    _ => return None,
+                }
+            }
+        }
+        Some(self)
+    }
+
+    fn write_delta(self, from: Self, out: &mut String) {
+        let pairs = [
+            ('i', from.i, self.i),
+            ('m', from.m, self.m),
+            ('s', from.s, self.s),
+            ('U', from.u, self.u),
+        ];
+        if pairs.iter().all(|&(_, a, b)| a == b) {
+            return;
+        }
+        out.push_str("(?");
+        for &(ch, a, b) in &pairs {
+            if !a && b {
+                out.push(ch);
+            }
+        }
+        if pairs.iter().any(|&(_, a, b)| a && !b) {
+            out.push('-');
+            for &(ch, a, b) in &pairs {
+                if a && !b {
+                    out.push(ch);
+                }
+            }
+        }
+        out.push(')');
+    }
+}
+
+struct GroupState {
+    out_start: usize,
+    saved_flags: Flags,
+    entry_flags: Flags,
+    earlier: usize,
+}
+
+enum GroupKind {
+    Open {
+        out_start: usize,
+        saved_flags: Flags,
+        entry_flags: Flags,
+    },
+    InlineFlags,
+}
+
 struct Translator<'a> {
     rest: &'a str,
     out: String,
+    flags: Flags,
+    emitted: Flags,
 }
 
 enum ClassAtom {
@@ -32,43 +114,115 @@ enum ClassAtom {
 }
 
 impl Translator<'_> {
-    fn translate(&mut self) -> Option<()> {
+    fn translate(&mut self, initial: Flags) -> Option<()> {
         let mut quantified = false;
         let mut may_lazy = false;
-        let mut outer = Vec::new();
+        let mut atom_quantified = false;
+        let mut atom_start: Option<usize> = None;
+        let mut outer: Vec<GroupState> = Vec::new();
         let mut earlier = 1_usize;
         let mut current = 1_usize;
         while let Some(ch) = self.next() {
             match ch {
-                '\\' => self.escape_outside()?,
-                '[' => self.class()?,
-                '(' => {
-                    if self.group()? {
-                        outer.push(earlier.max(current));
-                        earlier = 1;
-                        current = 1;
+                '\\' => {
+                    if self.rest.starts_with('Q') {
+                        self.rest = &self.rest[1..];
+                        let (literal, rest) = self.rest.split_once(r"\E").unwrap_or((self.rest, ""));
+                        self.rest = rest;
                         quantified = false;
+                        may_lazy = false;
+                        if !literal.is_empty() {
+                            self.flush_flags();
+                            for lit_ch in literal.chars() {
+                                atom_start = Some(self.out.len());
+                                atom_quantified = false;
+                                self.push_escaped_char(lit_ch);
+                                earlier = earlier.max(current);
+                                current = 1;
+                            }
+                        }
+                        continue;
+                    }
+                    self.flush_flags();
+                    atom_start = Some(self.out.len());
+                    atom_quantified = false;
+                    self.escape_outside()?;
+                }
+                '[' => {
+                    self.flush_flags();
+                    atom_start = Some(self.out.len());
+                    atom_quantified = false;
+                    self.class()?;
+                }
+                '(' => {
+                    match self.group()? {
+                        GroupKind::Open {
+                            out_start,
+                            saved_flags,
+                            entry_flags,
+                        } => {
+                            outer.push(GroupState {
+                                out_start,
+                                saved_flags,
+                                entry_flags,
+                                earlier: earlier.max(current),
+                            });
+                            earlier = 1;
+                            current = 1;
+                            quantified = false;
+                            may_lazy = false;
+                            atom_quantified = false;
+                            atom_start = None;
+                        }
+                        GroupKind::InlineFlags => {
+                            quantified = false;
+                            may_lazy = false;
+                        }
                     }
                     continue;
                 }
                 ')' => {
                     self.out.push(')');
+                    let state = outer.pop()?;
                     current = current.max(earlier);
-                    earlier = outer.pop()?;
+                    earlier = state.earlier;
+                    self.flags = state.saved_flags;
+                    self.emitted = state.saved_flags;
                     quantified = false;
+                    may_lazy = false;
+                    atom_quantified = false;
+                    atom_start = Some(state.out_start);
+                    continue;
+                }
+                '|' => {
+                    self.out.push('|');
+                    self.emitted = outer.last().map_or(initial, |s| s.entry_flags);
+                    earlier = earlier.max(current);
+                    current = 1;
+                    quantified = false;
+                    may_lazy = false;
+                    atom_quantified = false;
+                    atom_start = None;
                     continue;
                 }
                 '*' | '+' | '?' => {
+                    let start = atom_start?;
                     if quantified && (ch != '?' || !may_lazy) {
                         return None;
                     }
+                    if !quantified && atom_quantified {
+                        self.out.insert_str(start, "(?:");
+                        self.out.push(')');
+                    }
                     may_lazy = !quantified;
                     quantified = true;
+                    atom_quantified = true;
                     self.out.push(ch);
                     continue;
                 }
                 '{' => {
                     if let Some(rep) = count(self.rest)? {
+                        let start = atom_start?;
                         if quantified {
                             return None;
                         }
@@ -76,16 +230,27 @@ impl Translator<'_> {
                         if current > 1000 {
                             return None;
                         }
+                        if atom_quantified {
+                            self.out.insert_str(start, "(?:");
+                            self.out.push(')');
+                        }
                         self.out.push('{');
                         self.out.push_str(rep.spelling);
                         self.rest = rep.tail;
                         quantified = true;
                         may_lazy = true;
+                        atom_quantified = true;
                         continue;
                     }
+                    self.flush_flags();
+                    atom_start = Some(self.out.len());
+                    atom_quantified = false;
                     self.out.push_str(r"\{");
                 }
                 _ => {
+                    self.flush_flags();
+                    atom_start = Some(self.out.len());
+                    atom_quantified = false;
                     if ch == '}' {
                         self.out.push('\\');
                     }
@@ -94,11 +259,31 @@ impl Translator<'_> {
             }
 
             quantified = false;
+            may_lazy = false;
             earlier = earlier.max(current);
             current = 1;
         }
 
         outer.is_empty().then_some(())
+    }
+
+    fn flush_flags(&mut self) {
+        if self.flags != self.emitted {
+            self.flags.write_delta(self.emitted, &mut self.out);
+            self.emitted = self.flags;
+        }
+    }
+
+    fn push_escaped_char(&mut self, ch: char) {
+        let mut buf = [0; 4];
+        let s = ch.encode_utf8(&mut buf);
+        if matches!(
+            ch,
+            '\\' | '.' | '+' | '*' | '?' | '(' | ')' | '|' | '[' | ']' | '{' | '}' | '^' | '$'
+        ) {
+            self.out.push('\\');
+        }
+        self.out.push_str(s);
     }
 
     fn next(&mut self) -> Option<char> {
@@ -108,10 +293,16 @@ impl Translator<'_> {
         Some(next)
     }
 
-    fn group(&mut self) -> Option<bool> {
-        self.out.push('(');
+    fn group(&mut self) -> Option<GroupKind> {
         let Some(rest) = self.rest.strip_prefix('?') else {
-            return Some(true);
+            self.flush_flags();
+            let out_start = self.out.len();
+            self.out.push('(');
+            return Some(GroupKind::Open {
+                out_start,
+                saved_flags: self.flags,
+                entry_flags: self.flags,
+            });
         };
         self.rest = rest;
         if let Some(name) = rest.strip_prefix("P<").or_else(|| rest.strip_prefix('<')) {
@@ -122,46 +313,42 @@ impl Translator<'_> {
             self.rest = rest;
 
             // Captures are discarded and Go permits duplicate capture names.
-            self.out.push_str("?:");
-            return Some(true);
+            self.flush_flags();
+            let out_start = self.out.len();
+            self.out.push_str("(?:");
+            return Some(GroupKind::Open {
+                out_start,
+                saved_flags: self.flags,
+                entry_flags: self.flags,
+            });
         }
 
         let close = rest.find([':', ')'])?;
         let (flags, tail) = rest.split_at(close);
-        if flags.is_empty() && tail.starts_with(')') {
-            self.out.pop();
-            self.rest = &tail[1..];
-            return Some(false);
-        }
-        let (on, off) = flags.split_once('-').unwrap_or((flags, ""));
-        let mut seen = [false; 4];
-        if flags.ends_with('-') {
-            return None;
-        }
-        for (part, negated) in [(on, false), (off, true)] {
-            for flag in part.chars() {
-                let i = "imsU".find(flag)?;
-                seen[i] = !negated;
-            }
-        }
-        self.out.push('?');
-        for (i, flag) in "imsU".chars().enumerate() {
-            if seen[i] {
-                self.out.push(flag);
-            }
-        }
-        if !off.is_empty() {
-            self.out.push('-');
-            for flag in "imsU".chars() {
-                if off.contains(flag) {
-                    self.out.push(flag);
-                }
-            }
-        }
+        let new_flags = self.flags.apply(flags)?;
         self.rest = &tail[1..];
-        self.out.push(char::from(tail.as_bytes()[0]));
+        if tail.starts_with(')') {
+            self.flags = new_flags;
+            return Some(GroupKind::InlineFlags);
+        }
 
-        Some(tail.starts_with(':'))
+        self.flush_flags();
+        let out_start = self.out.len();
+        let saved_flags = self.flags;
+        if new_flags == self.emitted {
+            self.out.push_str("(?:");
+        } else {
+            new_flags.write_delta(self.emitted, &mut self.out);
+            self.out.pop();
+            self.out.push(':');
+        }
+        self.flags = new_flags;
+        self.emitted = new_flags;
+        Some(GroupKind::Open {
+            out_start,
+            saved_flags,
+            entry_flags: new_flags,
+        })
     }
 
     fn escape_outside(&mut self) -> Option<()> {
@@ -173,11 +360,6 @@ impl Translator<'_> {
             }
             'b' => self.out.push_str(r"(?-ui:\b)"),
             'B' => self.out.push_str(r"(?-ui:\B)"),
-            'Q' => {
-                let (literal, rest) = self.rest.split_once(r"\E").unwrap_or((self.rest, ""));
-                self.rest = rest;
-                self.out.push_str(&regex::escape(literal));
-            }
             _ => match self.escape_atom(ch)? {
                 ClassAtom::Rune(r) => {
                     if char::from_u32(r).is_none() {
@@ -303,9 +485,7 @@ impl Translator<'_> {
                     let range = self.rest.strip_prefix('-').filter(|s| !s.starts_with(']'));
                     if let Some(rest) = range {
                         self.rest = rest;
-                        let ClassAtom::Rune(hi) = self.class_atom()? else {
-                            return None;
-                        };
+                        let hi = self.class_range_end()?;
                         if lo > hi {
                             return None;
                         }
@@ -361,6 +541,19 @@ impl Translator<'_> {
                 }
             }
             ch => Some(ClassAtom::Rune(ch as u32)),
+        }
+    }
+
+    fn class_range_end(&mut self) -> Option<u32> {
+        match self.next()? {
+            '\\' => {
+                let ch = self.next()?;
+                match self.escape_atom(ch)? {
+                    ClassAtom::Rune(r) => Some(r),
+                    ClassAtom::Group(_) => None,
+                }
+            }
+            ch => Some(ch as u32),
         }
     }
 }

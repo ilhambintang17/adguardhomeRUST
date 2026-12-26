@@ -41,16 +41,27 @@ const BLOCK_ONLY: u32 = EMPTY | MP4 | POPUP;
 const DOCUMENT: u16 = 1;
 
 pub(crate) fn is_ignored(line: &[u8]) -> bool {
-    const COSMETIC: &[&[u8]] = &[
-        b"##", b"#@#", b"#?#", b"#@?#", b"#$#", b"#@$#", b"#$?#", b"#@$?#", b"#%#", b"#@%#", b"$$",
-        b"$@$",
+    const MARKERS: &[&[u8]] = &[
+        b"#@$?#", b"#@?#", b"#$?#", b"#@$#", b"#@%#", b"#@#", b"#?#", b"#$#", b"#%#", b"##",
+        b"$@$", b"$$",
     ];
 
-    line.is_empty()
-        || matches!(line[0], b'!' | b'#')
-        || COSMETIC
-            .iter()
-            .any(|marker| pattern::contains(line, marker))
+    if line.is_empty() || matches!(line[0], b'!' | b'#') {
+        return true;
+    }
+
+    // Match Go's findCosmeticRuleMarker: inspect only the first '#' and first '$',
+    // and treat a marker preceded by an ASCII space as a hosts comment, not cosmetic.
+    for first in [b'#', b'$'] {
+        if let Some(i) = line.iter().position(|&b| b == first)
+            && (i == 0 || line[i - 1] != b' ')
+            && MARKERS.iter().any(|marker| line[i..].starts_with(marker))
+        {
+            return true;
+        }
+    }
+
+    false
 }
 
 /// A DNS network rule parsed independently of a filter list or engine.
