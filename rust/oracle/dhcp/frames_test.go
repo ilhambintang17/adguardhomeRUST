@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -54,6 +55,37 @@ func TestDHCPv6FrameOracle(t *testing.T) {
 	dhcp, ok := pkt.Layer(layers.LayerTypeDHCPv6).(*layers.DHCPv6)
 	require.True(t, ok, "response must contain DHCPv6")
 	require.Equal(t, layers.DHCPv6MsgTypeReply, dhcp.MsgType)
+	serverMAC, err := net.ParseMAC(frameServerMAC)
+	require.NoError(t, err)
+	wantOptions := layers.DHCPv6Options{
+		layers.NewDHCPv6Option(layers.DHCPv6OptServerID, (&layers.DHCPv6DUID{
+			Type:             layers.DHCPv6DUIDTypeLL,
+			HardwareType:     []byte{0, 1},
+			LinkLayerAddress: serverMAC,
+		}).Encode()),
+		layers.NewDHCPv6Option(layers.DHCPv6OptClientID, (&layers.DHCPv6DUID{
+			Type:             layers.DHCPv6DUIDTypeLL,
+			HardwareType:     []byte{0, 1},
+			LinkLayerAddress: frameClientMAC,
+		}).Encode()),
+		(dhcpsvc.IANAOption{
+			ID: 1,
+			T1: 12 * time.Hour,
+			T2: 24 * time.Hour * 4 / 5,
+			Nested: []dhcpsvc.IAAddrOption{{
+				Addr:              netip.MustParseAddr("2001:db8::100"),
+				PreferredLifetime: 24 * time.Hour,
+				ValidLifetime:     24 * time.Hour,
+			}},
+		}).Encode(),
+		layers.NewDHCPv6Option(layers.DHCPv6OptPreference, []byte{0}),
+		layers.NewDHCPv6Option(
+			layers.DHCPv6OptSolMaxRt,
+			binary.BigEndian.AppendUint32(nil, uint32(dhcpsvc.DefaultSolMaxRT.Seconds())),
+		),
+		layers.NewDHCPv6Option(layers.DHCPv6OptRapidCommit, []byte{}),
+	}
+	require.Equal(t, wantOptions, dhcp.Options)
 	require.Len(t, got.Leases, 1)
 	require.Equal(t, netip.MustParseAddr("2001:db8::100"), got.Leases[0].IP)
 }
@@ -390,6 +422,18 @@ func TestDHCPv4FrameOracleRequestInitReboot(t *testing.T) {
 	got := decodeFrameResult(t, res)
 	require.Len(t, got.Responses, 1)
 	assertMessageType4(t, got.Responses[0], layers.DHCPMsgTypeAck)
+	pkt := gopacket.NewPacket(got.Responses[0], layers.LinkTypeEthernet, gopacket.Default)
+	dhcp := requireDHCPv4(t, pkt)
+	wantOptions := layers.DHCPOptions{
+		layers.NewDHCPOption(layers.DHCPOptMessageType, []byte{byte(layers.DHCPMsgTypeAck)}),
+		layers.NewDHCPOption(layers.DHCPOptServerID, netip.MustParseAddr("192.0.2.2").AsSlice()),
+		layers.NewDHCPOption(
+			layers.DHCPOptLeaseTime,
+			binary.BigEndian.AppendUint32(nil, uint32((24*time.Hour).Seconds())),
+		),
+		layers.NewDHCPOption(layers.DHCPOptHostname, []byte("static-client")),
+	}
+	require.Equal(t, wantOptions, dhcp.Options)
 	require.Len(t, got.Leases, 1)
 	assert.Equal(t, ip, got.Leases[0].IP)
 }

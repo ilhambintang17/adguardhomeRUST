@@ -80,7 +80,7 @@ represented by this packet/JSON oracle.
 | `TestServer_Leases_expired` | Covered: `TestDHCPFrameOracleExpiredLeases` seeds expired v4 and v6 leases under the fixed clock and checks that neither appears in active leases. |
 | `TestDHCPServer_ServeEther6_solicit` | Partial: rapid-commit and regular Advertise are covered; all existing/static/expired hostname subcases are not. |
 | `TestDHCPServer_ServeEther6_solicitExhausted` | Partial: `TestDHCPv6FrameOracleSolicitExhausted` seeds all 256 addresses in the fixed frame pool and checks `NoAddrsAvail`; the input cannot reproduce the Go test's custom `2001:db8::fe`–`::ff` two-address range. |
-| `TestDHCPServer_ServeEther6_solicitRapidCommit` | Covered for successful rapid commit by `TestDHCPv6FrameOracle`; exhaustion and failed-store variants remain uncovered. |
+| `TestDHCPServer_ServeEther6_solicitRapidCommit` | Covered for successful raw-frame rapid commit by `TestDHCPv6FrameOracle`, which compares the full response option list including Server ID, Client ID, IA_NA, Preference, SOL_MAX_RT, and Rapid Commit; exhaustion and failed-store variants remain uncovered. |
 | `TestDHCPServer_ServeEther6_request` | Covered for successful Request and NotOnLink Reply by `TestDHCPv6FrameOracleRequestFlows`; static and extending existing binding variants remain uncovered. |
 | `TestDHCPServer_ServeEther6_requestWithSolicit` | Partial: `TestDHCPv6FrameOracleRequestWithSolicit` sends Solicit then Request on one server and checks Advertise, Reply, and the resulting lease; the rapid-commit variant remains uncovered. |
 | `TestDHCPServer_ServeEther6_confirm` | Covered for on-link success by `TestDHCPv6FrameOracleRequestFlows`; all-address and no-address variants remain uncovered. |
@@ -115,7 +115,7 @@ represented by this packet/JSON oracle.
 | `TestDHCPServer_ServeEther4_release` | Covered for matched lease removal by `TestDHCPv4FrameOracleLeaseTransitions`; unknown MAC, mismatched IP, and other subnet cases remain uncovered. |
 | `TestDHCPServer_ServeEther4_requestSelecting` | Partial: successful OFFER→REQUEST→ACK and wrong-IP NAK are covered; wrong server ID and non-zero ciaddr cases remain uncovered. |
 | `TestDHCPServer_ServeEther4_requestSelectingNoLease` | Covered by `TestDHCPv4FrameOracleLeaseTransitions/selecting_request_nak`. |
-| `TestDHCPServer_ServeEther4_requestInitReboot` | Partial: `TestDHCPv4FrameOracleRequestInitReboot` covers a successful static lease ACK with no Server Identifier; wrong-subnet, no-lease, mismatch, expired, and non-zero-ciaddr table rows remain uncovered. |
+| `TestDHCPServer_ServeEther4_requestInitReboot` | Partial: `TestDHCPv4FrameOracleRequestInitReboot` checks a successful static lease ACK with the exact response options (message type, Server Identifier, 24-hour lease time, and hostname); wrong-subnet, no-lease, mismatch, expired, and non-zero-ciaddr table rows remain uncovered. |
 | `TestDHCPServer_ServeEther4_requestRenewSuccess` | Covered for dynamic renewal and relay forwarding; static and near-expiry cases remain uncovered. |
 | `TestDHCPServer_ServeEther4_requestRenewFail` | Partial: wrong requested subnet NAK is covered; wrong-IP and unknown lease silent cases remain uncovered. |
 | `TestDHCPServer_ServeEther4_decline` | Covered for matched lease block/persistence; mismatch, bad-subnet, and missing requested-IP cases remain uncovered. |

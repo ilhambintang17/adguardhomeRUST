@@ -30,12 +30,13 @@ Rust parity test has been written or claimed.
 - `rtk proxy env TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-dhcp/rust/target/dhcp-oracle-review-tmp go vet ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc`: passed.
 - `rtk proxy gofmt -d rust/oracle/dhcp/main.go rust/oracle/dhcp/frames.go rust/oracle/dhcp/main_test.go rust/oracle/dhcp/frames_test.go`: clean; `rtk git diff --check`: passed.
 - Added expired-lease v4/v6, full fixed-pool v6 exhaustion, Solicit→Request, malformed/zero-MAC DISCOVER, INIT-REBOOT success, and deterministic unavailable-address probe cases. The Go test map records the remaining partial matrices.
+- Closed the review assertion gaps in `TestDHCPv6FrameOracle` and `TestDHCPv4FrameOracleRequestInitReboot`: the first compares the exact six-option Reply (including Rapid Commit), and the second compares all four ACK options (message type, server ID, lease time, hostname). The map now states the remaining INIT-REBOOT matrix gaps separately.
+- Latest verification after those assertions: `rtk proxy env TMPDIR="$PWD/rust/target/dhcp-oracle-options-20261227" go test -count=1 ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc` passed all three packages; matching `go vet` passed; `rtk gofmt -d rust/oracle/dhcp/frames_test.go` and `rtk git diff --check` were clean.
 - No Rust build, veth namespace test, or live interface/low-port test was run.
 
 ## Remaining work
 
-- The unique temporary directory has been removed. Commit local `wip:` and hand
-  this branch to an independent reviewer.
+- Remove the unique temporary directory and commit local `wip:` if proof remains incomplete; hand this branch to an independent reviewer. The previous reviewer findings for rows 83 and 118 are now closed by exact response-option assertions.
 - `GO-TEST-MAP.md` retains partial coverage for the custom two-address v6
   exhaustion range (the frame config is fixed), v6 rapid-commit request
   sequence, remaining DHCPv4 INIT-REBOOT rows, reset/moved-lease state changes,
