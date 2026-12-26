@@ -288,34 +288,46 @@ fn large_types_are_checked_once() {
 fn real_stats_db() {
     let from = std::env::var("AGH_STATS_DB").unwrap();
     let dir = TempDir::new("real");
-    let path = dir.file("stats.db");
-    std::fs::copy(from, &path).unwrap();
     let mut go = Oracle::start();
-    let mut db = common::open(&path).unwrap();
-    let mut tx = db.begin().unwrap();
-    let names = tx.buckets().unwrap();
-    assert!(!names.is_empty());
-    let mut units = vec![];
-    for name in &names {
-        let data = tx.get(name, &[0]).unwrap().unwrap();
-        let u = UnitDb::decode(&data).unwrap();
-        assert_eq!(
-            go.call("dec", &[&data]).unwrap(),
-            common::canon(&u).as_bytes()
-        );
-        tx.put(name, &[0], &u.encode()).unwrap();
-        units.push(u);
+    for page_size in [4096, 8192, 16384, 65536] {
+        let path = dir.file(&format!("stats-{page_size}.db"));
+        let page_size_arg = page_size.to_string();
+        go.call(
+            "repage",
+            &[
+                from.as_bytes(),
+                path.as_os_str().as_encoded_bytes(),
+                page_size_arg.as_bytes(),
+            ],
+        )
+        .unwrap();
+
+        let mut db = common::open(&path).unwrap();
+        let mut tx = db.begin().unwrap();
+        let names = tx.buckets().unwrap();
+        assert!(!names.is_empty());
+        let mut units = vec![];
+        for name in &names {
+            let data = tx.get(name, &[0]).unwrap().unwrap();
+            let u = UnitDb::decode(&data).unwrap();
+            assert_eq!(
+                go.call("dec", &[&data]).unwrap(),
+                common::canon(&u).as_bytes()
+            );
+            tx.put(name, &[0], &u.encode()).unwrap();
+            units.push(u);
+        }
+        tx.commit().unwrap();
+        drop(db);
+        go.dump(&path).unwrap();
+        let mut db = common::open(&path).unwrap();
+        let tx = db.begin().unwrap();
+        for (name, u) in names.iter().zip(&units) {
+            assert_eq!(
+                UnitDb::decode(&tx.get(name, &[0]).unwrap().unwrap()).unwrap(),
+                *u
+            );
+        }
+        println!("page size {page_size}: {} units", units.len());
     }
-    tx.commit().unwrap();
-    drop(db);
-    go.dump(&path).unwrap();
-    let mut db = common::open(&path).unwrap();
-    let tx = db.begin().unwrap();
-    for (name, u) in names.iter().zip(&units) {
-        assert_eq!(
-            UnitDb::decode(&tx.get(name, &[0]).unwrap().unwrap()).unwrap(),
-            *u
-        );
-    }
-    println!("{} units", units.len());
 }

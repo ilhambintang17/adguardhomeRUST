@@ -1048,8 +1048,105 @@ fn spill_root(pages: &mut Pages, page_size: usize, node: Node) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Db, Error};
+    use std::collections::BTreeSet;
+
+    use super::{Db, Error, Pages};
     use crate::faults::common::TempDir;
+    use crate::page;
+
+    #[test]
+    fn allocation_uses_first_contiguous_free_run_then_appends() {
+        let mut pages = Pages {
+            avail: BTreeSet::from([3, 4, 5, 6, 7, 9, 12, 13, 18]),
+            pending: BTreeSet::new(),
+            pgid: 100,
+            writes: Vec::new(),
+        };
+
+        assert_eq!(pages.alloc(3), 3);
+        assert_eq!(pages.alloc(1), 6);
+        // No free run has three pages, so the transaction appends pages.
+        assert_eq!(pages.alloc(3), 100);
+        assert_eq!(pages.alloc(2), 12);
+        assert_eq!(pages.alloc(1), 7);
+        assert_eq!(pages.avail, BTreeSet::from([9, 18]));
+        assert_eq!(pages.pgid, 103);
+    }
+
+    #[test]
+    fn release_marks_ranges_pending_and_rejects_double_free() {
+        let mut pages = Pages {
+            avail: BTreeSet::from([3, 4, 5]),
+            pending: BTreeSet::new(),
+            pgid: 10,
+            writes: Vec::new(),
+        };
+
+        assert!(pages.release(20, 3).is_ok());
+        assert_eq!(pages.pending, BTreeSet::from([20, 21, 22]));
+        assert!(matches!(
+            pages.release(4, 1),
+            Err(Error::Corrupt("page freed twice"))
+        ));
+        assert!(matches!(
+            pages.release(21, 1),
+            Err(Error::Corrupt("page freed twice"))
+        ));
+        assert_eq!(pages.pending, BTreeSet::from([20, 21, 22]));
+    }
+
+    #[test]
+    fn committed_pending_pages_join_adjacent_free_pages() {
+        let mut pages = Pages {
+            avail: BTreeSet::from([3, 5]),
+            pending: BTreeSet::new(),
+            pgid: 10,
+            writes: Vec::new(),
+        };
+        assert!(pages.release(4, 1).is_ok());
+
+        let mut next = Pages {
+            avail: &pages.avail | &pages.pending,
+            pending: BTreeSet::new(),
+            pgid: pages.pgid,
+            writes: Vec::new(),
+        };
+        assert_eq!(next.alloc(3), 3);
+        assert!(next.avail.is_empty());
+    }
+
+    #[test]
+    fn freelist_rejects_reserved_duplicate_out_of_range_and_self_pages() {
+        let dir = TempDir::new("freelist-validation");
+        let mut db = Db::open(dir.file("db"), 0o600, None).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.create_bucket_if_not_exists(b"b").unwrap();
+        tx.commit().unwrap();
+
+        let id = db.meta.freelist;
+        let page_size = db.page_size();
+        let cases = [vec![0], vec![1], vec![db.meta.pgid], vec![id], vec![2, 2]];
+        for ids in cases {
+            let mut data = vec![0; page_size];
+            page::put_header(&mut data, id, page::FREELIST, ids.len() as u16, 0);
+            for (i, page_id) in ids.iter().enumerate() {
+                page::put(&mut data, page::HEADER + i * 8, &page_id.to_le_bytes());
+            }
+            db.disk.write(&data, id * page_size as u64).unwrap();
+            assert!(matches!(
+                db.read_freelist(),
+                Err(Error::Corrupt("bad freelist"))
+            ));
+        }
+
+        let mut data = vec![0; page_size];
+        page::put_header(&mut data, id, page::META, 0, 0);
+        db.disk.write(&data, id * page_size as u64).unwrap();
+        assert!(matches!(
+            db.read_freelist(),
+            Err(Error::Corrupt("bad freelist"))
+        ));
+    }
 
     #[test]
     fn exhausted_transaction_id_leaves_the_database_readable() {

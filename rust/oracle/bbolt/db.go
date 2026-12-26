@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,6 +133,52 @@ func dbNested(a []string) (res []byte, err error) {
 
 		return b.SetSequence(77)
 	})
+}
+
+// dbRepage copies a flat stats database to a Go-written bbolt file with the
+// requested page size.  Stats fixtures contain only top-level unit buckets.
+func dbRepage(a []string) (res []byte, err error) {
+	sourcePath, targetPath := string(unhex(a[0])), string(unhex(a[1]))
+	pageSize, err := strconv.Atoi(string(unhex(a[2])))
+	if err != nil {
+		return nil, err
+	}
+
+	source, err := bbolt.Open(sourcePath, 0o600, &bbolt.Options{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = source.Close() }()
+
+	target, err := bbolt.Open(targetPath, 0o600, &bbolt.Options{PageSize: pageSize})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = target.Close() }()
+
+	err = source.View(func(src *bbolt.Tx) (err error) {
+		return target.Update(func(dst *bbolt.Tx) (err error) {
+			return src.ForEach(func(name []byte, bucket *bbolt.Bucket) (err error) {
+				out, err := dst.CreateBucketIfNotExists(name)
+				if err != nil {
+					return err
+				}
+				if err = out.SetSequence(bucket.Sequence()); err != nil {
+					return err
+				}
+
+				return bucket.ForEach(func(key, value []byte) (err error) {
+					if value == nil {
+						return fmt.Errorf("unexpected nested bucket %q in stats fixture", name)
+					}
+
+					return out.Put(key, value)
+				})
+			})
+		})
+	})
+
+	return nil, err
 }
 
 // held is the database of dbHold.
