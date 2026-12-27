@@ -287,6 +287,24 @@ fn legacy_ipv4_configuration_validation_matches_go() -> Result<(), Box<dyn std::
             Some(v4("192.0.2.1", "2001:db8::1", "192.0.2.100", "192.0.2.200")),
             json!({"op":"validate_legacy_v4","validation":{"gateway_ip":"192.0.2.1","subnet_mask":"2001:db8::1","range_start":"192.0.2.100","range_end":"192.0.2.200"}}),
         ),
+        (
+            Some(v4(
+                "192.0.2.1",
+                "255.0.255.0",
+                "198.51.100.1",
+                "198.51.100.2",
+            )),
+            json!({"op":"validate_legacy_v4","validation":{"gateway_ip":"192.0.2.1","subnet_mask":"255.0.255.0","range_start":"198.51.100.1","range_end":"198.51.100.2"}}),
+        ),
+        (
+            Some(v4(
+                "::ffff:192.0.2.1",
+                "::ffff:255.255.255.0",
+                "::ffff:192.0.2.100",
+                "::ffff:192.0.2.200",
+            )),
+            json!({"op":"validate_legacy_v4","validation":{"gateway_ip":"::ffff:192.0.2.1","subnet_mask":"::ffff:255.255.255.0","range_start":"::ffff:192.0.2.100","range_end":"::ffff:192.0.2.200"}}),
+        ),
     ];
     let mut go = Oracle::start()?;
     for (config, request) in cases {
