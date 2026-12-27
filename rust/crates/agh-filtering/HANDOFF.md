@@ -1,5 +1,75 @@
 # agh-filtering handoff
 
+## Coordinator verification after merge 08e6591 (2026-12-28)
+
+- `prep-runtime` was clean before merging the then-current clean `rust-rewrite`
+  branch; merge `08e6591` completed without conflicts, including `Cargo.lock`.
+- Fresh `agh-urlfilter` differential run: 600.009749438 s, seed `2026122801`,
+  5,867 fixed and 3,639,936 generated inputs, 0 differences/crashes. Fresh
+  `agh-filtering` parser run: 600.03 s, seed `2026122802`, 3,595,460 cases,
+  0 mismatch/crash. Both exact test commands are shown below.
+- `cargo fmt -p agh-filtering` and its `--check` pass. `cargo fmt --all --
+  --check` still reports one unrelated formatting diff at
+  `agh-urlfilter/tests/oracle.rs:1600`; this agent did not edit that crate.
+  `cargo clippy --offline -p agh-urlfilter -p agh-filtering --all-targets --
+  -D warnings` passes.
+- Full `agh-urlfilter` package passes (unit 1, matches 3, oracle 1). Full
+  `agh-filtering` package passes under direct sandbox elevation (lib 14,
+  filtering 15, ops 1, oracle 4, rewrite 4, rulelist 9, updates 12). The
+  elevated `ops::differential_operations` run passed 1/1 in 6.36 s; no test,
+  assertion, or corpus changes were made. A non-elevated attempt could not bind
+  IPv4 loopback; an `unshare -Urnm` attempt allowed bind but its isolated Go
+  namespace could not connect to the local stub. The final direct elevated
+  invocation is the passing package evidence.
+- The focused `updates::refresh_builds_off_the_worker` test passes 1/1 and
+  confirms the current `spawn_blocking` path. Its expected RED result against
+  the pre-fix implementation was not rerun in this checkpoint.
+- `cargo check --offline -p agh-filtering --all-targets --target
+  aarch64-unknown-linux-gnu` is BLOCKED: `aarch64-linux-gnu-gcc` is missing.
+  Retrying with `/usr/bin/clang` and `/usr/lib/llvm-21/bin/llvm-ar` reaches
+  `aws-lc-sys` but is BLOCKED by missing aarch64 libc headers/sysroot
+  (`bits/libc-header-start.h`). The Rust target is installed.
+- Workspace tests were not run by this agent while the coordinator's A3
+  workspace gate was active. RSS runs are also deferred until all agents and
+  builds are idle. Required assessment: use the unchanged Go and Rust `rss`
+  harnesses, deterministic one-million-rule host and adblock files, 30 host
+  rebuilds and 10 adblock rebuilds, five alternating Go/Rust rounds, then
+  report median `built`, `rebuilt`, and `peak` RSS. Do not change the scenarios.
+
+### Cross-crate requests
+
+- Large-list RSS still needs an `agh-urlfilter` API/storage design. The current
+  `agh-filtering` builder reads a full file into a `Vec<u8>` before calling
+  `RuleList::new`; `agh-urlfilter::RuleList` owns a `Box<[u8]>`, `DnsEngine`
+  retains it, and matching reads the rule text from those owned bytes. A
+  file-backed source and rule-text lifetime/ownership change belongs to the
+  `agh-urlfilter` scope; this agent made no cross-crate source edit.
+- For `agh-dnsforward`, the existing filtering API has its own `Settings`,
+  `FilterResult`, and `BlockingMode`; `DnsFilter::blocking_mode()` returns the
+  mode plus IPv4 and IPv6 addresses. `check_host` takes `&str`, while the DNS
+  pipeline carries label bytes. The adapter needs an explicit byte/string
+  boundary with Go-compatible behavior and must translate the result and
+  blocking addresses. There is no `resume_protection` method; use or adapt
+  `set_protection_status` in the `agh-dnsforward` boundary. Do not edit that
+  crate from this worktree.
+
+Exact current validation commands, from `rust/`:
+
+```sh
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-s7-prep-runtime GOCACHE=/tmp/agh-filtering-s7-gocache AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122801 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-urlfilter --test oracle differential_urlfilter -- --exact --nocapture
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-s7-prep-runtime GOCACHE=/tmp/agh-filtering-s7-gocache AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122802 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-filtering --lib download::tests::differential_parser_fuzz -- --exact --nocapture
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-s7-prep-runtime GOCACHE=/tmp/agh-filtering-s7-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo fmt -p agh-filtering -- --check
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-s7-prep-runtime GOCACHE=/tmp/agh-filtering-s7-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo clippy --offline -p agh-urlfilter -p agh-filtering --all-targets -- -D warnings
+```
+
+The last command above documents the slot-wrapper form used in earlier
+attempts; the passing full-package retry was run from the worktree root with
+sandbox elevation using exactly:
+
+```sh
+RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo test --offline --manifest-path rust/Cargo.toml -p agh-filtering
+```
+
 ## Latest (2026-12-28, stopped on usage limit)
 
 Done, tests of agh-urlfilter and agh-filtering passed (ops included):

@@ -334,7 +334,12 @@ async fn refresh_builds_off_the_worker() {
     });
     let mut conf = Config::new(dir.path(), client);
     conf.filters = vec![FilterYaml::new(URL, "block", 5, true)];
-    conf.whitelist_filters = vec![FilterYaml::new("http://lists.example/allow", "allow", 6, true)];
+    conf.whitelist_filters = vec![FilterYaml::new(
+        "http://lists.example/allow",
+        "allow",
+        6,
+        true,
+    )];
     let filter = DnsFilter::new(conf).unwrap();
 
     // Reading this list blocks the build until something is written to it.
@@ -353,7 +358,10 @@ async fn refresh_builds_off_the_worker() {
     });
     let other = tokio::spawn(async move { tx.send(()) });
 
-    assert_eq!(filter.try_refresh(true, false, true).await, Some((1, false)));
+    assert_eq!(
+        filter.try_refresh(true, false, true).await,
+        Some((1, false))
+    );
     other.await.unwrap().ok();
     assert!(writer.join().unwrap(), "the build blocked the runtime");
 }
