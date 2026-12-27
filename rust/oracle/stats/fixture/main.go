@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -24,6 +25,10 @@ func main() {
 	}
 
 	filename := filepath.Clean(os.Args[1])
+	if err := os.Remove(filename); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	routes := make(routeRegistry)
 	s, err := stats.New(stats.Config{
 		Logger:            slogutil.NewDiscardLogger(),

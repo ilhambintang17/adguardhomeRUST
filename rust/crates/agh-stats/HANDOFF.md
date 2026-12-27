@@ -5,6 +5,8 @@ Status: **WIP / partial scope 9**. The crate has hourly aggregation, response ro
 ## Evidence
 
 - Go source packages passed `rtk proxy env TMPDIR=$PWD/rust/target/oracle-scope9-tmp GOCACHE=$PWD/rust/target/oracle-scope9-cache go test -count=1 ./internal/querylog ./internal/stats` (0.423 s / 0.089 s).
+- Latest combined Go verification passed: `rtk proxy env TMPDIR=$PWD/rust/target/oracle-scope9-tmp GOCACHE=$PWD/rust/target/oracle-scope9-cache go test -count=1 ./rust/oracle/querylog ./rust/oracle/stats ./internal/querylog ./internal/stats` (oracle 1.042 s / 1.228 s; source 0.507 s / 0.128 s).
+- Re-run after restoring the checked-in Go DB fixture passed the same combined command (oracle querylog 0.984 s, stats 1.219 s; source querylog 0.506 s, stats 0.110 s). Direct `rustfmt --edition 2024 --check` and `git diff --check` pass on the current worktree; Cargo has not verified the current Rust changes.
 - Go oracle passed after adding a 10 µs rounding case and a Go-written database fixture:
   `rtk proxy env TMPDIR=$PWD/rust/target/oracle-scope9-tmp GOCACHE=$PWD/rust/target/oracle-scope9-cache go test -count=1 ./rust/oracle/querylog ./rust/oracle/stats` (querylog 0.910 s; stats 1.227 s). Go reports 10 µs as `9.9999999999999991e-06` seconds using float multiplication.
 - `go run ./rust/oracle/stats/fixture ./rust/oracle/stats/testdata/go-stats.db` generated a 32,768-byte Go bbolt/gob fixture; `TestStatsGoWrittenFixture` reads it through Go and confirms one query and one block.
@@ -16,7 +18,7 @@ Status: **WIP / partial scope 9**. The crate has hourly aggregation, response ro
 
 - The stats test suite does not replay `rust/oracle/stats/cases.jsonl` against Rust or compare its response with `golden.jsonl`.
 - Go `aghnet.IgnoreEngine` semantics are approximated by a small matcher. Client callbacks, config changes, HTTP routes, reset lifecycle, race behavior, and error handling are not represented by this core API.
-- Persistence serializes only the same top 100 pairs per unit as Go. A Rust-level read of the Go-written fixture and a Go read of a Rust-written `Stats` DB remain to be proven by tests.
+- Persistence serializes only the same top 100 pairs per unit as Go. The Rust-level read of the Go-written fixture is implemented but not Cargo-verified; a Go read of a Rust-written `Stats` DB remains unproven.
 - Calendar rollup and average processing-time edge fixes are present in source but are unverified until the reserved Cargo slot is available.
 
 ## Next work
