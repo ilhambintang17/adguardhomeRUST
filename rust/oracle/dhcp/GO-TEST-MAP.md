@@ -17,10 +17,10 @@ Case names refer to `legacy_test.go`; their full output is in
 | Go test | Oracle evidence or exception |
 |---|---|
 | `TestMain` | Go test harness initialization only; no behavior to port. |
-| `TestDB` | Partial: `v4_db_invalid_rows` and `restart` cover round-trip behavior; `legacy_database_envelope_edges_match_go` compares missing, empty, null, unknown-version, invalid-row, array-root, and malformed-version cases against the live legacy loader. Permission/I/O failures remain open. |
+| `TestDB` | Covered: round trips, the load envelope cases (`legacy_database_envelope_edges_match_go`), and read, open and replace failures with their texts (`database_io_errors_match_go`). |
 | `TestV4Server_badRange` | Covered: `TestLegacyDHCPv4ConfigValidationOracle` checks gateway-in-range and both subnet boundary errors exactly. |
-| `TestParseOpt` | Partial: live-Go wire parity now covers valid hex, IP, IP list, text, delete, bool, u8, u16, and duration values (`1m`, `2h5s`) in `legacy_v4_explicit_options_match_go_wire` and `legacy_v4_composite_duration_option_matches_go_wire`; invalid-value error/log parity remains open. |
-| `TestPrepareOptions` | Partial: `legacy_v4_all_implicit_options_match_go_wire` requests and compares all 21 legacy implicit options; explicit valid types, deletion, and repeated-code priority are compared in Rust live-Go wire tests. Multiple interface DNS addresses and invalid-option log text remain open. |
+| `TestParseOpt` | Partial: valid values of every type are compared on the wire, and `option_strings_match_go` compares which strings are accepted. The log line for a bad string (`dhcpv4: bad option string at index N`) is not written by Rust. |
+| `TestPrepareOptions` | Partial: all implicit options, explicit types, deletion, repeated-code priority and two interface DNS addresses (`declines_lookups_and_two_addresses_match_go`) are compared. The bad-option log line is not written. |
 | `TestDHCPConn_WriteTo_common` (Linux) | Partial: the real `dhcpConn.WriteTo` runs over recording connections for unicast-MAC, unicast-IP and broadcast; write and wrap errors are not injected. |
 | `TestDHCPConn_WriteTo_common` (BSD) | Exception: BSD-only file, not built on Linux. |
 | `TestBuildEtherPkt` (Linux) | Partial: whole Ethernet frames are in the oracle output; the golden file records MACs, IPs, ports and TTL, not checksums. |
@@ -43,14 +43,14 @@ Case names refer to `legacy_test.go`; their full output is in
 | `TestV4Server_leasing` | Partial: discover/request, static and dynamic selection, hostname conflict; not the Go table. |
 | `TestV4Server_AddRemove_static` | Partial: `v4_http_static_lifecycle`; change notifications recorded in `notify`. |
 | `TestV4_AddReplace` | Partial: HTTP add/update only. |
-| `TestV4Server_handle_optionsPriority` | Partial: the full implicit table, single-interface DNS option 6, configured option types, deletion, and repeated-code priority are compared with Go; multiple interface DNS addresses remain open. |
-| `TestV4Server_updateOptions` | Partial: Rust wire parity covers the complete implicit table, explicit options/deletion, and repeated-code priority; multiple interface DNS addresses remain open. |
+| `TestV4Server_handle_optionsPriority` | Covered: implicit table, one and two interface addresses, configured types, deletion and repeated codes. |
+| `TestV4Server_updateOptions` | Covered: the same wire tests as the options priority row. |
 | `TestV4StaticLease_Get` | Partial: static ACK, FQDN, and DISCOVER/OFFER wire behavior are compared with Go in passing live-wire tests. Lease-list/state parity remains open. |
 | `TestV4DynamicLease_Get` | Partial: dynamic DISCOVER/ACK wire behavior, including configured FQDN and relay-agent options, is compared with Go in passing tests. Lease-list/state parity remains open. |
 | `TestNormalizeHostname` | Partial: the original rows cover spaces/underscores, invalid punctuation, and all-invalid input; `legacy_v4_hostname_dots_and_hyphens_match_go_wire` now passes and fixes the discovered dot-preservation/hyphen-separator mismatch. The full Go table remains only partially ported. |
-| `TestV4Server_FindMACbyIP` | Partial: `lookup` step; static and expired variants are not queried. |
-| `TestV4Server_handleDecline` | Partial: Go `v4_decline` covers lease/state/file behavior; Rust wire comparisons cover known and unknown declines. `duplicate_ip_decline_uses_go_slice_iteration` checks the legacy duplicate-IP ACK path, resulting lease list, and persisted file against Go. Mismatch, bad-subnet, and missing-requested-IP cases remain uncovered. |
-| `TestV4Server_handleRelease` | Partial: Go `release_is_persisted` checks file state and `release_frees_dynamic_ip` checks that rediscovery gets the freed range start. Rust wire tests for static NAK, unknown ACK, wrong-`ciaddr` preservation, and `legacy_v4_release_frees_dynamic_ip_for_next_discover_like_go` pass. Full release file/state parity remains open. |
+| `TestV4Server_FindMACbyIP` | Covered: static, dynamic and expired leases (`declines_lookups_and_two_addresses_match_go`). |
+| `TestV4Server_handleDecline` | Covered: known, unknown, duplicate-IP, other client, other address, other subnet, no requested address and `ciaddr` only. |
+| `TestV4Server_handleRelease` | Covered: static, unknown, other client, other address, other subnet, no requested address, state, file and rediscovery. |
 | `TestV4Server_validateStaticLease_emptyHostname` | Covered through `TestHTTPStaticLeaseRoutes`. |
 | `TestV4Server_HostByIP` | Partial: one active lease. |
 | `TestV4Server_IPByHost` | Partial: one active lease and one unbound offer. |

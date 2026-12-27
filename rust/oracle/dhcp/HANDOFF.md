@@ -24,32 +24,15 @@ The `legacy` DHCPv6 oracle includes lease-state comparison for a relayed SOLICIT
 whose peer address contains an EUI-64. It does not claim complete relay-reply
 encapsulation parity.
 
-## Verified at this checkpoint
+## Verified on 2026-12-28
 
-- `go test ./rust/oracle/dhcp` passed before the current Rust-only fixes; the
-  overlay has no behavioral changes in this work.
-- `cargo test -p agh-dhcp`: unit tests 5/5 and database tests 42/42 pass; service
-  tests 8/9 pass. The only failure is namespace-dependent
-  `configuration_requests_match_go` (Go gets `netlinkrib: operation not
-  permitted`, Rust gets `no such network interface`). Native `unshare -Urnm`
-  and a temporary `rootlesskit unshare -nm` adapter both fail because user
-  namespaces are denied by the environment.
-- A post-parser-fix differential fuzz run with seed `2026122601` passed for
-  601.31 s: 11,500 sequences, 396,097 steps, 194,833 writes, 0 Go panics, and
-  statuses `{200, 400}`. The coordinator requested an independent rerun.
-- `cargo fmt --check`, `cargo clippy -D warnings`, and the
-  `aarch64-unknown-linux-gnu` check pass after the latest source changes.
-- The focused regressions for duplicate-IP DHCPv4 DECLINE state and relayed
-  DHCPv6 peer EUI-64 selection pass against the live Go oracle.
+- `cargo test -p agh-dhcp`: unit 5/5, database 42/42, service 11/11.
+- `netns/run.sh` on a veth pair inside `unshare -Urnm`: 28 frames per side,
+  0 differences.
+- The `legacy` harness has two more steps, `db_dir` and `db_noperm`.
 
 ## Remaining gaps
 
-- Database permission/read/write I/O error injection and exact error parity are
-  still open.
-- The test map marks remaining DHCPv4/v6 table rows partial; full lease-table,
-  option-log, lookup, and error-path parity is not complete.
-- The historical namespace/veth run (28 frames per side) predates the latest
-  changes and is not current evidence. This environment cannot currently run
-  its `unshare -Urnm` setup.
-- Workspace integration, application wiring, and other-crate changes belong to
-  the coordinator; this worktree has not been merged.
+- Rust does not write the Go log line for a bad DHCPv4 option string.
+- Rows that the test map still marks partial, mostly DHCPv6 lease tables.
+- Workspace integration and application wiring belong to the coordinator.

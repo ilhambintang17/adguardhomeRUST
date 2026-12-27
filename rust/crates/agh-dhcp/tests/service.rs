@@ -28,6 +28,8 @@ const EPOCH: i64 = 946_684_800;
 const SERVER_MAC: [u8; 6] = [0, 0, 0x5e, 0, 0x53, 0xff];
 const SERVER_V4: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 2);
 const SERVER_V6: Ipv6Addr = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+const SECOND_V4: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 3);
+const SECOND_V6: Ipv6Addr = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 9);
 
 struct Dummy;
 impl Running for Dummy {}
@@ -37,6 +39,7 @@ struct Mock {
     seconds: AtomicI64,
     /// Makes the interface disappear, as it is for the Go harness.
     gone: AtomicBool,
+    two_addresses: AtomicBool,
 }
 
 impl Host for Mock {
@@ -50,6 +53,13 @@ impl Host for Mock {
             return Ok(Vec::new());
         }
 
+        let mut v4 = vec![SERVER_V4];
+        let mut v6 = vec![SERVER_V6];
+        if self.two_addresses.load(Ordering::SeqCst) {
+            v4.push(SECOND_V4);
+            v6.push(SECOND_V6);
+        }
+
         Ok(vec![Iface {
             name: "oracle0".to_owned(),
             index: 1,
@@ -58,9 +68,9 @@ impl Host for Mock {
             flags: "up|broadcast|multicast".to_owned(),
             loopback: false,
             broadcast: true,
-            v4: vec![SERVER_V4],
+            v4,
             v4_mask: Some(Ipv4Addr::new(255, 255, 255, 0)),
-            v6: vec![SERVER_V6],
+            v6,
         }])
     }
 
@@ -119,6 +129,8 @@ struct Config {
     start_v6: &'static str,
     lease_duration: u32,
     options: Vec<String>,
+    /// The interface has two addresses of each family instead of one.
+    two_addresses: bool,
 }
 
 impl Default for Config {
@@ -131,6 +143,7 @@ impl Default for Config {
             start_v6: "2001:db8::100",
             lease_duration: 3600,
             options: Vec::new(),
+            two_addresses: false,
         }
     }
 }
@@ -262,6 +275,11 @@ fn request(config: &Config, file: Option<&[u8]>, steps: &[Step]) -> Value {
         })
         .collect();
     let or_null = |s: &str| if s.is_empty() { Value::Null } else { json!(s) };
+    let dns = if config.two_addresses {
+        ["192.0.2.2", "192.0.2.3", "2001:db8::1", "2001:db8::9"]
+    } else {
+        ["192.0.2.2", "192.0.2.2", "2001:db8::1", "2001:db8::1"]
+    };
     let mut request = json!({
         "config": {
             "gateway_ip": or_null(config.gateway),
@@ -271,7 +289,7 @@ fn request(config: &Config, file: Option<&[u8]>, steps: &[Step]) -> Value {
             "range_start_v6": or_null(config.start_v6),
             "lease_duration": config.lease_duration,
             "options": config.options,
-            "dns": ["192.0.2.2", "192.0.2.2", "2001:db8::1", "2001:db8::1"],
+            "dns": dns,
         },
         "steps": steps,
     });
@@ -410,7 +428,7 @@ impl Service {
             }
             Step::DbNoPerm => {
                 let path = self.settings.data_dir.join("leases.json");
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0))?;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o0))?;
             }
             Step::Leases => {
                 let mut leases = self.dhcp.leases();
@@ -533,6 +551,8 @@ fn compare(
     }
     let settings = settings(config, data_dir.clone())?;
     let host = Arc::new(Mock::default());
+    host.two_addresses
+        .store(config.two_addresses, Ordering::SeqCst);
     let rust = open(&settings, &host);
     let outcome = (|| -> Res {
         if let Some(err) = answer.get("err").and_then(Value::as_str) {
@@ -1368,6 +1388,77 @@ fn database_io_errors_match_go() -> Res {
     }
     // A directory stops even root from loading.
     assert!(failures >= 1, "no restart failed");
+
+    Ok(())
+}
+
+/// Rows of the Go test tables of `internal/dhcpd` that the other tests leave
+/// out: refused declines and releases, lookups of static and expired leases, and
+/// an interface with more than one address.
+#[test]
+fn declines_lookups_and_two_addresses_match_go() -> Res {
+    let message = |kind, client, options: &[(u8, [u8; 4])], ciaddr| {
+        let mut packet = V4::new(kind, client);
+        packet.ciaddr = ciaddr;
+        packet.options = options.iter().map(|(c, v)| (*c, v.to_vec())).collect();
+        packet.step()
+    };
+    let server = (54, SERVER_V4.octets());
+    let requested = |last| (50, [192, 0, 2, last]);
+    let discover = |client| message(1, client, &[], [0; 4]);
+    let request = |client, last| message(3, client, &[server, requested(last)], [0; 4]);
+    let lookups = || {
+        [
+            Step::Lookup("192.0.2.50", "fixed"),
+            Step::Lookup("192.0.2.100", "none"),
+            Step::Leases,
+        ]
+    };
+
+    let mut steps = vec![post(ADD, lease(MACS[0], "192.0.2.50", "fixed"))];
+    steps.extend([discover(1), request(1, 100)]);
+    for kind in [4, 7] {
+        steps.extend([
+            // Another client, another address, another subnet, no address.
+            message(kind, 2, &[server, requested(100)], [0; 4]),
+            message(kind, 1, &[server, requested(101)], [0; 4]),
+            message(kind, 1, &[server, (50, [198, 51, 100, 7])], [0; 4]),
+            message(kind, 1, &[server], [0; 4]),
+            Step::Leases,
+        ]);
+    }
+    steps.extend(lookups());
+    steps.push(Step::Advance(3601));
+    steps.extend(lookups());
+    // Only `ciaddr` names the address.
+    steps.extend([
+        discover(1),
+        request(1, 100),
+        message(4, 1, &[server], [192, 0, 2, 100]),
+        Step::Leases,
+    ]);
+
+    let two = Config {
+        two_addresses: true,
+        ..Config::default()
+    };
+    let dns_steps = vec![
+        message(1, 1, &[], [0; 4]),
+        {
+            let mut packet = V4::new(1, 2);
+            packet.options = vec![(55, vec![6])];
+            packet.step()
+        },
+        request(1, 100),
+        Step::V6(v6(1, 3, None, &[ia_na(None), option6(6, &[0, 23])])),
+    ];
+
+    let mut seen = Seen::default();
+    check(
+        &[(Config::default(), None, steps), (two, None, dns_steps)],
+        &mut seen,
+    )?;
+    assert!(seen.panics == 0 && seen.replies > 0);
 
     Ok(())
 }

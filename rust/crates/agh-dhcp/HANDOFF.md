@@ -19,41 +19,24 @@ behavior. The branch `prep-dhcp` is local and unmerged.
 - `tests/service.rs` option strings, hostname cases, and seeded random sequences
   compare against the live Go oracle. `GO-TEST-MAP.md` records remaining gaps.
 
-## Verification at this checkpoint
+## Verification (2026-12-28)
 
-- Focused DECLINE regression: PASS 1/1 after fix; pre-fix run exited 101 with
-  Go raw unicast plus UDP broadcasts versus Rust UDP broadcasts only.
-- Focused relay EUI-64 regression: PASS 1/1; pre-fix run exited 101 because Go
-  leases MAC `02:00:00:00:00:01` while Rust leases DUID MAC
-  `02:00:00:00:00:02`.
-- Full `cargo test -p agh-dhcp`: unit 5/5, database 42/42, service 8/9. All
-  packet, DB, HTTP, option, hostname, random, and new regression tests pass.
-  Only `configuration_requests_match_go` fails at case 0 step 69 because this
-  environment denies user namespaces: Go reports `netlinkrib: operation not
-  permitted`, Rust reports `no such network interface`. Native `unshare -Urnm`
-  and the temporary `rootlesskit unshare -nm` adapter both return
-  `unshare: Operation not permitted`.
-- Coordinator rerun of `cargo test --offline --manifest-path rust/Cargo.toml
-  -p agh-dhcp`: unit 5/5, database 42/42, service 8/9. The sole failure is
-  still `configuration_requests_match_go` at case 0 step 69, for the host
-  namespace error text above. The initial run without writable `GOCACHE`
-  failed because Go attempted to write its read-only default cache; the rerun
-  used `GOCACHE=rust/target/coord-dhcp-cache` and reached all tests.
-- Coordinator differential fuzz rerun: seed `2026122601`, 601.28 s,
-  11,650 sequences, 401,612 steps, 197,530 writes, 0 Go panics, statuses
-  `{200, 400}`. `random_sequences_match_go` passed.
-- `cargo fmt -p agh-dhcp -- --check`: PASS.
-- `cargo clippy -p agh-dhcp --all-targets -- -D warnings`: PASS.
-- `cargo check --target aarch64-unknown-linux-gnu -p agh-dhcp`: PASS.
+Cargo ran through `rust/tools/slot.sh` with `CARGO_BUILD_JOBS=2`, toolchain 1.97.
 
-All Cargo commands used `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2` through
-`rust/tools/slot.sh`.
+- `cargo test -p agh-dhcp`: unit 5/5, database 42/42, service 11/11.
+- Fuzz, seed `2026122601`, 601.52 s: 9750 sequences, 336088 steps, 165127
+  writes, 0 Go panics, statuses `{200, 400}`, 0 differences.
+- `oracle/dhcp/netns/run.sh` inside `unshare -Urnm`: DHCPv4, DHCPv6 and RA over
+  a veth pair, 28 frames per side, 0 differences.
+- `cargo fmt --check`, `clippy --all-targets -D warnings` and
+  `cargo check --target aarch64-unknown-linux-gnu` pass.
+
+Database read, open and replace errors now carry the Go text (`reading db: open
+PATH: ...`, `writing db: ...`); `database_io_errors_match_go` failed before.
 
 ## Remaining gaps / next actions
 
-- Namespace/veth evidence is stale: the historical 28-frame-per-side run
-  predates the current code, and this environment cannot execute `unshare`.
-- Permission/read/write I/O failures and their exact Go error text are not
-  injected; `GO-TEST-MAP.md` lists the remaining DHCPv4/v6 test gaps.
+- Rust does not write the Go log line `dhcpv4: bad option string at index N`.
+- `oracle/dhcp/GO-TEST-MAP.md` lists the rows still partial, mostly DHCPv6.
 - Application wiring and workspace integration are coordinator work. This
   branch has not been merged.
