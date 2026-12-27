@@ -79,6 +79,19 @@ project completion criteria.
 - The required 600-second differential fuzz and workspace test have not run.
   Do not claim Scope 6 complete; namespace/veth is still blocked as recorded
   below.
+- The next mapped DHCPv6 slice is legacy Confirm with an expired dynamic
+  lease. Go oracle subtest `v6_confirm_with_expired_dynamic_lease` passes and
+  asserts the wire-decoded lifetime `1193022h28m16s` (`2^32 - 86400` seconds):
+  the Go packet encoder wraps the negative remaining duration to uint32. A
+  worktree-local-cache invocation of
+  `rtk proxy go test -count=1 -v ./rust/oracle/dhcp -run
+  '^TestLegacyOracleBehaviors/v6_confirm_with_expired_dynamic_lease$'` passed.
+  The Rust full-wire regression
+  `legacy_v6_confirm_with_expired_dynamic_lease_matches_go_wire`,
+  and its packet builder are added but have not run because Scope 9 owns the
+  Cargo slot. Static source review predicts the current Rust `saturating_sub`
+  emits zero instead; verify the regression red before changing production
+  code when the slot is allocated.
 - Test-first commit `a562319` adds `legacy_database_envelope_edges_match_go`
   for legacy DB comparisons covering a missing file, `{}`, JSON `null`, unknown
   integer version, invalid rows, array root, and string `version`; the loader
@@ -226,9 +239,10 @@ project completion criteria.
 
 ## Current slot state
 
-- The latest exclusive DHCP Cargo checkpoint is complete and the slot is
-  released. No Cargo process is running for this worktree. The 600-second fuzz
-  and any later workspace run need a separately assigned slot.
+- Scope 9 currently owns the Cargo slot. No Cargo process is running for this
+  worktree. The newly added expired-Confirm Rust regression is pending; do not
+  run Cargo here until the coordinator assigns the next slot. The 600-second
+  fuzz and any later workspace run also need separate allocation.
 - Namespace/veth remains blocked by the recorded `unshare -Urnm true` failure
   (`Operation not permitted`); no DHCPv4/v6 namespace proof is available.
 

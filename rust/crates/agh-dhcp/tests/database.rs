@@ -1543,6 +1543,57 @@ fn legacy_v6_renewal_and_server_id_policy_match_go() -> Result<(), Box<dyn std::
 }
 
 #[test]
+fn legacy_v6_confirm_with_expired_dynamic_lease_matches_go_wire()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mac = [2, 0, 0, 0, 0, 1];
+    let ip = Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100);
+    let packet = v6_confirm_packet(mac, ip);
+    let server_id = vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff];
+    let file = br#"{"version":1,"leases":[{"expires":"1999-12-31T00:00:00Z","ip":"2001:db8::100","hostname":"expired-v6","mac":"02:00:00:00:00:01","static":false}]}"#;
+
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "range_start_v6": "2001:db8::100",
+            "lease_duration": 86400
+        },
+        "file": base64(file),
+        "steps": [{"op": "v6", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no write list"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| {
+            std::io::Error::other("Go oracle returned no expired-lease confirm reply")
+        })?;
+
+    let config = LegacyV6Config {
+        range_start: ip,
+        lease_duration_seconds: 86_400,
+        server_id,
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let lease = Lease {
+        ip: IpAddr::V6(ip),
+        expiry: Time::from_unix_nanos(946_598_400_000_000_000),
+        hostname: "expired-v6".to_owned(),
+        mac: mac.to_vec(),
+        is_static: false,
+    };
+    let mut server = LegacyV6Server::new(config, vec![lease])?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no confirm reply"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
 fn legacy_v6_request_with_mismatched_ia_is_ignored_like_go()
 -> Result<(), Box<dyn std::error::Error>> {
     let mac = [2, 0, 0, 0, 0, 1];
@@ -1851,6 +1902,22 @@ fn v6_request_packet(mac: [u8; 6], server_id: &[u8], ip: Ipv6Addr) -> Vec<u8> {
     ia_na.extend_from_slice(&[0, 5, 0, 24]);
     ia_na.extend_from_slice(&ip.octets());
     ia_na.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0]);
+    packet.extend_from_slice(&[0, 3, 0, ia_na.len() as u8]);
+    packet.extend_from_slice(&ia_na);
+
+    packet
+}
+
+fn v6_confirm_packet(mac: [u8; 6], ip: Ipv6Addr) -> Vec<u8> {
+    let mut packet = vec![4, 0, 0, 1];
+    let client_duid = [0, 3, 0, 1, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]];
+    packet.extend_from_slice(&[0, 1, 0, client_duid.len() as u8]);
+    packet.extend_from_slice(&client_duid);
+
+    let mut ia_na = vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    ia_na.extend_from_slice(&[0, 5, 0, 24]);
+    ia_na.extend_from_slice(&ip.octets());
+    ia_na.extend_from_slice(&[0; 8]);
     packet.extend_from_slice(&[0, 3, 0, ia_na.len() as u8]);
     packet.extend_from_slice(&ia_na);
 

@@ -767,4 +767,30 @@ func TestLegacyOracleBehaviors(t *testing.T) {
 		assert.Nil(t, res[14].File)
 		assert.Equal(t, "no_listener", res[15].Outcome)
 	})
+
+	t.Run("v6_confirm_with_expired_dynamic_lease", func(t *testing.T) {
+		res := runLegacy(t, lRequest{
+			Op: "legacy",
+			Config: lConfig{
+				RangeStart6:   "2001:db8::100",
+				LeaseDuration: 86400,
+			},
+			File: stored(storedLease("2001:db8::100", "expired-v6", 1, expired)),
+			Steps: []lStep{
+				p6{typ: dhcpv6.MessageTypeConfirm, n: 1, ip: "2001:db8::100"}.step(),
+			},
+		})
+		require.Len(t, res, 1)
+		require.Len(t, res[0].Writes, 1)
+		msg, err := dhcpv6.MessageFromBytes(res[0].Writes[0].Payload)
+		require.NoError(t, err)
+		ia := msg.Options.OneIANA()
+		require.NotNil(t, ia)
+		addr := ia.Options.OneAddress()
+		require.NotNil(t, addr)
+		assert.Equal(t, dhcpv6.MessageTypeReply, msg.MessageType)
+		// The Go packet encoder casts this negative duration to uint32 seconds,
+		// preserving this wraparound as observable wire behavior.
+		assert.Equal(t, "1193022h28m16s", addr.ValidLifetime.String())
+	})
 }
