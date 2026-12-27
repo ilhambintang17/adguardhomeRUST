@@ -16,12 +16,33 @@ Fixed there:
 - DoT/DoH/DoQ stamps take port and SNI from a `host:port` provider name.
 - `plain_proxy_go` flakiness: cached TTL across a second (see GO-TEST-MAP.md).
 
+Review fixes in `1e827fb5` (each new test failed without the fix, except the
+two HTTP/3 huge-frame tests):
+
+- h3 0.0.9 already refuses HEADERS over 1 MiB and SETTINGS over 64 KiB at the
+  frame header, and streams unknown and DATA frames, so no wrapper was added.
+  The two tests guard an upgrade.
+- DoQ listener: request slot per connection and stream (on a port shared with
+  DoH3 the connection's slot is taken after the handshake), 10 s stream
+  read/write deadline, 30 s without a new stream closes, edns-tcp-keepalive
+  closes with code 2, packets under 17 bytes are dropped.
+- DoQ/DoT/DoH upstreams check only what Go checks; DoT keeps the request ID and
+  always redials once; error texts are Go's (oracle mode `exchange`). Network
+  causes after the Go prefix are Rust's wording.
+- URL credentials go out as Basic auth; the address redacts the password.
+- `RaceHttp3` probes once and keeps the winner until an exchange fails.
+- HTTP/3 setup is under the deadline; a failed client is dropped and a cached
+  one retried after a timeout or lost connection.
+
+Not ported: Go refuses non-QUERY/NOTIFY DoQ requests received as 0-RTT data;
+a failed DoQ exchange on a new connection does not drop that connection.
+
 Commands (all with `RUSTUP_TOOLCHAIN=1.97`, prefixed by
 `sh <repo>/rust/tools/slot.sh env CARGO_BUILD_JOBS=2`, from the worktree root):
 
 ```text
 cargo test --no-fail-fast --manifest-path rust/Cargo.toml -p agh-dnsproxy
-  12 lib, 10 behaviour, 8 oracle, 31 transports: all pass
+  11 lib, 10 behaviour, 10 oracle, 41 transports: all pass
 cargo clippy --manifest-path rust/Cargo.toml -p agh-dnsproxy --all-targets -- -D warnings
   pass
 cargo fmt --manifest-path rust/Cargo.toml -p agh-dnsproxy -- --check
@@ -29,7 +50,7 @@ cargo fmt --manifest-path rust/Cargo.toml -p agh-dnsproxy -- --check
 cargo check --manifest-path rust/Cargo.toml --target aarch64-unknown-linux-gnu -p agh-dnsproxy
   fails: aws-lc-sys cannot find aarch64-linux-gnu-gcc (not installed)
 AGH_FUZZ_SECS=600 cargo test --manifest-path rust/Cargo.toml -p agh-dnsproxy --test oracle plain_proxy_go -- --exact --nocapture
-  pass: 20310 scripts, 0 differences, seed 1740982397065458011, 601.76 s (on 91fcb3dc)
+  pass: 20310 scripts, 0 differences, seed 1740982397065458011; repeated on 1e827fb5: 17494 scripts, 0 differences, 601.87 s
 ```
 
 Requests for the `agh-dnscrypt` owner:
