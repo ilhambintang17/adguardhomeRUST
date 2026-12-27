@@ -147,3 +147,12 @@ Next:
 
     AGH_FUZZ_SECS=600 sh <repo>/rust/tools/slot.sh env CARGO_BUILD_JOBS=2 \
       cargo test -p agh-dnscrypt --test oracle hostile_packets_same_as_go -- --nocapture
+
+## Resumed hostile differential (2026-12-28)
+
+Coordinator reran the exact hostile Go/Rust differential test above with
+`AGH_FUZZ_SEED=1879181995` and `AGH_FUZZ_SECS=600` through `slot.sh`.
+Result: PASS after 625.07 seconds; 219,984 server packets and 27,498 client
+cases (6,571 accepted), zero differences. The prior stopped-run note is
+historical; this closes that specific outstanding fuzz item. No other crate
+gate or workspace result is implied by this test.
