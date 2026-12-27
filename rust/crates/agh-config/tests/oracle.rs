@@ -200,6 +200,52 @@ fn normalize(input: &str, outcome: Outcome) -> Outcome {
     }
 }
 
+/// Go writes keys that it can't order, times and NaNs among numbers, in the
+/// random order of its map.  Such an output is right only if it is, byte for
+/// byte, what Go gives in one of its runs: `run` is one more run.
+fn go_gives(want: &Outcome, got: &Outcome, mut run: impl FnMut() -> Outcome) -> bool {
+    let unordered = |out: &Outcome| {
+        out.as_ref().ok().map(|out| {
+            let mut lines: Vec<String> = out.lines().map(str::to_owned).collect();
+            lines.sort();
+
+            lines
+        })
+    };
+
+    unordered(want).is_some()
+        && unordered(want) == unordered(got)
+        && (0..256).any(|_| run() == *got)
+}
+
+#[test]
+fn only_an_order_of_go_is_accepted() {
+    let ok = |s: &str| Ok::<String, String>(s.to_owned());
+    let (ab, ba) = (ok("a\nb\n"), ok("b\na\n"));
+    // Go never gives this order.
+    assert!(!go_gives(&ab, &ba, || ab.clone()));
+    // Go gives it now and then.
+    let mut runs = 0;
+    assert!(go_gives(&ab, &ba, || {
+        runs += 1;
+        if runs % 7 == 0 {
+            ba.clone()
+        } else {
+            ab.clone()
+        }
+    }));
+    // Other lines and errors are never a matter of order.
+    assert!(!go_gives(&ab, &ok("a\nc\n"), || ok("a\nc\n")));
+    let err = Err("x".to_owned());
+    assert!(!go_gives(&err, &ab, || ab.clone()));
+
+    // The same with the oracle and a document that Go writes in one order.
+    let mut go = Oracle::start();
+    let want = go.call(&Op::Yaml, b"a: 1\nb: 2\n");
+    let swapped = ok("b: 2\na: 1\n");
+    assert!(!go_gives(&want, &swapped, || go.call(&Op::Yaml, b"a: 1\nb: 2\n")));
+}
+
 /// Returns a description of the difference, if there is one.
 fn differ(go: &mut Oracle, op: &Op, body: &[u8]) -> Option<String> {
     let input = String::from_utf8_lossy(body).into_owned();
@@ -211,23 +257,8 @@ fn differ(go: &mut Oracle, op: &Op, body: &[u8]) -> Option<String> {
     if want == got {
         return None;
     }
-    // Go writes keys that it can't order, times and NaNs among numbers, in
-    // the random order of its map.  Such an output is right if Go gives it in
-    // one of its runs.
-    let unordered = |out: &Outcome| {
-        out.as_ref().ok().map(|out| {
-            let mut lines: Vec<String> = out.lines().map(str::to_owned).collect();
-            lines.sort();
-
-            lines
-        })
-    };
-    if unordered(&want).is_some() && unordered(&want) == unordered(&got) {
-        for _ in 0..256 {
-            if normalize(&input, go.call(op, body)) == got {
-                return None;
-            }
-        }
+    if go_gives(&want, &got, || normalize(&input, go.call(op, body))) {
+        return None;
     }
     // The whole input is kept, to make a fixed case of it.
     static SAVED: AtomicUsize = AtomicUsize::new(0);

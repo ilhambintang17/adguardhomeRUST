@@ -63,6 +63,12 @@ pub(crate) trait Target {
     }
 
     fn mapping(&mut self, c: &mut Constructor<'_>, id: usize) -> Construction {
+        // Go resolves the merge keys before it looks at the target, so their
+        // errors come first.
+        if c.effective_mapping(id, false)?.is_none() {
+            return Ok(false);
+        }
+
         Ok(c.tag_error(id, MAP, &self.type_name()))
     }
 }
