@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -544,6 +545,26 @@ func TestLegacyOracle(t *testing.T) {
 	want, err := os.ReadFile(golden)
 	require.NoError(t, err)
 	assert.Equal(t, string(want), string(data))
+}
+
+func TestGoDHCPv4FrameHelperOversizeLengths(t *testing.T) {
+	res := runLegacy(t, lRequest{
+		Op: "legacy",
+		Config: lConfig{
+			GatewayIP:  "192.0.2.1",
+			SubnetMask: "255.255.255.0",
+			RangeStart: "192.0.2.100",
+			RangeEnd:   "192.0.2.200",
+		},
+		Steps: []lStep{{Op: "frame_oversize", Packet: make([]byte, 65_508)}},
+	})
+	require.Len(t, res, 1)
+	assert.Equal(t, "ok", res[0].Outcome)
+	require.Len(t, res[0].Writes, 1)
+	frame := res[0].Writes[0].Payload
+	assert.Len(t, frame, 65_550)
+	assert.Zero(t, binary.BigEndian.Uint16(frame[16:18]), "IPv4 total length wraps at 65536")
+	assert.Equal(t, uint16(65_516), binary.BigEndian.Uint16(frame[38:40]))
 }
 
 // TestLegacyOracleBehaviors states, independently of the golden file, the

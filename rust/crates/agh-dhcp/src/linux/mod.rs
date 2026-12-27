@@ -22,6 +22,8 @@ use crate::{ConflictProbe, Destination, Dhcp};
 
 /// How often a listener looks whether it has to stop.
 const POLL: Duration = Duration::from_millis(100);
+/// Receive cap used by Go's DHCPv4 and DHCPv6 server loops.
+const DHCP_PACKET_BUFFER_SIZE: usize = 4096;
 
 /// The system settings that other parts of the application own.
 pub trait SystemNet: Send + Sync + 'static {
@@ -189,7 +191,7 @@ impl Host for LinuxHost {
         let udp = udp_socket(&iface.name, (Ipv4Addr::UNSPECIFIED, 67).into())
             .map_err(|e| format!("creating ipv4 udp connection: {e}"))?;
         let iface = iface.clone();
-        let mut buffer = vec![0; 1 << 16];
+        let mut buffer = vec![0; DHCP_PACKET_BUFFER_SIZE];
         Worker::spawn("dhcpv4", move || {
             let Ok((length, peer)) = udp.recv_from(&mut buffer) else {
                 return;
@@ -227,7 +229,7 @@ impl Host for LinuxHost {
         ] {
             udp.join_multicast_v6(&group, iface.index).map_err(text)?;
         }
-        let mut buffer = vec![0; 1 << 16];
+        let mut buffer = vec![0; DHCP_PACKET_BUFFER_SIZE];
         Worker::spawn("dhcpv6", move || {
             let Ok((length, peer)) = udp.recv_from(&mut buffer) else {
                 return;

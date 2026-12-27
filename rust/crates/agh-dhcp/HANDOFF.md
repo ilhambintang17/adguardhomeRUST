@@ -16,20 +16,48 @@ behavior. The branch `prep-dhcp` is local and unmerged.
   precedence over the inner DUID MAC. `relay_peer_eui64_overrides_duid_mac_like_go`
   is a live-Go lease-list regression; it failed before the parser fix and
   passes after it.
+- Linux ICMP address checks now use one three-second deadline for the whole
+  receive loop. Repeated unrelated packets cannot restart the timeout;
+  `answered_has_total_deadline_when_irrelevant_packets_keep_arriving` was RED
+  before the fix and GREEN after it.
+- DHCP receive buffers are 4096 bytes, matching Go `server4.Server.Serve` and
+  `server6.Server.Serve`. `TestGoDHCPv4ServerUses4096ByteReceiveBuffer` checks
+  the actual Go server boundary. The direct Go Ethernet helper separately
+  accepts an oversized payload and wraps IPv4 total length; production cannot
+  reach that input through the 4096-byte receive path. Rust now checks frame
+  length arithmetic and rejects unrepresentable serialized lengths without a
+  panic (`oversized_unicast_reply_rejects_unrepresentable_frame_length`).
 - `tests/service.rs` option strings, hostname cases, and seeded random sequences
   compare against the live Go oracle. `GO-TEST-MAP.md` records remaining gaps.
 
-## Verification (2026-12-28)
+## Verification (2026-12-28; new fixes pending complete gates)
 
 Cargo ran through `rust/tools/slot.sh` with `CARGO_BUILD_JOBS=2`, toolchain 1.97.
+The focused deadline test failed before the source change (5.00 s, 11 unrelated
+reads) and passes after it (1/1, 3.00 s). The oversized frame test failed before
+the source change with an integer overflow panic and passes after it (1/1).
+The focused Go tests passed, and the full Go oracle package passed after adding
+the receive-boundary and helper-length checks:
+`go test -count=1 ./rust/oracle/dhcp` (10.798 s).
 
-- `cargo test -p agh-dhcp`: unit 5/5, database 42/42, service 11/11.
-- Fuzz, seed `2026122601`, 601.52 s: 9750 sequences, 336088 steps, 165127
-  writes, 0 Go panics, statuses `{200, 400}`, 0 differences.
-- `oracle/dhcp/netns/run.sh` inside `unshare -Urnm`: DHCPv4, DHCPv6 and RA over
-  a veth pair, 28 frames per side, 0 differences.
-- `cargo fmt --check`, `clippy --all-targets -D warnings` and
-  `cargo check --target aarch64-unknown-linux-gnu` pass.
+The first full Rust package attempt used the host read-only Go cache and failed
+to launch Go tests; this was an environment setup failure. Retried unchanged
+with a writable `GOCACHE` under `unshare -Urnm` and elevated sandbox:
+`unshare -Urnm sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml
+-p agh-dhcp` passed, unit 7/7, database 42/42, service 11/11, doc tests 0.
+The prior restricted run's
+`configuration_requests_match_go` error was environmental (Go netlink
+permission denied; Rust could not find the test interface).
+
+`cargo fmt --manifest-path rust/Cargo.toml -p agh-dhcp -- --check`,
+`cargo clippy --manifest-path rust/Cargo.toml -p agh-dhcp --all-targets -- -D
+warnings`, and `cargo check --manifest-path rust/Cargo.toml -p agh-dhcp --target
+aarch64-unknown-linux-gnu` all passed through `rust/tools/slot.sh`.
+
+- Current source still needs post-fix formatting, clippy, aarch64, 600 s fuzz,
+  and veth/netns evidence. The older 601.52 s fuzz (9750 sequences, 336088
+  steps, 165127 writes, 0 Go panics, 0 differences), old 28-frame veth result,
+  and old lint/target checks predate these fixes and do not satisfy those gates.
 
 Database read, open and replace errors now carry the Go text (`reading db: open
 PATH: ...`, `writing db: ...`); `database_io_errors_match_go` failed before.

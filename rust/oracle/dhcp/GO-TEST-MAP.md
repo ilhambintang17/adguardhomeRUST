@@ -23,7 +23,7 @@ Case names refer to `legacy_test.go`; their full output is in
 | `TestPrepareOptions` | Partial: all implicit options, explicit types, deletion, repeated-code priority and two interface DNS addresses (`declines_lookups_and_two_addresses_match_go`) are compared. The bad-option log line is not written. |
 | `TestDHCPConn_WriteTo_common` (Linux) | Partial: the real `dhcpConn.WriteTo` runs over recording connections for unicast-MAC, unicast-IP and broadcast; write and wrap errors are not injected. |
 | `TestDHCPConn_WriteTo_common` (BSD) | Exception: BSD-only file, not built on Linux. |
-| `TestBuildEtherPkt` (Linux) | Partial: whole Ethernet frames are in the oracle output; the golden file records MACs, IPs, ports and TTL, not checksums. |
+| `TestBuildEtherPkt` (Linux) | Partial: whole Ethernet frames are in the oracle output; the golden file records MACs, IPs, ports and TTL, not checksums. `TestGoDHCPv4FrameHelperOversizeLengths` separately records actual Go helper behavior for a 65,508-byte payload: 65,550-byte frame, wrapped IPv4 Total Length 0, UDP length 65,516. This direct-helper quirk is unreachable through Go's production server receive buffer. |
 | `TestBuildEtherPkt` (BSD) | Exception: BSD-only. |
 | `TestV4Server_Send` (Linux) | Covered: relay, relay NAK, NAK broadcast, `ciaddr` unicast, MAC unicast and broadcast-flag destinations in `TestLegacyOracle`. |
 | `TestV4Server_Send` (BSD) | Exception: BSD-only. |
@@ -106,7 +106,7 @@ below describe future-service behavior only. Scope 6 parity is measured against
 | `TestIPv4Config_Options` | Partial: custom v4 domain-name option is emitted exactly; all option priority/deletion/built-in cases are not. |
 | `TestBitSet` | Partial: allocation and block behavior exercise the bitset indirectly; every bit boundary case is not. |
 | `TestICMPAddressChecker_IsAvailable` | Covered: `TestICMPCheckerOracle` (`icmp_check`) over a scripted connection; IPv4 peers only, no IPv6 or zone rows. |
-| `TestICMPAddressChecker_IsAvailable_unrelated` | Covered: `unrelated_then_reply`. |
+| `TestICMPAddressChecker_IsAvailable_unrelated` | Covered: `unrelated_then_reply`; Rust's `answered_has_total_deadline_when_irrelevant_packets_keep_arriving` additionally proves a stream of irrelevant packets cannot extend the overall 3-second deadline (RED before fix, GREEN after). |
 | `TestICMPAddressChecker_IsAvailable_otherPeer` | Covered: `other_peer`, `unknown_peer`. |
 | `TestICMPAddressChecker_IsAvailable_connError` | Covered: `write_error`, `read_error`, `no_reply`. |
 | `TestICMPAddressChecker_IsAvailable_closeError` | Covered: `close_error_after_reply`, `close_error_no_reply`. |
@@ -136,6 +136,19 @@ below describe future-service behavior only. Scope 6 parity is measured against
 | `TestIPRange_Contains` (service) | Partial: packet on-link/off-link response cases are covered; full table is not. |
 | `TestIPRange_Find` (service) | Partial: allocation and release are covered; exhaustion scan table is not. |
 | `TestIPRange_Offset` (service) | Exception: internal offset representation is not an external contract. |
+
+## Added boundary regressions
+
+`receive_limit_test.go::TestGoDHCPv4ServerUses4096ByteReceiveBuffer` invokes
+the actual Go `server4.Server.Serve` with a fake `net.PacketConn` and verifies
+the server reads into a 4096-byte buffer. Both Go DHCPv4 and DHCPv6 server
+implementations use that receive size. Rust's service now uses the same buffer
+size; its production parity is covered by the Go boundary test and the seeded
+service differential run, which remains pending for the newest Rust changes.
+Rust's `oversized_unicast_reply_rejects_unrepresentable_frame_length` is a
+defensive serializer test: Go's direct helper wraps the length fields as
+documented above, while a production packet from the Go receive path cannot
+contain a payload larger than 4096 bytes.
 
 ## Explicit protocol limits
 

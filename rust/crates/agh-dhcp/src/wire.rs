@@ -37,8 +37,11 @@ pub fn v4_writes(
             match <[u8; 6]>::try_from(mac.as_slice()) {
                 Ok(mac) => match <[u8; 6]>::try_from(iface_mac) {
                     Ok(source_mac) => {
-                        let frame = udp_frame(source_mac, mac, server_ip, *yiaddr, reply);
-                        writes.push(Write::Frame(mac, frame));
+                        if let Some(frame) = udp_frame(source_mac, mac, server_ip, *yiaddr, reply) {
+                            writes.push(Write::Frame(mac, frame));
+                        } else {
+                            error = Some("serializing layers: packet exceeds IPv4 maximum length");
+                        }
                     }
                     Err(_) => error = Some("serializing layers: invalid src MAC"),
                 },
@@ -83,7 +86,7 @@ pub(crate) fn udp_frame(
     source: Ipv4Addr,
     dest: Ipv4Addr,
     payload: &[u8],
-) -> Vec<u8> {
+) -> Option<Vec<u8>> {
     let datagram = Datagram {
         source_mac,
         dest_mac,
@@ -97,7 +100,11 @@ pub(crate) fn udp_frame(
 
 /// `udp4pkt` of `nclient4`: the discovery that looks for other servers, sent
 /// without a source address.
-pub(crate) fn discovery_frame(source_mac: [u8; 6], broadcast: Ipv4Addr, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn discovery_frame(
+    source_mac: [u8; 6],
+    broadcast: Ipv4Addr,
+    payload: &[u8],
+) -> Option<Vec<u8>> {
     let datagram = Datagram {
         source_mac,
         dest_mac: [0xff; 6],
@@ -108,11 +115,14 @@ pub(crate) fn discovery_frame(source_mac: [u8; 6], broadcast: Ipv4Addr, payload:
     frame(&datagram, 0, payload)
 }
 
-fn frame(datagram: &Datagram, fragment: u8, payload: &[u8]) -> Vec<u8> {
-    let udp_len = 8 + payload.len() as u16;
+fn frame(datagram: &Datagram, fragment: u8, payload: &[u8]) -> Option<Vec<u8>> {
+    let udp_len = 8_usize.checked_add(payload.len())?;
+    let ip_len = 20_usize.checked_add(udp_len)?;
+    let udp_len = u16::try_from(udp_len).ok()?;
+    let ip_len = u16::try_from(ip_len).ok()?;
     let mut ip = [0_u8; 20];
     ip[0] = 0x45;
-    ip[2..4].copy_from_slice(&(20 + udp_len).to_be_bytes());
+    ip[2..4].copy_from_slice(&ip_len.to_be_bytes());
     ip[6] = fragment;
     ip[8] = 64;
     ip[9] = 17;
@@ -140,7 +150,7 @@ fn frame(datagram: &Datagram, fragment: u8, payload: &[u8]) -> Vec<u8> {
     frame.extend_from_slice(&udp);
     frame.extend_from_slice(payload);
 
-    frame
+    Some(frame)
 }
 
 /// The payload of a UDP datagram to `port` in an Ethernet frame, like
@@ -219,6 +229,33 @@ mod tests {
     }
 
     #[test]
+    fn oversized_unicast_reply_rejects_unrepresentable_frame_length() {
+        let destination = Destination::Unicast {
+            mac: vec![2, 0, 0, 0, 0, 1],
+            yiaddr: Ipv4Addr::new(192, 0, 2, 100),
+        };
+        let reply = vec![0; 65_508];
+        let result = std::panic::catch_unwind(|| {
+            v4_writes(
+                &destination,
+                &[2, 0, 0, 0, 0, 2],
+                Ipv4Addr::new(192, 0, 2, 2),
+                Ipv4Addr::new(192, 0, 2, 255),
+                &reply,
+            )
+        });
+
+        assert!(result.is_ok(), "oversized frame length must not panic");
+        let (writes, error) = result.unwrap();
+        assert!(
+            error.is_some_and(|error| error.contains("serializing layers")),
+            "oversized frame must report a serialization error"
+        );
+        assert_eq!(writes.len(), 2, "broadcast fallback is still attempted");
+        assert!(writes.iter().all(|write| matches!(write, Write::Udp(_))));
+    }
+
+    #[test]
     fn frame_checksums_verify() {
         let frame = udp_frame(
             [2, 0, 0, 0, 0, 1],
@@ -226,7 +263,8 @@ mod tests {
             Ipv4Addr::new(192, 0, 2, 2),
             Ipv4Addr::new(192, 0, 2, 100),
             &[1, 2, 3],
-        );
+        )
+        .expect("small payload fits an IPv4 frame");
         assert_eq!(checksum(&[&frame[14..34]]), 0);
         let pseudo = [0, 17, 0, 11];
         assert_eq!(checksum(&[&frame[26..34], &pseudo, &frame[34..]]), 0);

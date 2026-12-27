@@ -314,6 +314,27 @@ func (o *oracleServer) step(ctx context.Context, st oracleStep) (res *oracleStep
 				res.Outcome = "reply"
 			}
 		}
+	case "frame_oversize":
+		if o.conn == nil {
+			res.Outcome = "no_listener"
+			break
+		}
+		peer := &dhcpUnicastAddr{
+			HardwareAddr: net.HardwareAddr{0x02, 0, 0, 0, 0, 1},
+			yiaddr:       net.IPv4(192, 0, 2, 100),
+		}
+		frame, err := o.conn.buildEtherPkt(st.Packet, peer)
+		if err != nil {
+			res.Outcome = "error"
+			o.errs = append(o.errs, err.Error())
+		} else {
+			res.Outcome = "ok"
+			o.writes = append(o.writes, oracleWrite{
+				Conn:    "raw",
+				Dest:    peer.HardwareAddr.String(),
+				Payload: frame,
+			})
+		}
 	case "advance":
 		// The clock of the synctest bubble is virtual.
 		time.Sleep(time.Duration(st.Seconds) * time.Second)
