@@ -3,12 +3,13 @@
 ## Current takeover state — 2026-12-27
 
 Branch `s3-dnsproxy`, worktree `.worktrees/s3-dnsproxy`. The latest scoped test
-commit is `24caaa5` (`wip: align DoT pool test coverage`), following
-`7d15969` (`wip: cover concurrent DoT exchanges`) and `a29af82` (`wip: add
-DoT and truncated DoQ cases`). Together they cover ten serial DoT exchanges,
-concurrent DoT requests, pooled DoT reconnect/deadline behavior, and truncated
-DoQ listener input. They are not yet run because the Cargo slot is held by the
-DHCP agent.
+commit is `eaf1f80` (`wip: stabilize DoT deadline and race cases`), following
+`24caaa5` (`wip: align DoT pool test coverage`), `7d15969` (`wip: cover
+concurrent DoT exchanges`), and `a29af82` (`wip: add DoT and truncated DoQ
+cases`). Together they cover ten serial DoT exchanges, concurrent DoT
+requests released by a barrier, pooled DoT reconnect/deadline behavior, and
+truncated DoQ listener input. They are not yet run because the Cargo slot is
+held by the DHCP agent.
 `rustfmt --edition 2024 --check` and `git diff --check` passed on the test
 changes; this does not establish compilation or behavior.
 
