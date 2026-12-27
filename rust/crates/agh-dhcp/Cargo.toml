@@ -13,4 +13,7 @@ workspace = true
 agh-base = { path = "../agh-base" }
 agh-os = { path = "../agh-os" }
 agh-json = { path = "../agh-json" }
+parking_lot.workspace = true
+
+[dev-dependencies]
 serde_json.workspace = true

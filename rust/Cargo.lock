@@ -33,6 +33,7 @@ dependencies = [
  "agh-base",
  "agh-json",
  "agh-os",
+ "parking_lot",
  "serde_json",
 ]
 

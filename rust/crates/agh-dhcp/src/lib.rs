@@ -2,9 +2,9 @@
 
 mod config;
 mod database;
-mod lease_table;
-mod legacy_v4;
-mod legacy_v6;
+mod hostname;
+mod v4;
+mod v6;
 
 use std::fmt;
 use std::io;
@@ -14,8 +14,19 @@ use agh_json::Time;
 
 pub use config::{V4ServerConf, validate_legacy_v4};
 pub use database::LeaseDb;
-pub use legacy_v4::{LegacyV4Config, LegacyV4Server};
-pub use legacy_v6::{LegacyV6Config, LegacyV6Server};
+pub use v4::{ConflictProbe, Destination, LegacyV4Config, LegacyV4Server};
+pub use v6::{LegacyV6Config, LegacyV6Server};
+
+/// What the server tells its listeners, the `LeaseChanged*` constants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notify {
+    Added = 0,
+    AddedStatic = 1,
+    RemovedStatic = 2,
+    RemovedAll = 3,
+    /// The leases must be persisted.
+    Store = 4,
+}
 
 /// A lease persisted by AdGuard Home's legacy DHCP server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,7 +47,6 @@ pub struct Lease {
 #[derive(Debug)]
 pub enum Error {
     Io(io::Error),
-    Json(serde_json::Error),
     AdGuard(agh_base::Error),
     Validation(String),
     InvalidDatabase(&'static str),
@@ -47,7 +57,6 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(err) => err.fmt(f),
-            Self::Json(err) => err.fmt(f),
             Self::AdGuard(err) => err.fmt(f),
             Self::Validation(err) => f.write_str(err),
             Self::InvalidDatabase(reason) => write!(f, "invalid DHCP lease database: {reason}"),
@@ -61,12 +70,6 @@ impl std::error::Error for Error {}
 impl From<io::Error> for Error {
     fn from(err: io::Error) -> Self {
         Self::Io(err)
-    }
-}
-
-impl From<serde_json::Error> for Error {
-    fn from(err: serde_json::Error) -> Self {
-        Self::Json(err)
     }
 }
 
