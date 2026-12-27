@@ -1,6 +1,10 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use agh_querylog::{QueryLog, QueryLogConfig, SearchParams, anonymize_ip};
+use agh_querylog::{FileQueryLog, LogEntry, QueryLog, QueryLogConfig, SearchParams, anonymize_ip};
+
+fn test_ok<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
+    result.unwrap_or_else(|error| panic!("{error}"))
+}
 
 #[test]
 fn anonymizes_ipv4_ipv6_and_v4_mapped_addresses() {
@@ -118,4 +122,199 @@ fn default_search_limit_matches_go_default() {
     assert_eq!(result.entries.len(), 500);
     assert_eq!(result.entries[0].time, 500);
     assert_eq!(result.oldest, Some(1));
+}
+
+#[test]
+fn decodes_legacy_go_query_log_reason_and_timestamp() {
+    let entry = test_ok(LogEntry::from_go_json(
+        r#"{"IP":"192.0.2.1","T":"2099-01-01T00:00:00Z","QH":"legacy.example","QT":"A","QC":"IN","Result":{"IPList":["127.0.0.1","127.0.0.2","::1"],"Reason":10},"Elapsed":1000}"#,
+    ));
+
+    assert_eq!(entry.host, "legacy.example");
+    assert_eq!(entry.client_ip, "192.0.2.1");
+    assert_eq!(entry.reason, "RewriteEtcHosts");
+    assert_eq!(entry.time, 4_070_908_800_000_000_000);
+}
+
+#[test]
+fn parses_http_search_criteria_and_go_parameter_fallbacks() {
+    let params = test_ok(SearchParams::parse_query(
+        "search=%22blocked.example%22&reason=FilteredBlackList&reason=RewriteEtcHosts&limit=10&offset=2",
+    ));
+    assert!(params.strict);
+    assert_eq!(params.term.as_deref(), Some("blocked.example"));
+    assert_eq!(params.reasons, ["FilteredBlackList", "RewriteEtcHosts"]);
+    assert_eq!(params.limit, 10);
+    assert_eq!(params.offset, 2);
+    assert_eq!(params.max_file_scan_entries, 0);
+
+    let fallback = test_ok(SearchParams::parse_query("limit=-1&offset=2"));
+    assert_eq!(fallback.limit, 500);
+    assert_eq!(fallback.offset, 2);
+    assert_eq!(fallback.max_file_scan_entries, 0);
+    assert!(SearchParams::parse_query("reason=invalid-reason").is_err());
+    assert!(SearchParams::parse_query("response_status=invalid-status").is_err());
+    assert!(SearchParams::parse_query("older_than=not-a-time").is_err());
+}
+
+#[test]
+fn legacy_response_status_criterion_filters_by_go_reason_groups() {
+    let mut log = QueryLog::new(QueryLogConfig {
+        enabled: true,
+        file_enabled: false,
+        mem_size: 3,
+    });
+    log.add("blocked.example", "192.0.2.1", "", "FilteredBlackList", 1);
+    log.add("parental.example", "192.0.2.2", "", "FilteredParental", 2);
+    log.add("rewrite.example", "192.0.2.3", "", "RewriteRule", 3);
+
+    let status = test_ok(SearchParams::parse_query(
+        "response_status=blocked&limit=10",
+    ));
+    let result = log.search(&status);
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(result.entries[0].host, "blocked.example");
+}
+
+#[test]
+fn file_query_log_rotates_and_searches_active_before_previous_file() {
+    let path = std::env::temp_dir().join(format!(
+        "agh-querylog-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    let _ = std::fs::remove_file(&path);
+    let files = FileQueryLog::new(&path);
+    test_ok(files.append_all(&[
+        LogEntry {
+            time: 0,
+            host: "old.example".to_owned(),
+            client_ip: "192.0.2.1".to_owned(),
+            client_id: String::new(),
+            reason: "NotFilteredNotFound".to_owned(),
+        },
+        LogEntry {
+            time: 20_000_000_000,
+            host: "latest-before-rotate.example".to_owned(),
+            client_ip: "192.0.2.2".to_owned(),
+            client_id: String::new(),
+            reason: "NotFilteredNotFound".to_owned(),
+        },
+    ]));
+    assert!(test_ok(files.rotate_if_due(30_000_000_000, 10_000_000_000)));
+    test_ok(files.append_all(&[LogEntry {
+        time: 31_000_000_000,
+        host: "new.example".to_owned(),
+        client_ip: "192.0.2.3".to_owned(),
+        client_id: String::new(),
+        reason: "NotFilteredNotFound".to_owned(),
+    }]));
+
+    let result = test_ok(files.search(
+        &[],
+        &SearchParams {
+            limit: 10,
+            ..SearchParams::default()
+        },
+    ));
+    let hosts: Vec<_> = result
+        .entries
+        .iter()
+        .map(|entry| entry.host.as_str())
+        .collect();
+    assert_eq!(
+        hosts,
+        ["new.example", "latest-before-rotate.example", "old.example"]
+    );
+
+    test_ok(files.clear());
+}
+
+#[test]
+fn querylog_batch_flush_and_search_include_file_records() {
+    let path = std::env::temp_dir().join(format!(
+        "agh-querylog-batch-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    let _ = std::fs::remove_file(&path);
+    let files = FileQueryLog::new(&path);
+    let mut log = QueryLog::new(QueryLogConfig {
+        enabled: true,
+        file_enabled: true,
+        mem_size: 2,
+    });
+    test_ok(log.add_and_flush(
+        &files,
+        "first.example",
+        "192.0.2.1",
+        "",
+        "NotFilteredNotFound",
+        1,
+    ));
+    assert_eq!(log.search(&SearchParams::default()).entries.len(), 1);
+    test_ok(log.add_and_flush(
+        &files,
+        "second.example",
+        "192.0.2.2",
+        "",
+        "NotFilteredNotFound",
+        2,
+    ));
+    assert!(log.search(&SearchParams::default()).entries.is_empty());
+
+    let result = test_ok(log.search_with_files(&files, &SearchParams::default()));
+    assert_eq!(result.entries.len(), 2);
+    assert_eq!(result.entries[0].host, "second.example");
+    assert_eq!(result.entries[1].host, "first.example");
+    test_ok(files.clear());
+}
+
+#[test]
+fn default_file_scan_cap_counts_nonmatching_records() {
+    const FILLERS: usize = 50_100;
+    let path = std::env::temp_dir().join(format!(
+        "agh-querylog-scan-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    let _ = std::fs::remove_file(&path);
+    let files = FileQueryLog::new(&path);
+    let mut entries = Vec::with_capacity(FILLERS + 1);
+    entries.push(LogEntry {
+        time: 0,
+        host: "oldest-marker.example".to_owned(),
+        client_ip: "192.0.2.1".to_owned(),
+        client_id: String::new(),
+        reason: "NotFilteredNotFound".to_owned(),
+    });
+    entries.extend((0..FILLERS).map(|index| LogEntry {
+        time: (index as i64 + 1) * 1_000_000_000,
+        host: format!("filler-{index:05}.example"),
+        client_ip: "192.0.2.1".to_owned(),
+        client_id: String::new(),
+        reason: "NotFilteredNotFound".to_owned(),
+    }));
+    test_ok(files.append_all(&entries));
+
+    let default_params = test_ok(SearchParams::parse_query("search=oldest-marker"));
+    assert!(
+        test_ok(files.search(&[], &default_params))
+            .entries
+            .is_empty()
+    );
+    let recent_params = test_ok(SearchParams::parse_query("search=filler-50099"));
+    let recent = test_ok(files.search(&[], &recent_params));
+    assert_eq!(recent.entries[0].host, "filler-50099.example");
+    let uncapped_params = test_ok(SearchParams::parse_query("search=oldest-marker&limit=10"));
+    let uncapped = test_ok(files.search(&[], &uncapped_params));
+    assert_eq!(uncapped.entries[0].host, "oldest-marker.example");
+
+    test_ok(files.clear());
 }

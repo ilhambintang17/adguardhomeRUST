@@ -1,7 +1,13 @@
 //! DNS query log behavior from `internal/querylog`.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+
+use agh_json::Value;
 
 /// Query log settings used by the in-memory query history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +35,93 @@ pub struct LogEntry {
     pub reason: String,
 }
 
+impl LogEntry {
+    /// Decodes the subset of a Go query log JSON line used by search.
+    ///
+    /// Legacy `Result.IPList` records are accepted; `Result.Reason` remains
+    /// the source of the historical `RewriteEtcHosts` reason.
+    pub fn from_go_json(line: &str) -> Result<Self, QueryLogError> {
+        let mut value = Value::Null;
+        agh_json::unmarshal(line.as_bytes(), &mut value)
+            .map_err(|err| QueryLogError::Json(err.to_string()))?;
+        let record = object(&value)
+            .ok_or_else(|| QueryLogError::Invalid("record must be an object".to_owned()))?;
+        let time_text = string_member(record, "T")
+            .ok_or_else(|| QueryLogError::Invalid("record timestamp is missing".to_owned()))?;
+        let time = agh_json::Time::parse_rfc3339(time_text.as_bytes())
+            .map_err(|err| QueryLogError::Invalid(err.to_string()))?
+            .unix_nanos();
+        let host = string_member(record, "QH").unwrap_or_default().to_owned();
+        let client_ip = string_member(record, "IP").unwrap_or_default().to_owned();
+        let client_id = string_member(record, "CID").unwrap_or_default().to_owned();
+        let reason_code = record
+            .get("Result")
+            .and_then(object)
+            .and_then(|result| result.get("Reason"))
+            .and_then(number_value)
+            .unwrap_or(0.0);
+        let reason = reason_from_code(reason_code).to_owned();
+
+        Ok(Self {
+            time,
+            host,
+            client_ip,
+            client_id,
+            reason,
+        })
+    }
+
+    fn go_json_line(&self) -> Result<Vec<u8>, QueryLogError> {
+        let mut result = BTreeMap::new();
+        result.insert(
+            "Reason".to_owned(),
+            Value::Number(reason_to_code(&self.reason) as f64),
+        );
+        let mut value = BTreeMap::new();
+        value.insert(
+            "T".to_owned(),
+            Value::String(agh_json::Time::from_unix_nanos(self.time).to_rfc3339_nano()),
+        );
+        value.insert("QH".to_owned(), Value::String(self.host.clone()));
+        value.insert("IP".to_owned(), Value::String(self.client_ip.clone()));
+        if !self.client_id.is_empty() {
+            value.insert("CID".to_owned(), Value::String(self.client_id.clone()));
+        }
+        value.insert("Result".to_owned(), Value::Object(result));
+
+        agh_json::marshal(&Value::Object(value)).map_err(|err| QueryLogError::Json(err.to_string()))
+    }
+}
+
+/// Errors while reading or writing Go-compatible query log files.
+#[derive(Debug)]
+pub enum QueryLogError {
+    /// File system operation failed.
+    Io(std::io::Error),
+    /// JSON decoding or encoding failed.
+    Json(String),
+    /// The record or query value is not valid.
+    Invalid(String),
+}
+
+impl fmt::Display for QueryLogError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(err) => err.fmt(f),
+            Self::Json(err) => write!(f, "json: {err}"),
+            Self::Invalid(err) => f.write_str(err),
+        }
+    }
+}
+
+impl std::error::Error for QueryLogError {}
+
+impl From<std::io::Error> for QueryLogError {
+    fn from(err: std::io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+
 /// Search parameters for query log memory records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchParams {
@@ -36,12 +129,20 @@ pub struct SearchParams {
     pub term: Option<String>,
     /// Exact filtering reason to include.
     pub reason: Option<String>,
+    /// Additional accepted reasons.  Go querylog accepts repeated `reason` keys.
+    pub reasons: Vec<String>,
+    /// Exact search when the HTTP `search` value is wrapped in double quotes.
+    pub strict: bool,
+    /// Legacy filtering status criterion, when present.
+    pub response_status: Option<String>,
     /// Include only records older than this Unix nanosecond timestamp.
     pub older_than: Option<i64>,
     /// Number of matching records to skip.
     pub offset: usize,
     /// Maximum number of records to return.  Zero returns no entries.
     pub limit: usize,
+    /// Maximum number of file records to inspect; zero means no cap.
+    pub max_file_scan_entries: usize,
 }
 
 impl Default for SearchParams {
@@ -49,10 +150,124 @@ impl Default for SearchParams {
         Self {
             term: None,
             reason: None,
+            reasons: Vec::new(),
+            strict: false,
+            response_status: None,
             older_than: None,
             offset: 0,
             limit: 500,
+            max_file_scan_entries: 50_000,
         }
+    }
+}
+
+impl SearchParams {
+    /// Parses query parameters used by the Go `/control/querylog` handler.
+    pub fn parse_query(query: &str) -> Result<Self, QueryLogError> {
+        let mut pairs = Vec::new();
+        for item in query
+            .trim_start_matches('?')
+            .split('&')
+            .filter(|item| !item.is_empty())
+        {
+            let (key, value) = item.split_once('=').unwrap_or((item, ""));
+            pairs.push((query_unescape(key)?, query_unescape(value)?));
+        }
+        let first = |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value)
+        };
+        let all = |name: &str| {
+            pairs
+                .iter()
+                .filter(|(key, _)| key == name)
+                .map(|(_, value)| value)
+        };
+
+        let mut params = Self::default();
+        if let Some(value) = first("search").filter(|value| !value.is_empty()) {
+            if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
+                params.strict = true;
+                params.term = Some(value[1..value.len() - 1].to_owned());
+            } else {
+                params.term = Some(value.to_owned());
+            }
+        }
+        if let Some(value) = first("older_than").filter(|value| !value.is_empty()) {
+            params.older_than = Some(
+                agh_json::Time::parse_rfc3339(value.as_bytes())
+                    .map_err(|err| QueryLogError::Invalid(err.to_string()))?
+                    .unix_nanos(),
+            );
+        }
+
+        if first("reason").is_some_and(|value| !value.is_empty()) {
+            for value in all("reason") {
+                if !is_reason_name(value) {
+                    return Err(QueryLogError::Invalid(format!(
+                        "reason: bad enum value: {value:?}"
+                    )));
+                }
+                params.reasons.push(value.to_owned());
+            }
+        }
+        if let Some(value) = first("response_status").filter(|value| !value.is_empty()) {
+            if !is_response_status(value) {
+                return Err(QueryLogError::Invalid(format!("invalid value {value}")));
+            }
+            params.response_status = Some(value.to_owned());
+        }
+
+        let (limit, limit_valid) = parse_query_integer(first("limit"), 500);
+        let (offset, offset_valid) = parse_query_integer(first("offset"), 0);
+        if offset > i32::MAX as usize - limit {
+            params.max_file_scan_entries = 50_000;
+            return Ok(params);
+        }
+        params.limit = limit;
+        params.offset = offset;
+        if limit_valid || offset_valid {
+            params.max_file_scan_entries = 0;
+        }
+
+        Ok(params)
+    }
+
+    fn matches(&self, entry: &LogEntry) -> bool {
+        if self.older_than.is_some_and(|time| entry.time >= time) {
+            return false;
+        }
+        if let Some(reason) = &self.reason {
+            if &entry.reason != reason {
+                return false;
+            }
+        }
+        if !self.reasons.is_empty() && !self.reasons.iter().any(|reason| reason == &entry.reason) {
+            return false;
+        }
+        if let Some(term) = &self.term {
+            let matched = [
+                entry.host.as_str(),
+                entry.client_ip.as_str(),
+                entry.client_id.as_str(),
+            ]
+            .into_iter()
+            .any(|value| {
+                if self.strict {
+                    value.eq_ignore_ascii_case(term)
+                } else {
+                    contains_fold(value, term)
+                }
+            });
+            if !matched {
+                return false;
+            }
+        }
+        self.response_status
+            .as_ref()
+            .is_none_or(|status| status_matches(status, &entry.reason))
     }
 }
 
@@ -111,6 +326,48 @@ impl QueryLog {
         });
     }
 
+    /// Adds a record and synchronously flushes the memory batch when file
+    /// logging is enabled and the configured buffer size has been reached.
+    pub fn add_and_flush(
+        &mut self,
+        files: &FileQueryLog,
+        host: impl Into<String>,
+        client_ip: impl Into<String>,
+        client_id: impl Into<String>,
+        reason: impl Into<String>,
+        time: i64,
+    ) -> Result<(), QueryLogError> {
+        self.add(host, client_ip, client_id, reason, time);
+        if self.config.enabled
+            && self.config.file_enabled
+            && self.entries.len() >= self.config.mem_size.max(1)
+        {
+            self.flush_to_file(files)?;
+        }
+        Ok(())
+    }
+
+    /// Writes the current memory batch and clears it after a successful write.
+    pub fn flush_to_file(&mut self, files: &FileQueryLog) -> Result<(), QueryLogError> {
+        if !self.config.file_enabled || self.entries.is_empty() {
+            return Ok(());
+        }
+        let entries: Vec<_> = self.entries.iter().cloned().collect();
+        files.append_all(&entries)?;
+        self.entries.clear();
+        Ok(())
+    }
+
+    /// Searches both the memory batch and the active/rotated files.
+    pub fn search_with_files(
+        &self,
+        files: &FileQueryLog,
+        params: &SearchParams,
+    ) -> Result<SearchResult, QueryLogError> {
+        let entries: Vec<_> = self.entries.iter().cloned().collect();
+        files.search(&entries, params)
+    }
+
     /// Returns whether the host/client pair is eligible for logging.
     pub fn should_log(
         &self,
@@ -135,20 +392,7 @@ impl QueryLog {
             .entries
             .iter()
             .rev()
-            .filter(|entry| params.older_than.is_none_or(|time| entry.time < time))
-            .filter(|entry| {
-                params
-                    .reason
-                    .as_ref()
-                    .is_none_or(|reason| &entry.reason == reason)
-            })
-            .filter(|entry| {
-                params.term.as_ref().is_none_or(|term| {
-                    contains_fold(&entry.host, term)
-                        || contains_fold(&entry.client_ip, term)
-                        || contains_fold(&entry.client_id, term)
-                })
-            })
+            .filter(|entry| params.matches(entry))
             .skip(params.offset)
             .take(params.limit)
             .cloned()
@@ -164,6 +408,318 @@ impl QueryLog {
     /// Removes all in-memory records.
     pub fn clear(&mut self) {
         self.entries.clear();
+    }
+}
+
+/// Go-compatible query log file storage and search over the active and
+/// previous rotation files.
+#[derive(Clone, Debug)]
+pub struct FileQueryLog {
+    path: PathBuf,
+}
+
+impl FileQueryLog {
+    /// Creates a file store for `querylog.json` without creating it yet.
+    pub fn new(path: impl AsRef<Path>) -> Self {
+        Self {
+            path: path.as_ref().to_owned(),
+        }
+    }
+
+    /// Appends one record in the JSON line format written by Go.
+    pub fn append(&self, entry: &LogEntry) -> Result<(), QueryLogError> {
+        self.append_all(std::slice::from_ref(entry))
+    }
+
+    /// Appends a batch of records in chronological order.
+    pub fn append_all(&self, entries: &[LogEntry]) -> Result<(), QueryLogError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+
+        let mut bytes = Vec::new();
+        for entry in entries {
+            bytes.extend(entry.go_json_line()?);
+            bytes.push(b'\n');
+        }
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        file.write_all(&bytes)?;
+        Ok(())
+    }
+
+    /// Rotates the active file when its oldest record is at least the
+    /// requested interval old.  Times and intervals use Unix nanoseconds.
+    pub fn rotate_if_due(&self, now: i64, interval: i64) -> Result<bool, QueryLogError> {
+        if interval <= 0 {
+            return Err(QueryLogError::Invalid(
+                "rotation interval must be positive".to_owned(),
+            ));
+        }
+        let content = match fs::read_to_string(&self.path) {
+            Ok(content) => content,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => return Err(QueryLogError::Io(err)),
+        };
+        let Some(line) = content.lines().next() else {
+            return Ok(false);
+        };
+        let first = LogEntry::from_go_json(line)?;
+        if first.time.saturating_add(interval) > now {
+            return Ok(false);
+        }
+
+        fs::rename(&self.path, self.rotated_path())?;
+        Ok(true)
+    }
+
+    /// Searches the memory records and up to `params.max_file_scan_entries`
+    /// file records, newest first.  A zero scan limit means no cap.
+    pub fn search(
+        &self,
+        memory: &[LogEntry],
+        params: &SearchParams,
+    ) -> Result<SearchResult, QueryLogError> {
+        if params.limit == 0 {
+            return Ok(SearchResult::default());
+        }
+
+        let mut entries: Vec<_> = memory
+            .iter()
+            .filter(|entry| params.matches(entry))
+            .cloned()
+            .collect();
+        let total_limit = params.offset.saturating_add(params.limit);
+        let mut scanned = 0_usize;
+        let mut oldest_scanned = None;
+        let rotated = self.rotated_path();
+        'files: for path in [&self.path, &rotated] {
+            let content = match fs::read_to_string(path) {
+                Ok(content) => content,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(QueryLogError::Io(err)),
+            };
+            for line in content.lines().rev() {
+                if params.max_file_scan_entries > 0 && scanned >= params.max_file_scan_entries {
+                    break 'files;
+                }
+                scanned = scanned.saturating_add(1);
+                let Ok(entry) = LogEntry::from_go_json(line) else {
+                    continue;
+                };
+                oldest_scanned = Some(entry.time);
+                if params.matches(&entry) {
+                    entries.push(entry);
+                    if entries.len() >= total_limit {
+                        break 'files;
+                    }
+                }
+            }
+        }
+
+        entries.sort_by(|a, b| b.time.cmp(&a.time));
+        let entries: Vec<_> = entries
+            .into_iter()
+            .skip(params.offset)
+            .take(params.limit)
+            .collect();
+        let oldest = entries.last().map(|entry| entry.time).or(oldest_scanned);
+
+        Ok(SearchResult { entries, oldest })
+    }
+
+    /// Removes both active and previous rotation files.
+    pub fn clear(&self) -> Result<(), QueryLogError> {
+        let rotated = self.rotated_path();
+        for path in [&self.path, &rotated] {
+            match fs::remove_file(path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(QueryLogError::Io(err)),
+            }
+        }
+        Ok(())
+    }
+
+    fn rotated_path(&self) -> PathBuf {
+        let mut path = self.path.as_os_str().to_owned();
+        path.push(".1");
+        PathBuf::from(path)
+    }
+}
+
+fn object(value: &Value) -> Option<&BTreeMap<String, Value>> {
+    match value {
+        Value::Object(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn string_member<'a>(object: &'a BTreeMap<String, Value>, name: &str) -> Option<&'a str> {
+    match object.get(name) {
+        Some(Value::String(value)) => Some(value),
+        _ => None,
+    }
+}
+
+fn number_value(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(value) => Some(*value),
+        _ => None,
+    }
+}
+
+fn reason_from_code(code: f64) -> &'static str {
+    const REASONS: [&str; 12] = [
+        "NotFilteredNotFound",
+        "NotFilteredWhiteList",
+        "NotFilteredError",
+        "FilteredBlackList",
+        "FilteredSafeBrowsing",
+        "FilteredParental",
+        "FilteredInvalid",
+        "FilteredSafeSearch",
+        "FilteredBlockedService",
+        "Rewrite",
+        "RewriteEtcHosts",
+        "RewriteRule",
+    ];
+    if code.is_finite() && code >= 0.0 && code.fract() == 0.0 {
+        REASONS.get(code as usize).copied().unwrap_or_default()
+    } else {
+        ""
+    }
+}
+
+fn reason_to_code(reason: &str) -> usize {
+    const REASONS: [&str; 12] = [
+        "NotFilteredNotFound",
+        "NotFilteredWhiteList",
+        "NotFilteredError",
+        "FilteredBlackList",
+        "FilteredSafeBrowsing",
+        "FilteredParental",
+        "FilteredInvalid",
+        "FilteredSafeSearch",
+        "FilteredBlockedService",
+        "Rewrite",
+        "RewriteEtcHosts",
+        "RewriteRule",
+    ];
+    REASONS.iter().position(|name| *name == reason).unwrap_or(0)
+}
+
+fn is_reason_name(reason: &str) -> bool {
+    matches!(
+        reason,
+        "NotFilteredNotFound"
+            | "NotFilteredWhiteList"
+            | "NotFilteredError"
+            | "FilteredBlackList"
+            | "FilteredSafeBrowsing"
+            | "FilteredParental"
+            | "FilteredInvalid"
+            | "FilteredSafeSearch"
+            | "FilteredBlockedService"
+            | "Rewrite"
+            | "RewriteEtcHosts"
+            | "RewriteRule"
+    )
+}
+
+fn is_response_status(status: &str) -> bool {
+    matches!(
+        status,
+        "all"
+            | "blocked"
+            | "blocked_parental"
+            | "blocked_safebrowsing"
+            | "blocked_services"
+            | "filtered"
+            | "processed"
+            | "rewritten"
+            | "safe_search"
+            | "whitelisted"
+    )
+}
+
+fn status_matches(status: &str, reason: &str) -> bool {
+    let filtered = matches!(
+        reason,
+        "FilteredBlackList"
+            | "FilteredSafeBrowsing"
+            | "FilteredParental"
+            | "FilteredInvalid"
+            | "FilteredSafeSearch"
+            | "FilteredBlockedService"
+    );
+    let rewritten = matches!(reason, "Rewrite" | "RewriteEtcHosts" | "RewriteRule");
+    match status {
+        "all" => true,
+        "blocked" => matches!(reason, "FilteredBlackList" | "FilteredBlockedService"),
+        "blocked_parental" => reason == "FilteredParental",
+        "blocked_safebrowsing" => reason == "FilteredSafeBrowsing",
+        "blocked_services" => reason == "FilteredBlockedService",
+        "filtered" => filtered || reason == "NotFilteredWhiteList" || rewritten,
+        "processed" => !matches!(
+            reason,
+            "FilteredBlackList" | "FilteredBlockedService" | "NotFilteredWhiteList"
+        ),
+        "rewritten" => rewritten,
+        "safe_search" => reason == "FilteredSafeSearch",
+        "whitelisted" => reason == "NotFilteredWhiteList",
+        _ => false,
+    }
+}
+
+fn parse_query_integer(value: Option<&String>, default: usize) -> (usize, bool) {
+    let Some(value) = value else {
+        return (default, false);
+    };
+    match value.parse::<u64>() {
+        Ok(value) if value <= i32::MAX as u64 => (value as usize, true),
+        _ => (default, false),
+    }
+}
+
+fn query_unescape(value: &str) -> Result<String, QueryLogError> {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'+' => {
+                decoded.push(b' ');
+                index += 1;
+            }
+            b'%' => {
+                let Some(high) = bytes.get(index + 1).and_then(|byte| hex_value(*byte)) else {
+                    return Err(QueryLogError::Invalid("invalid URL escape".to_owned()));
+                };
+                let Some(low) = bytes.get(index + 2).and_then(|byte| hex_value(*byte)) else {
+                    return Err(QueryLogError::Invalid("invalid URL escape".to_owned()));
+                };
+                decoded.push(high * 16 + low);
+                index += 3;
+            }
+            byte => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(decoded)
+        .map_err(|_| QueryLogError::Invalid("query parameter is not valid UTF-8".to_owned()))
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 
