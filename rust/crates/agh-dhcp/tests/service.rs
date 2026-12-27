@@ -117,7 +117,7 @@ struct Config {
     end: &'static str,
     start_v6: &'static str,
     lease_duration: u32,
-    options: Vec<&'static str>,
+    options: Vec<String>,
 }
 
 impl Default for Config {
@@ -323,7 +323,7 @@ fn settings(config: &Config, data_dir: PathBuf) -> Res<DhcpSettings> {
             range_end: addr(config.end)?,
             lease_duration: config.lease_duration,
             icmp_timeout: 0,
-            options: config.options.iter().map(|&o| o.to_owned()).collect(),
+            options: config.options.clone(),
         },
         v6: V6Settings {
             range_start: addr(config.start_v6)?,
@@ -946,7 +946,8 @@ fn random_case(seed: u64) -> Case {
             "28 ip 192.0.2.127",
             "7 u8 3",
             "nonsense",
-        ])];
+        ])
+        .to_owned()];
     }
     if r.chance(10) {
         config.lease_duration = 0;
@@ -1067,6 +1068,113 @@ fn client_exchanges_match_go() -> Res {
     assert!(seen.replies > 30, "{} replies", seen.replies);
 
     Ok(())
+}
+
+/// Every option type with good and bad values, and every bad shape.
+#[test]
+fn option_strings_match_go() -> Res {
+    let values: [(&str, &[&str]); 10] = [
+        ("bool", &["true", "T", "1", "0", "FALSE", "False", "yes", "tRue", ""]),
+        ("del", &["", "anything at all"]),
+        ("dur", &[
+            "1s", "2h5s", "1.5h", "0", "-1s", "100000000h", "1", "1d", "90m0s", " 1s", "", "1ns",
+            "4294967297s",
+        ]),
+        ("hex", &["", "00", "0102FF", "0x01", "abc", "zz", "01 02", &"ab".repeat(300)]),
+        ("ip", &[
+            "192.0.2.9", "0.0.0.0", "::1", "::ffff:192.0.2.9", "192.0.2", "01.2.3.4", "x", "",
+            " 192.0.2.9",
+        ]),
+        ("ips", &[
+            "192.0.2.9", "192.0.2.9,192.0.2.10", "192.0.2.9,", ",192.0.2.9", "192.0.2.9, 192.0.2.10",
+            "192.0.2.9,::1", "", "a,b",
+        ]),
+        ("text", &["", "a", "two words  here", "ünï", "quo\"ted\\", &"x".repeat(600)]),
+        ("u8", &["0", "255", "256", "-1", "+1", "0x1", "01", "", " 1", "1_0"]),
+        ("u16", &["0", "1500", "65535", "65536", "-1", "+1", "0x1", ""]),
+        ("u32", &["1"]),
+    ];
+    let mut options = vec![
+        String::new(),
+        " ".to_owned(),
+        "1".to_owned(),
+        "1 ip".to_owned(),
+        "1 del".to_owned(),
+        " 6 del ".to_owned(),
+        "6  del".to_owned(),
+        "6\tdel".to_owned(),
+        "-1 del".to_owned(),
+        "+1 del".to_owned(),
+        "256 del".to_owned(),
+        "x del".to_owned(),
+        "0 hex 01".to_owned(),
+        "255 hex 01".to_owned(),
+        "1 DEL".to_owned(),
+    ];
+    let codes = [1, 3, 6, 12, 15, 26, 28, 43, 51, 53, 54, 58, 61, 81, 82, 121, 252];
+    let mut next = codes.iter().cycle();
+    for (kind, values) in values {
+        for value in values {
+            let code = next.next().copied().unwrap_or(1);
+            options.push(format!("{code} {kind} {value}"));
+        }
+    }
+    let requested: Vec<u8> = codes.iter().copied().chain([0, 255]).collect();
+    let steps = vec![
+        V4::new(1, 1).with(55, &requested).step(),
+        V4::new(3, 1).requested(100).server().with(55, &requested).step(),
+        V4::new(1, 2).step(),
+    ];
+    let mut cases: Vec<Case> = options
+        .iter()
+        .map(|option| {
+            let config = Config {
+                options: vec![option.clone()],
+                ..Config::default()
+            };
+
+            (config, None, steps.clone())
+        })
+        .collect();
+    // Later options replace or delete earlier ones.
+    for chunk in options.chunks(7) {
+        let config = Config {
+            options: chunk.to_vec(),
+            ..Config::default()
+        };
+        cases.push((config, None, steps.clone()));
+    }
+    let mut seen = Seen::default();
+    check(&cases, &mut seen)?;
+    assert_eq!(seen.panics, 0);
+
+    Ok(())
+}
+
+/// Names from clients and from the API, around every rule of the normalizing
+/// and the validation.
+#[test]
+fn hostnames_match_go() -> Res {
+    const ALPHABET: [&str; 14] = [
+        "a", "B", "1", "-", "_", ".", " ", "é", "İ", "!", "\u{0}", "xn--", "\u{212a}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ];
+    let r = &mut Random(7);
+    let mut cases: Vec<Case> = Vec::new();
+    for _ in 0..100 {
+        let mut steps = Vec::new();
+        for client in 1..=4 {
+            let name: String = (0..r.below(8)).map(|_| r.pick(&ALPHABET)).collect();
+            steps.push(V4::new(1, client).with(12, name.as_bytes()).step());
+            let request = V4::new(3, client).requested(99 + client).server();
+            steps.push(request.with(12, name.as_bytes()).step());
+            let ip = format!("192.0.2.{}", 40 + client);
+            let mac = format!("02:00:00:00:01:{client:02x}");
+            steps.push(post(ADD, lease(&mac, &ip, &name)));
+        }
+        steps.push(get(STATUS));
+        cases.push((Config::default(), None, steps));
+    }
+    check(&cases, &mut Seen::default())
 }
 
 const SET: &str = "/control/dhcp/set_config";
