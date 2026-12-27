@@ -51,13 +51,12 @@ oracle is unchanged.
 
 - Full upstream test-by-test map is in
   [`rust/oracle/dnscrypt/GO-TEST-MAP.md`](../../oracle/dnscrypt/GO-TEST-MAP.md):
-  19 of 27 top-level tests mapped, 7 partial, and 1 not applicable. Exact
+  20 of 27 top-level tests mapped, 6 partial, and 1 not applicable. Exact
   remaining cases are listed there; they include the refused certificate-query
   path, direct client-level bad-nonce exchange, original OpenDNS fixture,
   complete config-created stamp assertions, the XSalsa display-string
-  assertion, XChaCha response tamper rejection, and Cargo verification of the
-  address-candidate regression. Go's unknown construction value has no safe
-  Rust enum equivalent.
+  assertion, and XChaCha response tamper rejection. Go's unknown construction
+  value has no safe Rust enum equivalent.
 - Upstream module `github.com/AdguardTeam/dnscrypt@v0.0.3` verification:
   `go test ./...` PASS (56 tests, 7 packages); `go vet ./...` PASS (exit 0,
   no output). No Cargo or fuzz command was run during this audit.
@@ -67,8 +66,9 @@ oracle is unchanged.
   certificate priority/invalid candidates, packet encryption/decryption,
   padding, nonce/magic rejection, UDP/TCP serving, TCP connection reuse, UDP
   truncation, and EDNS sizing.
-- The upstream `dnscrypt-cert.opendns.txt` test fixture is not copied or edited;
-  its certificate decode shape is covered by Go differential/generated fixtures.
+- The upstream `dnscrypt-cert.opendns.txt` fixture is not copied or edited. The
+  parser differential uses generated certificates; it does not assert that
+  fixture's fixed serial/date values. A synthetic wire-layout test is planned.
   The upstream private closed-listener test has no direct Rust method because
   the Rust server owns cancellation and its socket; UDP/TCP shutdown and serving
   paths are tested instead.
@@ -129,7 +129,10 @@ server with one certificate, and runs both clients against one hostile resolver.
 
 Not done or not tested: Go binds `0.0.0.0` with network `udp`/`tcp` as a
 dual-stack socket, Rust binds the address as given; link-local IPv6 replies;
-UDP hostile cases are 40 per construction per run, the long run is over TCP.
+UDP hostile cases are 40 fixed probes per construction per run. The 600-second
+hostile run above only times TCP packets and client exchanges; it does not prove
+600 seconds of UDP differential fuzzing. Next: include randomized UDP probes in
+the timed loop and report UDP counts separately, then rerun the 600-second test.
 
 ## Stopped 2026-12-28 (usage limit)
 
@@ -156,3 +159,27 @@ Result: PASS after 625.07 seconds; 219,984 server packets and 27,498 client
 cases (6,571 accepted), zero differences. The prior stopped-run note is
 historical; this closes that specific outstanding fuzz item. No other crate
 gate or workspace result is implied by this test.
+
+## Coverage follow-up in progress
+
+- `GO-TEST-MAP.md` now marks the two existing candidate-fallback tests as mapped;
+  their current package gate still needs an independent rerun.
+- Remaining feasible cases: REFUSED certificate fetch, a full client exchange
+  with a bad nonce, all generated-stamp fields, the XSalsa display string, and
+  XChaCha response tampering. Add Go baselines first, then port Rust tests.
+- Static source audit found two error-context mismatches to verify with those
+  tests:
+  - Go `DialStampContext` prefixes certificate-fetch failures with
+    `fetching cert: `; Rust currently returns the inner errors.
+  - Go wraps nonce failures as
+    `exchanging: decrypting response: decrypting server response: unexpected nonce`;
+    Rust currently returns `unexpected nonce`.
+- The cached upstream OpenDNS TXT fixture is outside this workspace. Do not copy
+  or edit it; cover its fixed certificate field layout with synthetic wire bytes
+  and retain the exact fixture as a documented exception.
+- Extend the timed hostile differential to include randomized UDP probes and
+  count UDP separately. The recorded 600-second hostile run above timed TCP;
+  its UDP coverage was only 40 fixed probes per construction.
+- No Go or Cargo command has been run during this follow-up because the shared
+  Cargo slot is held by the DHCP fuzz run. First Go baselines after release:
+  `go test -count=1 -run 'Test(Client_FetchCert_fail|Client_ExchangeContext_validateNonce|ResolverConfig_CreateStamp|CryptoConstruction_String|DNSCryptResponseEncryptDecryptXChacha20Poly1305|Cert_UnmarshalBinary)' .`
