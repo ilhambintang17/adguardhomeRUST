@@ -3,14 +3,15 @@
 ## Current takeover state — 2026-12-27
 
 Branch `s3-dnsproxy`, worktree `.worktrees/s3-dnsproxy`. The latest scoped test
-commit is `c3ab0f9` (`wip: add bootstrap timeout parity test`), following
-`eaf1f80` (`wip: stabilize DoT deadline and race cases`), `24caaa5` (`wip:
-align DoT pool test coverage`), `7d15969` (`wip: cover concurrent DoT
-exchanges`), and `a29af82` (`wip: add DoT and truncated DoQ cases`). Together
-they cover ten serial DoT exchanges, concurrent DoT requests released by a
-barrier, pooled DoT reconnect/deadline behavior, truncated DoQ listener input,
-and a Rust bootstrap timeout parity test. The Rust tests remain unrun because
-the Cargo slot is held by the DHCP agent.
+commit is `8a482ec` (`wip: stage lazy bootstrap API test`), following
+`c3ab0f9` (`wip: add bootstrap timeout parity test`), `eaf1f80` (`wip:
+stabilize DoT deadline and race cases`), `24caaa5` (`wip: align DoT pool test
+coverage`), `7d15969` (`wip: cover concurrent DoT exchanges`), and `a29af82`
+(`wip: add DoT and truncated DoQ cases`). Together they cover ten serial DoT
+exchanges, concurrent DoT requests released by a barrier, pooled DoT
+reconnect/deadline behavior, truncated DoQ listener input, and staged Rust
+bootstrap timeout parity tests. The Rust tests remain unrun because the Cargo
+slot is held by the DHCP agent.
 `rustfmt --edition 2024 --check` and `git diff --check` passed on the test
 changes; this does not establish compilation or behavior.
 
