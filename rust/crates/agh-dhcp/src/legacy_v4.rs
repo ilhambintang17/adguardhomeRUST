@@ -79,8 +79,66 @@ impl LegacyV4Server {
                 )))
             }
             3 => self.handle_request(&request, mac, now),
+            4 => self.handle_decline(&request, mac, now),
+            7 => self.handle_release(&request, mac),
             _ => Ok(None),
         }
+    }
+
+    fn handle_decline(
+        &mut self,
+        request: &V4Request<'_>,
+        mac: &[u8],
+        now: Time,
+    ) -> Result<Option<Vec<u8>>> {
+        let requested = request.option_ipv4(50).unwrap_or_else(|| request.ciaddr());
+        let removed = match self.leases.remove_dynamic_v4(mac, requested) {
+            Ok(removed) => removed,
+            Err(_) => {
+                return Ok(Some(self.basic_reply(
+                    request,
+                    Ipv4Addr::UNSPECIFIED,
+                    6,
+                    false,
+                )));
+            }
+        };
+
+        let yiaddr = if let Some(old) = removed {
+            if let Some(ip) = self.leases.allocate_v4(mac.to_vec(), now) {
+                self.leases.commit_v4(
+                    mac,
+                    old.hostname,
+                    lease_expiry(now, self.config.lease_duration_seconds),
+                );
+                ip
+            } else {
+                Ipv4Addr::UNSPECIFIED
+            }
+        } else {
+            Ipv4Addr::UNSPECIFIED
+        };
+
+        Ok(Some(self.basic_reply(request, yiaddr, 5, true)))
+    }
+
+    fn handle_release(&mut self, request: &V4Request<'_>, mac: &[u8]) -> Result<Option<Vec<u8>>> {
+        let requested = request.option_ipv4(50).unwrap_or_else(|| request.ciaddr());
+        if self.leases.remove_dynamic_v4(mac, requested).is_err() {
+            return Ok(Some(self.basic_reply(
+                request,
+                Ipv4Addr::UNSPECIFIED,
+                6,
+                false,
+            )));
+        }
+
+        Ok(Some(self.basic_reply(
+            request,
+            Ipv4Addr::UNSPECIFIED,
+            5,
+            true,
+        )))
     }
 
     fn handle_request(
@@ -251,7 +309,7 @@ fn generated_hostname(ip: Ipv4Addr) -> String {
 }
 
 fn fqdn_option(hostname: &str) -> Vec<u8> {
-    let mut data = vec![0, 0, 0];
+    let mut data = vec![0x03, 0xff, 0xff];
     data.extend_from_slice(hostname.as_bytes());
     data
 }
@@ -332,6 +390,7 @@ impl<'a> V4Request<'a> {
     fn reply(&self, yiaddr: Ipv4Addr, options: BTreeMap<u8, Vec<u8>>) -> Vec<u8> {
         let mut reply = self.header.to_vec();
         reply[0] = 2;
+        reply[12..16].fill(0);
         reply[16..20].copy_from_slice(&yiaddr.octets());
         reply.extend_from_slice(&DHCP_COOKIE);
         for (code, value) in options {

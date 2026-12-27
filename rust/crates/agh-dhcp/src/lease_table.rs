@@ -75,6 +75,58 @@ impl LeaseTable {
         }
     }
 
+    pub(crate) fn remove_dynamic_v4(
+        &mut self,
+        mac: &[u8],
+        ip: Ipv4Addr,
+    ) -> crate::Result<Option<Lease>> {
+        if !self
+            .leases
+            .iter()
+            .any(|lease| lease.mac == mac && lease.ip == std::net::IpAddr::V4(ip))
+        {
+            return Ok(None);
+        }
+
+        let mut removed = None;
+        let mut index = 0;
+        while index < self.leases.len() {
+            let lease = &self.leases[index];
+            if lease.mac != mac && lease.ip != std::net::IpAddr::V4(ip) {
+                index += 1;
+                continue;
+            }
+            if lease.is_static {
+                return Err(crate::Error::Validation(
+                    "dhcpv4: static lease already exists".to_owned(),
+                ));
+            }
+            let lease = self.leases.remove(index);
+            if removed.is_none() {
+                removed = Some(lease.clone());
+            }
+            if let std::net::IpAddr::V4(address) = lease.ip
+                && let Some(offset) = u32::from(address).checked_sub(self.range_start)
+                && self
+                    .range_start
+                    .checked_add(offset)
+                    .is_some_and(|candidate| candidate <= self.range_end)
+            {
+                self.used_offsets.remove(&offset);
+            }
+        }
+
+        if let Some(old) = &removed {
+            for lease in &mut self.leases {
+                if !lease.is_static && lease.hostname == old.hostname {
+                    lease.hostname.clear();
+                }
+            }
+        }
+
+        Ok(removed)
+    }
+
     /// Reserves the first available address, reusing an expired lease only when
     /// all offsets are occupied.  A reservation has a zero expiry until ACK.
     pub(crate) fn allocate_v4(&mut self, mac: Vec<u8>, now: Time) -> Option<Ipv4Addr> {
