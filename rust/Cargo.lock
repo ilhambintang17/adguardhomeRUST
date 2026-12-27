@@ -44,6 +44,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "agh-dnsforward"
+version = "0.108.0"
+dependencies = [
+ "agh-base",
+ "agh-dnsmsg",
+ "agh-dnsproxy",
+ "agh-urlfilter",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "agh-dnsmsg"
 version = "0.108.0"
 

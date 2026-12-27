@@ -1,141 +1,773 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+//! Ported tests of `internal/dnsforward` and the cases the pipeline must cover
+//! beyond the fixed oracle scripts.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use agh_dnsforward::{
-    block_reply, filter_answer, BlockingMode, FilterResult, FilterRule, FilterSubject,
+mod support;
+
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use agh_base::netip::Addr;
+use agh_dnsforward::*;
+use agh_dnsmsg::{
+    Msg, RCODE_NAME_ERROR, RCODE_NOT_IMPLEMENTED, RCODE_SERVER_FAILURE, RData, SvcbParam, TYPE_A,
+    TYPE_AAAA, TYPE_ANY, TYPE_CNAME, TYPE_HTTPS, TYPE_NS, TYPE_PTR, TYPE_SVCB,
 };
-use agh_dnsmsg::{Msg, RData, Record, RCODE_NAME_ERROR, TYPE_A, TYPE_AAAA, TYPE_CNAME};
+use agh_dnsproxy::{CustomUpstreamConfig, PlainUpstream, Protocol, Routes, Upstream};
+use serde_json::{Value, json};
+use support::*;
 
-fn query(name: &[u8], qtype: u16) -> Msg {
+const UDP: Protocol = Protocol::Udp;
+const LOCAL: &str = "127.0.0.1:1234";
+const RCODE_OK: u16 = 0;
+const REFUSED: u16 = 5;
+
+fn query(name: &str, qtype: u16) -> Msg {
     let mut message = Msg::default();
-    message.set_question(name.to_vec(), qtype);
+    message.set_question(
+        format!("{}.", name.trim_end_matches('.')).into_bytes(),
+        qtype,
+    );
     message.id = 42;
     message
 }
 
-fn result() -> FilterResult {
-    FilterResult {
-        reason: 3,
-        rules: vec![FilterRule {
-            text: "||blocked.example^".into(),
-            filter_list_id: 17,
-        }],
+fn filtering(mode: &str, rules: &[&str]) -> Value {
+    json!({
+        "protection_enabled": true, "filtering_enabled": true, "blocking_mode": mode,
+        "blocking_ipv4": "198.51.100.123", "blocking_ipv6": "2001:db8::123",
+        "user_rules": rules,
+    })
+}
+
+async fn world(
+    config: Config,
+    filter: &Value,
+    records: Value,
+    edit: impl FnOnce(&mut Parts),
+) -> World {
+    let filter = Arc::new(FakeFilter::new(filter, &Value::Null));
+    world_with(config, stub(records).await, filter, edit)
+}
+
+async fn plain(rules: &[&str], records: Value) -> World {
+    world(
+        Config::default(),
+        &filtering("default", rules),
+        records,
+        |_| {},
+    )
+    .await
+}
+
+async fn ask(w: &World, name: &str, qtype: u16) -> Msg {
+    w.proxy
+        .handle(request(query(name, qtype), UDP, LOCAL))
+        .await
+        .expect("response")
+}
+
+fn v4(a: u8, b: u8, c: u8, d: u8) -> RData {
+    RData::A(Some(Ipv4Addr::new(a, b, c, d)))
+}
+
+fn v6(s: &str) -> RData {
+    RData::Aaaa(Some(s.parse().unwrap()))
+}
+
+fn data(resp: &Msg) -> Vec<RData> {
+    resp.answer.iter().map(|r| r.data.clone()).collect()
+}
+
+#[tokio::test]
+async fn blocking_modes_answer_as_go_does() {
+    let cases = [
+        ("default", RCODE_OK, Some((v4(0, 0, 0, 0), v6("::")))),
+        ("null_ip", RCODE_OK, Some((v4(0, 0, 0, 0), v6("::")))),
+        (
+            "custom_ip",
+            RCODE_OK,
+            Some((v4(198, 51, 100, 123), v6("2001:db8::123"))),
+        ),
+        ("nxdomain", RCODE_NAME_ERROR, None),
+        ("refused", REFUSED, None),
+    ];
+    for (mode, rcode, want) in cases {
+        let w = world(
+            Config::default(),
+            &filtering(mode, &["||blocked.example^"]),
+            json!([]),
+            |_| {},
+        )
+        .await;
+        for (qtype, pick) in [(TYPE_A, 0), (TYPE_AAAA, 1)] {
+            let resp = ask(&w, "blocked.example", qtype).await;
+            assert_eq!(resp.rcode, rcode, "{mode}");
+            let want: Vec<_> = want
+                .iter()
+                .map(|(a, b)| if pick == 0 { a.clone() } else { b.clone() })
+                .collect();
+            assert_eq!(data(&resp), want, "{mode}");
+        }
     }
 }
 
 #[test]
-fn default_and_null_modes_return_zero_address_for_address_questions() {
-    for mode in [BlockingMode::Default, BlockingMode::NullIp] {
-        let a = block_reply(&query(b"blocked.example.", TYPE_A), &mode);
-        assert_eq!(a.answer.len(), 1);
-        assert_eq!(a.answer[0].data, RData::A(Some(Ipv4Addr::UNSPECIFIED)));
+fn custom_ip_mode_needs_both_addresses() {
+    let filter = Arc::new(FakeFilter::new(
+        &json!({"blocking_mode": "custom_ip", "blocking_ipv6": "2001:db8::1"}),
+        &Value::Null,
+    ));
+    let parts = Parts {
+        filtering: filter,
+        dhcp: Arc::new(FakeDhcp::default()),
+        clients: None,
+        query_log: None,
+        stats: None,
+        ipset: None,
+        addr_processor: None,
+    };
+    let err = Server::new(Config::default(), parts).err().unwrap();
+    assert_eq!(
+        err,
+        "checking blocking mode: blocking_ipv4 must be valid ipv4 on custom_ip blocking_mode"
+    );
+}
 
-        let aaaa = block_reply(&query(b"blocked.example.", TYPE_AAAA), &mode);
-        assert_eq!(aaaa.answer.len(), 1);
+#[tokio::test]
+async fn response_filtering_checks_cname_and_addresses() {
+    let w = plain(
+        &["||blocked.example^", "1.2.3.4", "2001:db8::77"],
+        json!([
+            {"host": "alias.example", "cname": "blocked.example"},
+            {"host": "four.example", "a": ["1.2.3.4"]},
+            {"host": "six.example", "aaaa": ["2001:db8::77"]},
+            {"host": "safe.example", "a": ["192.0.2.1"]},
+        ]),
+    )
+    .await;
+
+    for (name, qtype, want) in [
+        ("alias.example", TYPE_A, v4(0, 0, 0, 0)),
+        ("four.example", TYPE_A, v4(0, 0, 0, 0)),
+        ("six.example", TYPE_AAAA, v6("::")),
+    ] {
+        let resp = ask(&w, name, qtype).await;
+        assert_eq!(data(&resp), [want], "{name}");
+        assert_eq!(resp.answer[0].name, format!("{name}.").into_bytes());
+    }
+
+    let entries = w.log.entries.lock().unwrap().clone();
+    assert!(entries.iter().all(|e| e["OrigAnswer"].is_string()));
+    assert!(entries.iter().all(|e| e["Result"]["IsFiltered"] == true));
+
+    let resp = ask(&w, "safe.example", TYPE_A).await;
+    assert_eq!(data(&resp), [v4(192, 0, 2, 1)]);
+    let last = w.log.entries.lock().unwrap().last().cloned().unwrap();
+    assert!(last.get("OrigAnswer").is_none());
+    assert_eq!(last["Result"], json!({}));
+}
+
+#[tokio::test]
+async fn https_hints_are_filtered_and_ipv6_hints_dropped_without_aaaa() {
+    let records = json!([
+        {"host": "hint.example", "https": {"ipv4hint": ["1.2.3.4"], "ipv6hint": []}},
+        {"host": "ok.example", "https": {"ipv4hint": ["192.0.2.1"], "ipv6hint": ["2001:db8::1"]}},
+    ]);
+    let config = Config {
+        aaaa_disabled: true,
+        ..Config::default()
+    };
+    let w = world(config, &filtering("default", &["1.2.3.4"]), records, |_| {}).await;
+
+    let resp = ask(&w, "hint.example", TYPE_HTTPS).await;
+    assert!(resp.answer.is_empty());
+    assert_eq!(
+        w.log.reasons.lock().unwrap()[0].0,
+        Reason::FilteredBlockList
+    );
+
+    let resp = ask(&w, "ok.example", TYPE_HTTPS).await;
+    let RData::Svcb(svcb) = &resp.answer[0].data else {
+        panic!("no HTTPS answer");
+    };
+    assert_eq!(
+        svcb.value,
+        [SvcbParam::Ipv4Hint(vec![Ipv4Addr::new(192, 0, 2, 1)])]
+    );
+}
+
+#[tokio::test]
+async fn special_names_and_types_are_answered_locally() {
+    let config = Config {
+        refuse_any: true,
+        ..Config::default()
+    };
+    let w = world(config, &filtering("default", &[]), json!([]), |_| {}).await;
+
+    for qtype in [TYPE_A, TYPE_AAAA] {
+        let resp = ask(&w, "use-application-dns.net", qtype).await;
+        assert_eq!(resp.rcode, RCODE_NAME_ERROR);
+        assert_eq!(resp.ns.len(), 1);
+    }
+    let resp = ask(&w, "healthcheck.adguardhome.test", TYPE_A).await;
+    assert_eq!((resp.rcode, resp.answer.len()), (RCODE_OK, 0));
+    let resp = ask(&w, "any.example", TYPE_ANY).await;
+    assert_eq!(resp.rcode, RCODE_NOT_IMPLEMENTED);
+
+    // None of these reach the query log.
+    assert!(w.log.entries.lock().unwrap().is_empty());
+    assert!(w.stats.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn ddr_lists_the_encrypted_listeners() {
+    for (cert_has_ip_addrs, want) in [(false, vec![443, 854]), (true, vec![443, 853, 854])] {
+        let config = Config {
+            handle_ddr: true,
+            server_name: ServerName {
+                name: "dns.example".into(),
+                strict: false,
+            },
+            https_ports: vec![443],
+            tls_ports: vec![853],
+            quic_ports: vec![854],
+            cert_has_ip_addrs,
+            ..Config::default()
+        };
+        let w = world(config, &filtering("default", &[]), json!([]), |_| {}).await;
+        let resp = ask(&w, "_dns.resolver.arpa", TYPE_SVCB).await;
+        let ports: Vec<u16> = resp
+            .answer
+            .iter()
+            .map(|r| {
+                let RData::Svcb(svcb) = &r.data else {
+                    panic!("not SVCB");
+                };
+                assert_eq!(svcb.target, b"dns.example.");
+                svcb.value
+                    .iter()
+                    .find_map(|p| match p {
+                        SvcbParam::Port(p) => Some(*p),
+                        _ => None,
+                    })
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(ports, want);
+
+        let other = ask(&w, "_dns.resolver.arpa", TYPE_A).await;
+        assert_eq!((other.rcode, other.answer.len()), (RCODE_OK, 0));
+    }
+}
+
+#[tokio::test]
+async fn dhcp_names_and_addresses_are_answered_for_private_clients() {
+    let lease = || FakeDhcp(vec![("192.168.1.2".parse().unwrap(), "laptop".into())]);
+    let w = world(
+        Config::default(),
+        &filtering("default", &[]),
+        json!([]),
+        |p| {
+            p.dhcp = Arc::new(lease());
+        },
+    )
+    .await;
+
+    let resp = ask(&w, "laptop.lan", TYPE_A).await;
+    assert_eq!(data(&resp), [v4(192, 168, 1, 2)]);
+    let resp = ask(&w, "laptop.lan", TYPE_AAAA).await;
+    assert!(resp.answer.is_empty());
+    let resp = ask(&w, "2.1.168.192.in-addr.arpa", TYPE_PTR).await;
+    assert_eq!(data(&resp), [RData::Ptr(b"laptop.lan.".to_vec())]);
+    let resp = ask(&w, "missing.lan", TYPE_A).await;
+    assert_eq!(resp.rcode, RCODE_NAME_ERROR);
+
+    let public = w
+        .proxy
+        .handle(request(query("laptop.lan", TYPE_A), UDP, "8.8.4.4:5"))
+        .await
+        .unwrap();
+    assert_eq!(public.rcode, RCODE_NAME_ERROR);
+    // Neither the unknown name nor the public client's request is logged.
+    assert_eq!(w.log.entries.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn private_reverse_requests_of_public_clients_are_refused() {
+    let w = plain(&[], json!([])).await;
+    let resp = w
+        .proxy
+        .handle(request(
+            query("2.1.168.192.in-addr.arpa", TYPE_PTR),
+            UDP,
+            "8.8.4.4:5",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.rcode, RCODE_NAME_ERROR);
+}
+
+#[tokio::test]
+async fn hosts_file_rules_and_dnsrewrite_answer_without_upstream() {
+    let mut filter = filtering(
+        "default",
+        &[
+            "||rewrite.example^$dnsrewrite=NOERROR;A;192.0.2.77",
+            "||code.example^$dnsrewrite=REFUSED",
+        ],
+    );
+    filter["etc_hosts"] = json!("192.0.2.44 hosts.example\n");
+    let w = world(Config::default(), &filter, json!([]), |_| {}).await;
+
+    let resp = ask(&w, "hosts.example", TYPE_A).await;
+    assert_eq!(data(&resp), [v4(192, 0, 2, 44)]);
+    let resp = ask(&w, "44.2.0.192.in-addr.arpa", TYPE_PTR).await;
+    assert_eq!(data(&resp), [RData::Ptr(b"hosts.example.".to_vec())]);
+    let resp = ask(&w, "rewrite.example", TYPE_A).await;
+    assert_eq!(data(&resp), [v4(192, 0, 2, 77)]);
+    let resp = ask(&w, "code.example", TYPE_A).await;
+    assert_eq!(resp.rcode, REFUSED);
+}
+
+#[tokio::test]
+async fn client_rules_match_names_and_tags() {
+    let filter = Arc::new(FakeFilter::new(
+        &filtering(
+            "default",
+            &[
+                "||named.example^$client=kids",
+                "||tagged.example^$ctag=device_pc",
+            ],
+        ),
+        &json!([{"name": "kids", "ids": ["127.0.0.2"], "tags": ["device_pc"]}]),
+    ));
+    let records = json!([
+        {"host": "named.example", "a": ["192.0.2.1"]},
+        {"host": "tagged.example", "a": ["192.0.2.1"]},
+    ]);
+    let w = world_with(Config::default(), stub(records).await, filter, |_| {});
+
+    for name in ["named.example", "tagged.example"] {
+        for (peer, want) in [
+            ("127.0.0.2:1", v4(0, 0, 0, 0)),
+            ("127.0.0.3:1", v4(192, 0, 2, 1)),
+        ] {
+            let resp = w
+                .proxy
+                .handle(request(query(name, TYPE_A), UDP, peer))
+                .await
+                .unwrap();
+            assert_eq!(data(&resp), [want], "{name} {peer}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn safe_search_and_block_hosts_resolve_their_replacements() {
+    let mut filter = filtering("default", &[]);
+    filter["safe_browsing_enabled"] = json!(true);
+    filter["parental_enabled"] = json!(true);
+    filter["sb_blocked"] = json!(["bad.example"]);
+    filter["parental_blocked"] = json!(["adult.example"]);
+    let mut fake = FakeFilter::new(&filter, &Value::Null);
+    fake.add_safe_search("search.example", None, "safe.example");
+    fake.safe_browsing_host = "block.example".into();
+    let records = json!([
+        {"host": "safe.example", "a": ["192.0.2.10"]},
+        {"host": "block.example", "a": ["192.0.2.11"]},
+    ]);
+    let w = world_with(
+        Config::default(),
+        stub(records).await,
+        Arc::new(fake),
+        |_| {},
+    );
+
+    let resp = ask(&w, "search.example", TYPE_A).await;
+    assert_eq!(resp.question[0].name, b"search.example.");
+    assert_eq!(resp.answer[0].rtype, TYPE_CNAME);
+    assert_eq!(resp.answer[0].data, RData::Cname(b"safe.example.".to_vec()));
+    assert_eq!(resp.answer[1].data, v4(192, 0, 2, 10));
+
+    let resp = ask(&w, "bad.example", TYPE_A).await;
+    assert_eq!(data(&resp), [v4(192, 0, 2, 11)]);
+    assert_eq!(resp.answer[0].name, b"bad.example.");
+
+    let resp = ask(&w, "adult.example", TYPE_A).await;
+    assert_eq!(data(&resp), [v4(192, 0, 2, 201)]);
+
+    let counted: Vec<_> = w.stats.0.lock().unwrap().iter().map(|e| e.result).collect();
+    assert_eq!(
+        counted,
+        [
+            StatsResult::SafeSearch,
+            StatsResult::SafeBrowsing,
+            StatsResult::Parental
+        ]
+    );
+}
+
+#[tokio::test]
+async fn paused_protection_lets_requests_through_until_it_ends() {
+    let filter = Arc::new(FakeFilter::new(
+        &filtering("default", &["||blocked.example^"]),
+        &Value::Null,
+    ));
+    let records = json!([{"host": "blocked.example", "a": ["192.0.2.1"]}]);
+    let w = world_with(
+        Config::default(),
+        stub(records).await,
+        filter.clone(),
+        |_| {},
+    );
+    let set = |until| *filter.protection.lock().unwrap() = (false, Some(until));
+
+    set(SystemTime::now() + Duration::from_secs(3600));
+    let resp = ask(&w, "blocked.example", TYPE_A).await;
+    assert_eq!(data(&resp), [v4(192, 0, 2, 1)]);
+
+    set(SystemTime::now() - Duration::from_secs(1));
+    let resp = ask(&w, "blocked.example", TYPE_A).await;
+    assert_eq!(data(&resp), [v4(0, 0, 0, 0)]);
+    assert_eq!(*filter.protection.lock().unwrap(), (true, None));
+}
+
+#[tokio::test]
+async fn failures_answer_servfail_and_skip_later_stages() {
+    let w = plain(&[], json!([{"host": "drop.example", "drop": true}])).await;
+    for name in ["drop.example", "broken.filter.test"] {
+        let outcome = w
+            .server
+            .serve(
+                &w.proxy,
+                w.server.query(
+                    &request(query(name, TYPE_A), UDP, LOCAL),
+                    Transport::default(),
+                ),
+            )
+            .await;
+        assert!(outcome.error.is_some(), "{name}");
+        if let Some(resp) = outcome.response {
+            assert_eq!(resp.rcode, RCODE_SERVER_FAILURE);
+        } else {
+            assert_eq!(name, "broken.filter.test");
+        }
+    }
+    assert!(w.log.entries.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn ipset_gets_upstream_addresses_and_its_errors_are_ignored() {
+    for fail in [false, true] {
+        let ipset = Arc::new(FakeIpset(Default::default(), fail));
+        let records = json!([{"host": "set.example", "a": ["192.0.2.1"], "aaaa": ["2001:db8::1"]}]);
+        let w = world(
+            Config::default(),
+            &filtering("default", &[]),
+            records,
+            |p| {
+                p.ipset = Some(ipset.clone());
+            },
+        )
+        .await;
+        let resp = ask(&w, "Set.Example", TYPE_A).await;
+        assert_eq!(data(&resp), [v4(192, 0, 2, 1)]);
+        ask(&w, "set.example", TYPE_AAAA).await;
         assert_eq!(
-            aaaa.answer[0].data,
-            RData::Aaaa(Some(Ipv6Addr::UNSPECIFIED))
+            *ipset.0.lock().unwrap(),
+            [
+                (
+                    b"set.example".to_vec(),
+                    vec![Ipv4Addr::new(192, 0, 2, 1)],
+                    vec![]
+                ),
+                (
+                    b"set.example".to_vec(),
+                    vec![],
+                    vec!["2001:db8::1".parse().unwrap()]
+                ),
+            ]
         );
     }
 }
 
-#[test]
-fn nxdomain_and_refused_modes_set_the_go_response_codes() {
-    let nxdomain = block_reply(&query(b"blocked.example.", TYPE_A), &BlockingMode::NxDomain);
-    assert_eq!(nxdomain.rcode, RCODE_NAME_ERROR);
-    assert!(nxdomain.answer.is_empty());
-
-    let refused = block_reply(&query(b"blocked.example.", TYPE_A), &BlockingMode::Refused);
-    assert_eq!(refused.rcode, 5);
-    assert!(refused.answer.is_empty());
-}
-
-#[test]
-fn custom_ip_mode_uses_family_specific_addresses() {
-    let mode = BlockingMode::CustomIp {
-        ipv4: Some(Ipv4Addr::new(198, 51, 100, 123)),
-        ipv6: Some(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x123)),
-    };
+#[tokio::test]
+async fn anonymized_addresses_reach_log_and_stats() {
+    let w = plain(&[], json!([{"host": "a.example", "a": ["192.0.2.1"]}])).await;
+    w.server.set_anonymize_client_ip(true);
+    w.proxy
+        .handle(request(
+            query("A.Example", TYPE_A),
+            Protocol::Tcp,
+            "192.168.7.9:5",
+        ))
+        .await
+        .unwrap();
+    let entry = w.log.entries.lock().unwrap()[0].clone();
     assert_eq!(
-        block_reply(&query(b"blocked.example.", TYPE_A), &mode).answer[0].data,
-        RData::A(Some(Ipv4Addr::new(198, 51, 100, 123)))
+        (&entry["IP"], &entry["QH"]),
+        (&json!("192.168.0.0"), &json!("a.example"))
     );
+    let stats = w.stats.0.lock().unwrap();
     assert_eq!(
-        block_reply(&query(b"blocked.example.", TYPE_AAAA), &mode).answer[0].data,
-        RData::Aaaa(Some(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x123)))
+        (stats[0].client.as_str(), stats[0].domain.as_slice()),
+        ("192.168.0.0", &b"a.example"[..])
     );
 }
 
-#[test]
-fn response_filter_matches_cname_target_and_keeps_original_answer() {
-    let request = query(b"alias.example.", TYPE_A);
-    let mut upstream = Msg::default();
-    upstream.set_reply(&request);
-    upstream.answer.push(Record::new(
-        b"alias.example.".to_vec(),
-        TYPE_CNAME,
-        60,
-        RData::Cname(b"blocked.example.".to_vec()),
-    ));
+struct OneClient(Arc<CustomUpstreamConfig>);
 
-    let Some(filtered) = filter_answer(&request, &upstream, &BlockingMode::Default, |subject| {
-        matches!(subject, FilterSubject::Host(host) if host == b"blocked.example.").then(result)
-    }) else {
-        panic!("CNAME target should be checked");
-    };
-
-    assert_eq!(filtered.original, upstream);
-    assert_eq!(filtered.result, result());
-    assert_eq!(filtered.response.answer[0].name, b"alias.example.");
-    assert_eq!(
-        filtered.response.answer[0].data,
-        RData::A(Some(Ipv4Addr::UNSPECIFIED))
-    );
+impl Clients for OneClient {
+    fn custom_upstream(&self, _: &str, ip: IpAddr) -> Option<Arc<CustomUpstreamConfig>> {
+        (ip == IpAddr::from([127, 0, 0, 2])).then(|| self.0.clone())
+    }
 }
 
-#[test]
-fn response_filter_checks_upstream_a_and_aaaa_addresses() {
-    for (qtype, data, want) in [
-        (
-            TYPE_A,
-            RData::A(Some(Ipv4Addr::new(1, 2, 3, 4))),
-            FilterSubject::Address(IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4))),
-        ),
-        (
-            TYPE_AAAA,
-            RData::Aaaa(Some(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x77))),
-            FilterSubject::Address(IpAddr::V6(Ipv6Addr::new(
-                0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x77,
-            ))),
-        ),
+#[tokio::test]
+async fn clients_with_their_own_upstreams_use_them() {
+    let own = stub(json!([{"host": "a.example", "a": ["192.0.2.99"]}])).await;
+    let upstream: Arc<dyn Upstream> = Arc::new(PlainUpstream::udp(own, Duration::from_secs(2)));
+    let (routes, errors) = Routes::parse(&["own"], |_| Ok(upstream.clone()));
+    assert!(errors.is_empty());
+    let clients = OneClient(Arc::new(CustomUpstreamConfig::new(routes, false, 0)));
+    let records = json!([{"host": "a.example", "a": ["192.0.2.1"]}]);
+    let w = world(
+        Config::default(),
+        &filtering("default", &[]),
+        records,
+        |p| {
+            p.clients = Some(Arc::new(clients));
+        },
+    )
+    .await;
+
+    for (peer, want) in [
+        ("127.0.0.2:1", v4(192, 0, 2, 99)),
+        (LOCAL, v4(192, 0, 2, 1)),
     ] {
-        let request = query(b"answer.example.", qtype);
-        let mut upstream = Msg::default();
-        upstream.set_reply(&request);
-        upstream
-            .answer
-            .push(Record::new(b"answer.example.".to_vec(), qtype, 60, data));
-        let Some(filtered) =
-            filter_answer(&request, &upstream, &BlockingMode::Default, |subject| {
-                (subject == want).then(result)
-            })
-        else {
-            panic!("answer address should be checked");
-        };
-        assert_eq!(filtered.result, result());
-        assert_eq!(filtered.original, upstream);
+        let resp = w
+            .proxy
+            .handle(request(query("a.example", TYPE_A), UDP, peer))
+            .await
+            .unwrap();
+        assert_eq!(data(&resp), [want]);
+    }
+}
+
+#[tokio::test]
+async fn exchange_resolves_the_name_of_an_address() {
+    let records = json!([{"host": "4.4.8.8.in-addr.arpa", "ptr": "dns.example"}]);
+    let w = world(
+        Config::default(),
+        &filtering("default", &[]),
+        records,
+        |_| {},
+    )
+    .await;
+    let (name, ttl) = w
+        .server
+        .exchange(&w.proxy, IpAddr::from([8, 8, 4, 4]))
+        .await
+        .unwrap();
+    assert_eq!(
+        (name.as_str(), ttl),
+        ("dns.example", Duration::from_secs(60))
+    );
+
+    // Private addresses need the private resolvers to be on.
+    let (name, _) = w
+        .server
+        .exchange(&w.proxy, IpAddr::from([192, 168, 1, 2]))
+        .await
+        .unwrap();
+    assert_eq!(name, "");
+}
+
+fn access(allowed: &[&str], blocked: &[&str], hosts: &[&str]) -> Access {
+    let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    Access::new(&own(allowed), &own(blocked), &own(hosts)).unwrap()
+}
+
+/// `TestIsBlockedClientID`.
+#[test]
+fn blocked_client_ids_ignore_case() {
+    let (id, upper) = ("client-1", "CLIENT-1");
+    assert!(access(&[], &[id], &[]).is_blocked_client_id(id));
+    assert!(access(&[], &[id], &[]).is_blocked_client_id(upper));
+    assert!(access(&[], &[upper], &[]).is_blocked_client_id(id));
+    assert!(!access(&[id], &[], &[]).is_blocked_client_id(upper));
+    assert!(!access(&[upper], &[], &[]).is_blocked_client_id(id));
+}
+
+/// `TestIsBlockedHost`.
+#[test]
+fn blocked_hosts_follow_the_rules() {
+    let a = access(
+        &[],
+        &[],
+        &[
+            "host1",
+            "*.host.com",
+            "||host3.com^",
+            "||*^$dnstype=HTTPS",
+            "|.^",
+        ],
+    );
+    for (host, qtype, want) in [
+        ("host1", TYPE_A, true),
+        ("host2", TYPE_A, false),
+        ("asdf.host.com", TYPE_A, true),
+        ("qwer.asdf.host.com", TYPE_A, true),
+        ("host.com", TYPE_A, false),
+        ("asdf.zhost.com", TYPE_A, false),
+        ("host3.com", TYPE_A, true),
+        ("asdf.host3.com", TYPE_A, true),
+        (".host3.com", TYPE_A, false),
+        ("site-with-https-record.example", TYPE_HTTPS, true),
+        ("site-with-https-record.example", TYPE_A, false),
+        (".", TYPE_NS, true),
+    ] {
+        assert_eq!(a.is_blocked_host(host.as_bytes(), qtype), want, "{host}");
+    }
+}
+
+/// `TestIsBlockedIP`.
+#[test]
+fn blocked_addresses_report_their_rule() {
+    let clients = ["1.2.3.4", "5.6.7.8/24"];
+    let (allow, block) = (access(&clients, &[], &[]), access(&[], &clients, &[]));
+    for (ip, rule, blocked) in [
+        ("1.2.3.4", "1.2.3.4", true),
+        ("5.6.7.100", "5.6.7.8/24", true),
+        ("9.2.3.4", "", false),
+        ("9.6.7.100", "", false),
+    ] {
+        let ip = Addr::try_parse(ip).unwrap();
+        assert_eq!(allow.is_blocked_ip(&ip), (!blocked, rule.to_owned()));
+        assert_eq!(block.is_blocked_ip(&ip), (blocked, rule.to_owned()));
     }
 }
 
 #[test]
-fn unmatched_response_is_left_unchanged() {
-    let request = query(b"safe.example.", TYPE_A);
-    let mut upstream = Msg::default();
-    upstream.set_reply(&request);
-    upstream.answer.push(Record::new(
-        b"safe.example.".to_vec(),
-        TYPE_A,
-        60,
-        RData::A(Some(Ipv4Addr::new(192, 0, 2, 1))),
-    ));
-    assert!(filter_answer(&request, &upstream, &BlockingMode::Default, |_| None).is_none());
+fn access_lists_are_validated_with_go_texts() {
+    let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        validate_access_lists(&own(&["a", "A"]), &[], &[]).unwrap_err(),
+        "validating allowed clients: duplicated values: [A]"
+    );
+    assert_eq!(
+        validate_access_lists(&own(&["a"]), &own(&["A"]), &[]).unwrap_err(),
+        "items in allowed and disallowed clients intersect: [a]"
+    );
+    assert_eq!(
+        Access::new(&own(&["!"]), &[], &[]).err().unwrap(),
+        "adding allowed: value \"!\" at index 0: bad ip, cidr, or clientid"
+    );
+}
+
+/// `TestServer_clientIDFromDNSContext`, with QUIC, which Go skips.
+#[test]
+fn client_id_comes_from_the_server_name() {
+    let long = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789";
+    let long_sni = format!("{long}.example.com");
+    let too_long = format!(
+        "clientid check: invalid clientid \"{long}\": hostname label is too long: got 72, max 63"
+    );
+    let mismatch = |name: &str| {
+        format!(
+            "clientid check: client server name \"{name}\" doesn't match host server name \
+             \"example.com\""
+        )
+    };
+    let cases: Vec<(&str, &str, bool, Result<&str, String>)> = vec![
+        ("example.com", "example.com", true, Ok("")),
+        ("example.com", "", true, Err(mismatch(""))),
+        ("example.com", "", false, Ok("")),
+        ("example.com", "cli.example.com", true, Ok("cli")),
+        (
+            "example.com",
+            "cli.example.net",
+            true,
+            Err(mismatch("cli.example.net")),
+        ),
+        (
+            "example.com",
+            "!!!.example.com",
+            true,
+            Err("clientid check: invalid clientid \"!!!\": bad hostname label rune '!'".into()),
+        ),
+        ("example.com", &long_sni, true, Err(too_long)),
+        (
+            "example.com",
+            "cli.myexample.com",
+            true,
+            Err(mismatch("cli.myexample.com")),
+        ),
+        (
+            "example.com",
+            "InSeNsItIvE.example.com",
+            true,
+            Ok("insensitive"),
+        ),
+    ];
+    for (conf, sni, strict, want) in cases {
+        let server = ServerName {
+            name: conf.into(),
+            strict,
+        };
+        let want = want.map(str::to_owned);
+        for protocol in [Protocol::Tls, Protocol::Quic] {
+            let transport = Transport {
+                tls_server_name: Some(sni.into()),
+                ..Transport::default()
+            };
+            assert_eq!(client_id(&server, protocol, &transport), want, "{sni}");
+        }
+        assert_eq!(
+            client_id(&server, UDP, &Transport::default()),
+            Ok(String::new())
+        );
+    }
+}
+
+/// `TestClientIDFromDNSContextHTTPS` and the DoH cases of the test above.
+#[test]
+fn client_id_of_https_prefers_the_path() {
+    let server = ServerName {
+        name: "example.com".into(),
+        strict: true,
+    };
+    let get = |path: Option<&str>, tls: Option<&str>, host: &str| {
+        let transport = Transport {
+            tls_server_name: tls.map(str::to_owned),
+            http_host: host.into(),
+            path_client_id: path.map(str::to_owned),
+        };
+        client_id(&server, Protocol::Https, &transport)
+    };
+    let ok = |id: &str| Ok(id.to_owned());
+    assert_eq!(get(None, Some("example.com"), ""), ok(""));
+    assert_eq!(get(Some("cli"), Some("example.com"), ""), ok("cli"));
+    assert_eq!(
+        get(Some("InSeNsItIvE"), Some("example.com"), ""),
+        ok("insensitive")
+    );
+    assert_eq!(
+        get(Some("!!!"), Some("example.com"), ""),
+        Err("checking url: clientid check: invalid clientid \"!!!\": \
+             bad hostname label rune '!'"
+            .into())
+    );
+    assert_eq!(
+        get(Some("right"), Some("wrong.example.com"), ""),
+        ok("right")
+    );
+    assert_eq!(
+        get(None, Some("cli.example.com"), "cli.example.com"),
+        ok("cli")
+    );
+    assert_eq!(get(None, None, "cli.example.com"), ok("cli"));
+    assert_eq!(get(None, None, "example.com"), ok(""));
 }

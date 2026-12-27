@@ -13,3 +13,9 @@ workspace = true
 agh-dnsmsg = { path = "../agh-dnsmsg" }
 agh-dnsproxy = { path = "../agh-dnsproxy" }
 
+agh-base = { path = "../agh-base" }
+agh-urlfilter = { path = "../agh-urlfilter" }
+
+[dev-dependencies]
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }
