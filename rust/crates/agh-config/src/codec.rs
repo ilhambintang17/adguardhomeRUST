@@ -1,9 +1,9 @@
 //! How the types of the configuration file are decoded and encoded.
 
-use agh_base::Error;
 use agh_base::duration::DayDuration;
 use agh_base::netip::{Addr, AddrPort, Prefix};
 use agh_base::netutil;
+use agh_base::{ByteString, Error};
 use agh_json::schedule::{DayRange, Weekly};
 
 use crate::yaml::time::Timestamp;
@@ -22,6 +22,16 @@ pub(crate) trait ToOut {
 impl ToOut for String {
     fn to_out(&self) -> Out {
         Out::str(self)
+    }
+
+    fn is_empty_value(&self) -> bool {
+        self.is_empty()
+    }
+}
+
+impl ToOut for ByteString {
+    fn to_out(&self) -> Out {
+        Out::str(self.as_bytes())
     }
 
     fn is_empty_value(&self) -> bool {
@@ -179,7 +189,7 @@ impl Target for DayDuration {
 
 /// How the upstream servers are queried, `proxy.UpstreamMode`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct UpstreamMode(pub String);
+pub struct UpstreamMode(pub ByteString);
 
 impl UpstreamMode {
     pub const LOAD_BALANCE: &str = "load_balance";
@@ -189,7 +199,7 @@ impl UpstreamMode {
 
 impl ToOut for UpstreamMode {
     fn to_out(&self) -> Out {
-        Out::str(&self.0)
+        Out::str(self.0.as_bytes())
     }
 }
 
@@ -213,7 +223,7 @@ impl Target for UpstreamMode {
                 agh_base::quote::quote(modes[2]),
             )));
         };
-        mode.clone_into(&mut self.0);
+        self.0 = ByteString::from(mode);
 
         Ok(())
     }
@@ -484,7 +494,7 @@ struct DayConfig {
 
 #[derive(Default)]
 struct WeeklyConfig {
-    time_zone: String,
+    time_zone: ByteString,
     days: [DayConfig; 7],
 }
 
@@ -553,7 +563,8 @@ fn unmarshal_weekly(out: &mut Weekly, c: &mut Constructor<'_>, id: usize) -> Con
         start: d.start.0,
         end: d.end.0,
     });
-    match Weekly::from_config(&conf.time_zone, days) {
+    let time_zone = conf.time_zone.to_str_lossy();
+    match Weekly::from_config(&time_zone, days) {
         Ok(w) => {
             *out = w;
 
@@ -587,6 +598,8 @@ impl ToOut for Weekly {
 
 /// Target implementations of the primitive types.
 mod primitives {
+    use agh_base::ByteString;
+
     use super::{Construction, Constructor, Target};
     use crate::yaml::Resolved;
 
@@ -616,6 +629,34 @@ mod primitives {
                 }
                 _ if matches!(tag, "!!int" | "!!bool" | "!!float" | "!!timestamp") => {
                     c.node(id)?.value.clone_into(self);
+                }
+                _ => return Ok(c.tag_error(id, tag, "string")),
+            }
+
+            Ok(true)
+        }
+    }
+
+    impl Target for ByteString {
+        fn type_name(&self) -> String {
+            "string".to_owned()
+        }
+
+        fn is_string(&self) -> bool {
+            true
+        }
+
+        fn scalar(
+            &mut self,
+            c: &mut Constructor<'_>,
+            id: usize,
+            tag: &str,
+            value: Resolved,
+        ) -> Construction {
+            match value {
+                Resolved::Str(data) => *self = ByteString::from(data),
+                _ if matches!(tag, "!!int" | "!!bool" | "!!float" | "!!timestamp") => {
+                    *self = ByteString::from(c.node(id)?.value.as_bytes());
                 }
                 _ => return Ok(c.tag_error(id, tag, "string")),
             }

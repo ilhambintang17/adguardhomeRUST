@@ -367,11 +367,12 @@ fn describe_conflict(a: &Pattern, b: &Pattern) -> String {
 /// line of the Go source, without the directory of the build.
 const LOCATION: &str = "internal/configmgr/http.go:105";
 
-fn register(registered: &mut Vec<Pattern>, route: &str) -> Result<(), String> {
+fn register(registered: &mut Vec<Pattern>, route: &[u8]) -> Result<(), String> {
     if route.is_empty() {
         return Err("http: invalid pattern".to_owned());
     }
-    let pat = parse(route).map_err(|e| format!("parsing {}: {e}", quote(route)))?;
+    let route_text = agh_base::bytestring::lossy(route);
+    let pat = parse(&route_text).map_err(|e| format!("parsing {}: {e}", quote(route)))?;
 
     // Go looks at the patterns that end with a multi wildcard first.
     let multis = registered.iter().filter(|p| p.ends_multi());
@@ -390,15 +391,15 @@ fn register(registered: &mut Vec<Pattern>, route: &str) -> Result<(), String> {
 }
 
 /// Registers the routes one by one and returns the joined errors.
-pub(crate) fn validate(routes: &[String]) -> Result<(), String> {
+pub(crate) fn validate<T: AsRef<[u8]>>(routes: &[T]) -> Result<(), String> {
     let mut registered = Vec::new();
     let errors: Vec<String> = routes
         .iter()
         .enumerate()
         .filter_map(|(i, route)| {
-            register(&mut registered, route)
+            register(&mut registered, route.as_ref())
                 .err()
-                .map(|e| format!("route at index {i}: {}: {e}", quote(route)))
+                .map(|e| format!("route at index {i}: {}: {e}", quote(route.as_ref())))
         })
         .collect();
     if errors.is_empty() {

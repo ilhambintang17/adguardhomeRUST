@@ -177,7 +177,7 @@ impl<'a> Constructor<'a> {
             } else {
                 value.to_vec()
             };
-            format!(" `{}`", String::from_utf8_lossy(&cut))
+            format!(" `{}`", agh_base::bytestring::lossy(&cut))
         };
         let message = format!("cannot construct {tag}{value} into {type_name}");
         self.error(id, message);

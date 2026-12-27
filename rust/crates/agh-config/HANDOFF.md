@@ -46,6 +46,42 @@ Lihat `rust/KNOWN_BUGS.md`, bagian "Perilaku Go yang tidak ditiru". Selain itu:
 - Pesan konflik rute menyebut `internal/configmgr/http.go:105` tanpa direktori
   sumber.
 
+## Status verifikasi 2026-12-26
+
+Scope ini belum selesai dan belum boleh dilaporkan PASS.
+
+- `cargo clippy --workspace --all-targets -- -D warnings` lulus.
+- `cargo fmt --all` sudah dijalankan setelah pemeriksaan format menemukan
+  perbedaan.
+- `a_string_must_be_utf8` sekarang memakai byte UTF-8 mentah yang rusak; tes
+  terfokus lulus dengan error upgrade yang sama seperti parser. Fixture lama
+  memakai `!!binary /w==`, yang diterima Go sebagai string ber-byte bebas.
+- Run `cargo test --workspace` terakhir dengan `GOCACHE` di `rust/target/tmp`
+  melewati tes paket-paket sebelumnya. `agh-config/tests/oracle.rs` masih gagal:
+  `fixed_cases` dengan 40 perbedaan operasi dan `random_documents` dengan 12.
+- `fixed_cases` belum lulus. Run smoke 10 detik, seed `2026122601`, memeriksa
+  2.267 dokumen dalam 2,38 detik dan menemukan 12 perbedaan. Semua input sudah
+  disimpan dengan awalan `fuzz-600s-seed-2026122601-smoke-` di
+  `tests/cases/fixed/`.
+- Perbedaan yang tersisa mencakup pemilihan error reader UTF-8 versus error
+  parser. Perilakunya bergantung pada token lookahead dan state parser; memaksa
+  error reader lebih awal memperbaiki sebagian fixture tetapi membuat Go
+  mismatch pada fixture lain. Jangan menambahkan suppression atau menghapus
+  fixture.
+- Fuzz 600 detik belum terpenuhi. Run sebelumnya berhenti setelah 400 kasus
+  dalam 1,96 detik dengan 12 perbedaan; hasil itu hanya catatan historis.
+- `cargo check --target aarch64-unknown-linux-gnu` terblokir karena
+  `aarch64-linux-gnu-gcc` tidak terpasang; `aws-lc-sys` membutuhkan compiler C
+  lintas tersebut.
+
+### Usulan ADR-016 untuk koordinator
+
+Izinkan `agh-config` mempertahankan parser YAML mandiri di `src/yaml/` sebagai
+port `go.yaml.in/yaml/v4` v4.0.0. Pengujian yang ada menunjukkan `saphyr` dan
+`libyaml-safer` berbeda dari Go pada input yang diterima, urutan error, dan
+nomor baris. Usulan ini bukan bukti kesetaraan; parser masih harus meluluskan
+fixture dan fuzz tanpa suppression sebelum scope dapat dinyatakan selesai.
+
 ## Belum
 
 - Belum ada pemakai crate ini (Scope 12, `agh-home`).

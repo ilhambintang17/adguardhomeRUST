@@ -57,7 +57,7 @@ fn append(errors: &mut Vec<String>, name: &str, result: Result<(), String>) {
     }
 }
 
-fn bad_enum(value: &str, supported: &[&str]) -> String {
+fn bad_enum_bytes(value: &[u8], supported: &[&str]) -> String {
     format!(
         "bad enum value: {}, supported: {}",
         quote(value),
@@ -172,10 +172,14 @@ fn dhcp(conf: &Config) -> Result<(), String> {
 fn filtering(conf: &Config) -> Result<(), String> {
     let filtering = conf.filtering.as_ref().ok_or(NO_VALUE)?;
     let mut errors = Vec::new();
-    if !BLOCKING_MODES.contains(&filtering.blocking_mode.as_str()) {
+    if !filtering
+        .blocking_mode
+        .to_str()
+        .is_some_and(|mode| BLOCKING_MODES.contains(&mode))
+    {
         errors.push(format!(
             "blocking_mode: {}",
-            bad_enum(&filtering.blocking_mode, &BLOCKING_MODES)
+            bad_enum_bytes(&filtering.blocking_mode, &BLOCKING_MODES)
         ));
     }
     for (i, rewrite) in filtering.rewrites.iter().enumerate() {
@@ -202,10 +206,14 @@ fn http(conf: &Config) -> Result<(), String> {
 }
 
 fn theme(conf: &Config) -> Result<(), String> {
-    if THEMES.contains(&conf.theme.as_str()) {
+    if conf
+        .theme
+        .to_str()
+        .is_some_and(|theme| THEMES.contains(&theme))
+    {
         Ok(())
     } else {
-        Err(bad_enum(&conf.theme, &THEMES))
+        Err(bad_enum_bytes(&conf.theme, &THEMES))
     }
 }
 
@@ -214,7 +222,7 @@ fn tls(conf: &Config) -> Result<(), String> {
         .tls
         .override_tls_ciphers
         .iter()
-        .find(|c| !CIPHER_SUITES.contains(&c.as_str()))
+        .find(|c| !c.to_str().is_some_and(|s| CIPHER_SUITES.contains(&s)))
     {
         Some(c) => Err(format!("override_tls_ciphers: unknown cipher {}", quote(c))),
         None => Ok(()),
@@ -330,9 +338,14 @@ pub(crate) fn check(conf: &mut Config, warnings: &mut Vec<String>) -> Result<(),
     if conf.users.0.is_empty() {
         warnings.push("no users in the configuration file; authentication is disabled".to_owned());
     }
-    if !conf.language.is_empty() && !LANGUAGES.contains(&conf.language.as_str()) {
+    if !conf.language.is_empty()
+        && !conf
+            .language
+            .to_str()
+            .is_some_and(|language| LANGUAGES.contains(&language))
+    {
         warnings.push(format!("unsupported language: {}", conf.language));
-        conf.language.clear();
+        conf.language = agh_base::ByteString::default();
     }
 
     Ok(())

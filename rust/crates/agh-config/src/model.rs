@@ -4,6 +4,7 @@
 //! `Default` gives the zero values of Go; [`Config::default_config`] gives the
 //! settings of a new installation.
 
+use agh_base::ByteString;
 use agh_base::duration::{DayDuration, Duration};
 use agh_base::netip::{Addr, AddrPort, Prefix};
 use agh_base::netutil;
@@ -75,7 +76,7 @@ yaml_struct! {
 
 yaml_struct! {
     DohConfig = "configmgr.DoHConfig" {
-        routes: Vec<String> = "routes",
+        routes: Vec<ByteString> = "routes",
         insecure_enabled: bool = "insecure_enabled",
     }
 }
@@ -90,8 +91,8 @@ yaml_struct! {
 yaml_struct! {
     /// A user of the web interface.
     WebUser = "configmgr.WebUser" {
-        name: String = "name",
-        password_hash: String = "password",
+        name: ByteString = "name",
+        password_hash: ByteString = "password",
     }
 }
 
@@ -100,23 +101,23 @@ yaml_struct! {
     DnsConfig = "configmgr.DNSConfig" {
         edns_client_subnet: Option<Box<EdnsClientSubnet>> = "edns_client_subnet",
         pending_requests: Option<Box<PendingRequests>> = "pending_requests",
-        ipset_file: String = "ipset_file",
-        upstream_dns_file: String = "upstream_dns_file",
+        ipset_file: ByteString = "ipset_file",
+        upstream_dns_file: ByteString = "upstream_dns_file",
         upstream_mode: UpstreamMode = "upstream_mode",
         bind_hosts: Vec<Addr> = "bind_hosts",
         ratelimit_whitelist: Vec<Addr> = "ratelimit_whitelist",
         dns64_prefixes: Vec<Prefix> = "dns64_prefixes",
         private_networks: Vec<netutil::Prefix> = "private_networks",
         trusted_proxies: Vec<netutil::Prefix> = "trusted_proxies",
-        allowed_clients: Vec<String> = "allowed_clients",
-        blocked_hosts: Vec<String> = "blocked_hosts",
-        bogus_nxdomain: Vec<String> = "bogus_nxdomain",
-        bootstrap_dns: Vec<String> = "bootstrap_dns",
-        disallowed_clients: Vec<String> = "disallowed_clients",
-        fallback_dns: Vec<String> = "fallback_dns",
-        ipset: Vec<String> = "ipset",
-        local_ptr_upstreams: Vec<String> = "local_ptr_upstreams",
-        upstream_dns: Vec<String> = "upstream_dns",
+        allowed_clients: Vec<ByteString> = "allowed_clients",
+        blocked_hosts: Vec<ByteString> = "blocked_hosts",
+        bogus_nxdomain: Vec<ByteString> = "bogus_nxdomain",
+        bootstrap_dns: Vec<ByteString> = "bootstrap_dns",
+        disallowed_clients: Vec<ByteString> = "disallowed_clients",
+        fallback_dns: Vec<ByteString> = "fallback_dns",
+        ipset: Vec<ByteString> = "ipset",
+        local_ptr_upstreams: Vec<ByteString> = "local_ptr_upstreams",
+        upstream_dns: Vec<ByteString> = "upstream_dns",
         cache_optimistic_answer_ttl: DayDuration = "cache_optimistic_answer_ttl",
         cache_optimistic_max_age: DayDuration = "cache_optimistic_max_age",
         fastest_timeout: DayDuration = "fastest_timeout",
@@ -163,13 +164,13 @@ yaml_struct! {
 yaml_struct! {
     /// The `tls` block.
     TlsConfig = "configmgr.TLSConfig" {
-        certificate_chain: String = "certificate_chain",
-        certificate_path: String = "certificate_path",
-        dnscrypt_config_file: String = "dnscrypt_config_file",
-        server_name: String = "server_name",
-        private_key: String = "private_key",
-        private_key_path: String = "private_key_path",
-        override_tls_ciphers: Vec<String> = "override_tls_ciphers" omitempty,
+        certificate_chain: ByteString = "certificate_chain",
+        certificate_path: ByteString = "certificate_path",
+        dnscrypt_config_file: ByteString = "dnscrypt_config_file",
+        server_name: ByteString = "server_name",
+        private_key: ByteString = "private_key",
+        private_key_path: ByteString = "private_key_path",
+        override_tls_ciphers: Vec<ByteString> = "override_tls_ciphers" omitempty,
         port_dnscrypt: u16 = "port_dnscrypt",
         port_dns_over_quic: u16 = "port_dns_over_quic",
         port_dns_over_tls: u16 = "port_dns_over_tls",
@@ -183,8 +184,8 @@ yaml_struct! {
 yaml_struct! {
     /// The `querylog` block.
     QueryLogConfig = "configmgr.QueryLogConfig" {
-        dir_path: String = "dir_path",
-        ignored: Vec<String> = "ignored",
+        dir_path: ByteString = "dir_path",
+        ignored: Vec<ByteString> = "ignored",
         interval: DayDuration = "interval",
         size_memory: u64 = "size_memory" => "uint",
         enabled: bool = "enabled",
@@ -196,8 +197,8 @@ yaml_struct! {
 yaml_struct! {
     /// The `statistics` block.
     StatsConfig = "configmgr.StatsConfig" {
-        dir_path: String = "dir_path",
-        ignored: Vec<String> = "ignored",
+        dir_path: ByteString = "dir_path",
+        ignored: Vec<ByteString> = "ignored",
         interval: DayDuration = "interval",
         enabled: bool = "enabled",
         ignored_enabled: bool = "ignored_enabled",
@@ -208,8 +209,8 @@ yaml_struct! {
     /// A rule list of `filters` or `whitelist_filters`.
     Filter = "filtering.FilterYAML" {
         enabled: bool = "enabled",
-        url: String = "url",
-        name: String = "name",
+        url: ByteString = "url",
+        name: ByteString = "name",
         uid: Uid = "uid",
         id: u64 = "id" => "rules.ListID",
     }
@@ -220,8 +221,8 @@ yaml_struct! {
     DhcpConfig = "configmgr.DHCPConfig" {
         dhcpv4: Option<Box<Dhcpv4Config>> = "dhcpv4",
         dhcpv6: Option<Box<Dhcpv6Config>> = "dhcpv6",
-        interface_name: String = "interface_name",
-        local_domain_name: String = "local_domain_name",
+        interface_name: ByteString = "interface_name",
+        local_domain_name: ByteString = "local_domain_name",
         enabled: bool = "enabled",
     }
 }
@@ -232,7 +233,7 @@ yaml_struct! {
         range_start: Addr = "range_start",
         range_end: Addr = "range_end",
         subnet_mask: Addr = "subnet_mask",
-        options: Vec<String> = "options",
+        options: Vec<ByteString> = "options",
         icmp_timeout_msec: u32 = "icmp_timeout_msec",
         lease_duration: u32 = "lease_duration",
     }
@@ -255,11 +256,11 @@ yaml_struct! {
         blocked_services: Option<Box<BlockedServices>> = "blocked_services",
         protection_disabled_until: Option<Timestamp> = "protection_disabled_until",
         safe_search: Option<Box<SafeSearch>> = "safe_search",
-        blocking_mode: String = "blocking_mode",
-        parental_block_host: String = "parental_block_host",
-        safebrowsing_block_host: String = "safebrowsing_block_host",
+        blocking_mode: ByteString = "blocking_mode",
+        parental_block_host: ByteString = "parental_block_host",
+        safebrowsing_block_host: ByteString = "safebrowsing_block_host",
         rewrites: Vec<Option<Box<LegacyRewrite>>> = "rewrites",
-        safe_fs_patterns: Vec<String> = "safe_fs_patterns",
+        safe_fs_patterns: Vec<ByteString> = "safe_fs_patterns",
         max_http_size: ByteSize = "max_http_size",
         cache_time: u64 = "cache_time" => "uint",
         parental_cache_size: u64 = "parental_cache_size" => "uint",
@@ -278,7 +279,7 @@ yaml_struct! {
 yaml_struct! {
     BlockedServices = "configmgr.BlockedServices" {
         schedule: Option<Box<Weekly>> = "schedule",
-        ids: Vec<String> = "ids",
+        ids: Vec<ByteString> = "ids",
     }
 }
 
@@ -297,8 +298,8 @@ yaml_struct! {
 
 yaml_struct! {
     LegacyRewrite = "configmgr.LegacyRewrite" {
-        answer: String = "answer",
-        domain: String = "domain",
+        answer: ByteString = "answer",
+        domain: ByteString = "domain",
         enabled: bool = "enabled",
     }
 }
@@ -326,10 +327,10 @@ yaml_struct! {
     Client = "configmgr.Client" {
         blocked_services: Option<Box<BlockedServices>> = "blocked_services",
         safe_search: Option<Box<SafeSearch>> = "safe_search",
-        name: String = "name",
-        ids: Vec<String> = "ids",
-        tags: Vec<String> = "tags",
-        upstreams: Vec<String> = "upstreams",
+        name: ByteString = "name",
+        ids: Vec<ByteString> = "ids",
+        tags: Vec<ByteString> = "tags",
+        upstreams: Vec<ByteString> = "upstreams",
         uid: Uid = "uid",
         upstreams_cache_size: ByteSize = "upstreams_cache_size",
         filtering_enabled: bool = "filtering_enabled",
@@ -346,7 +347,7 @@ yaml_struct! {
 yaml_struct! {
     /// The `log` block.
     LogConfig = "configmgr.LogConfig" {
-        file: String = "file",
+        file: ByteString = "file",
         max_age: i64 = "max_age",
         max_backups: i64 = "max_backups",
         max_size: i64 = "max_size",
@@ -360,8 +361,8 @@ yaml_struct! {
 yaml_struct! {
     /// The `os` block.
     OsConfig = "configmgr.OSConfig" {
-        group: String = "group",
-        user: String = "user",
+        group: ByteString = "group",
+        user: ByteString = "user",
         rlimit_nofile: u64 = "rlimit_nofile",
     }
 }
@@ -373,16 +374,16 @@ yaml_struct! {
         users: Users = "users",
         auth_attempts: u64 = "auth_attempts" => "uint",
         block_auth_min: u64 = "block_auth_min" => "uint",
-        http_proxy: String = "http_proxy",
-        language: String = "language",
-        theme: String = "theme",
+        http_proxy: ByteString = "http_proxy",
+        language: ByteString = "language",
+        theme: ByteString = "theme",
         dns: DnsConfig = "dns",
         tls: TlsConfig = "tls",
         querylog: QueryLogConfig = "querylog",
         statistics: StatsConfig = "statistics",
         filters: Vec<Filter> = "filters",
         whitelist_filters: Vec<Filter> = "whitelist_filters",
-        user_rules: Vec<String> = "user_rules",
+        user_rules: Vec<ByteString> = "user_rules",
         dhcp: Option<Box<DhcpConfig>> = "dhcp",
         filtering: Option<Box<FilteringConfig>> = "filtering",
         clients: Option<Box<ClientsConfig>> = "clients",
@@ -419,8 +420,8 @@ impl ToOut for Users {
     }
 }
 
-fn strings(items: &[&str]) -> Vec<String> {
-    items.iter().map(|&s| s.to_owned()).collect()
+fn strings(items: &[&str]) -> Vec<ByteString> {
+    items.iter().map(|&s| ByteString::from(s)).collect()
 }
 
 fn boxed<T>(v: T) -> Option<Box<T>> {
@@ -442,8 +443,8 @@ impl Config {
         let prefix = |s: &str| netutil::Prefix(Prefix::parse(s).unwrap_or_default());
         let filter = |id, enabled, url: &str, name: &str| Filter {
             enabled,
-            url: url.to_owned(),
-            name: name.to_owned(),
+            url: ByteString::from(url),
+            name: ByteString::from(name),
             uid: Uid::default(),
             id,
         };
@@ -468,11 +469,11 @@ impl Config {
             },
             auth_attempts: 5,
             block_auth_min: 15,
-            theme: "auto".to_owned(),
+            theme: ByteString::from("auto"),
             dns: DnsConfig {
                 edns_client_subnet: boxed(EdnsClientSubnet::default()),
                 pending_requests: boxed(PendingRequests { enabled: true }),
-                upstream_mode: UpstreamMode(UpstreamMode::LOAD_BALANCE.to_owned()),
+                upstream_mode: UpstreamMode(ByteString::from(UpstreamMode::LOAD_BALANCE)),
                 bind_hosts: vec![Addr::parse("0.0.0.0").unwrap_or_default()],
                 trusted_proxies: vec![prefix("127.0.0.0/8"), prefix("::1/128")],
                 cache_optimistic_answer_ttl: duration(Duration::SECOND, 30),
@@ -541,9 +542,9 @@ impl Config {
                     yandex: true,
                     youtube: true,
                 }),
-                blocking_mode: "default".to_owned(),
-                parental_block_host: "family-block.dns.adguard.com".to_owned(),
-                safebrowsing_block_host: "standard-block.dns.adguard.com".to_owned(),
+                blocking_mode: ByteString::from("default"),
+                parental_block_host: ByteString::from("family-block.dns.adguard.com"),
+                safebrowsing_block_host: ByteString::from("standard-block.dns.adguard.com"),
                 max_http_size: ByteSize(256 << 20),
                 cache_time: 30,
                 parental_cache_size: 1 << 20,
@@ -566,7 +567,7 @@ impl Config {
                     lease_duration: 86_400,
                     ..Dhcpv6Config::default()
                 }),
-                local_domain_name: "lan".to_owned(),
+                local_domain_name: ByteString::from("lan"),
                 ..DhcpConfig::default()
             }),
             clients: boxed(ClientsConfig {

@@ -3,9 +3,6 @@
 //! Go decodes the input in pieces, so a character that it refuses is reported
 //! only when the scanner gets near it.  An error found before that wins.
 
-/// How many bytes Go reads at once.
-const CHUNK: usize = 512;
-
 /// The decoded input.
 pub(super) struct Input {
     pub text: Vec<u8>,
@@ -100,6 +97,7 @@ pub(super) fn decode(input: &[u8]) -> Input {
         (input.strip_prefix(b"\xef\xbb\xbf").unwrap_or(input), None)
     };
 
+    let mut raw_pos = input.len() - rest.len();
     let mut text = Vec::with_capacity(rest.len());
     while !rest.is_empty() {
         let next = match wide {
@@ -114,15 +112,19 @@ pub(super) fn decode(input: &[u8]) -> Input {
             Ok((ch, width)) => {
                 text.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
                 rest = rest.get(width..).unwrap_or_default();
+                raw_pos += width;
             }
             Err(message) => {
                 let at_end = message.starts_with("incomplete");
-                let at = if at_end {
-                    text.len()
+                // Go rejects controls while it fills its initial rune buffer,
+                // before the scanner can report an earlier-looking YAML error.
+                // Malformed UTF-8 stays latent until the scanner reaches it,
+                // which lets an escape or syntax error earlier in the stream win.
+                let at = if raw_pos < 512 && message.starts_with("control characters") {
+                    0
                 } else {
-                    (input.len() - rest.len()) / CHUNK * CHUNK
+                    text.len()
                 };
-
                 return Input {
                     text,
                     error: Some(Failure {

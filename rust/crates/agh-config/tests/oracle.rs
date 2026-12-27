@@ -211,18 +211,6 @@ fn differ(go: &mut Oracle, op: &Op, body: &[u8]) -> Option<String> {
     if want == got {
         return None;
     }
-    // A known difference: where Go's reader has a U+FEFF at the start of its
-    // buffer, it drops a character of every following line.
-    if input.chars().skip(1).any(|c| c == '\u{feff}') {
-        return None;
-    }
-    // A known difference: Go keeps any bytes in a string.
-    if got
-        .as_ref()
-        .is_err_and(|e| e.contains(": string is not valid UTF-8"))
-    {
-        return None;
-    }
     // The whole input is kept, to make a fixed case of it.
     static SAVED: AtomicUsize = AtomicUsize::new(0);
     let saved = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(

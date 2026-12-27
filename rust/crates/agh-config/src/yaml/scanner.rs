@@ -112,6 +112,12 @@ pub(super) struct Scanner {
     block_indent_tab: Option<Mark>,
     /// The number of line breaks since the last character that isn't blank.
     newlines: usize,
+    /// End of Go's input buffer after an interior BOM becomes buffer[0].
+    go_bom_buffer_end: Option<usize>,
+    /// A refill from inside a plain scalar leaves Go's BOM check active at EOF.
+    go_bom_skip_at_end: bool,
+    /// Whether the leading BOM still remains at the start of Go's buffer.
+    go_initial_bom: bool,
 }
 
 fn is_blank(b: u8) -> bool {
@@ -141,6 +147,8 @@ fn width(b: u8) -> usize {
 
 impl Scanner {
     pub(super) fn new(input: &[u8]) -> Self {
+        let input = decode(input);
+        let go_initial_bom = input.text.starts_with(b"\xef\xbb\xbf");
         let start = Mark {
             index: 0,
             line: 1,
@@ -148,7 +156,7 @@ impl Scanner {
         };
 
         Self {
-            input: decode(input),
+            input,
             pos: 0,
             mark: start,
             tokens: VecDeque::new(),
@@ -165,6 +173,9 @@ impl Scanner {
             stream_start_produced: false,
             block_indent_tab: None,
             newlines: 0,
+            go_bom_buffer_end: None,
+            go_bom_skip_at_end: false,
+            go_initial_bom,
         }
     }
 
@@ -176,9 +187,7 @@ impl Scanner {
     /// Fails if the reader of Go would have failed by now.
     fn check_reader(&self) -> Result<()> {
         match &self.input.error {
-            Some(f) if self.pos + if f.at_end { 0 } else { 4 } >= f.at => {
-                Err(line_error(0, &f.message))
-            }
+            Some(f) if self.pos >= f.at => Err(line_error(0, &f.message)),
             _ => Ok(()),
         }
     }
@@ -224,6 +233,9 @@ impl Scanner {
         self.mark.index += 1;
         self.mark.column += 1;
         self.pos += width(b);
+        if self.pos >= 512 {
+            self.go_initial_bom = false;
+        }
     }
 
     fn skip_blanks(&mut self) {
@@ -255,6 +267,9 @@ impl Scanner {
         self.mark.column = 1;
         self.mark.line += 1;
         self.newlines += 1;
+        if self.pos >= 512 {
+            self.go_initial_bom = false;
+        }
     }
 
     fn skip_line(&mut self) {
@@ -340,15 +355,22 @@ impl Scanner {
 
     /// Fails if fewer than four characters are left before the input ends
     /// within one: Go asks for that many at the start of a token and of each line of a scalar.
-    fn check_token_start(&self) -> Result<()> {
+    fn check_token_start(&mut self) -> Result<()> {
         self.check_reader()?;
+        if self.go_initial_bom && self.go_refill_starts_at_bom() {
+            // Fetching a token asks Go's scanner for four characters.  If that
+            // lookahead refills the short initial buffer, its compaction drops
+            // the leading BOM before the next line is scanned.
+            self.go_initial_bom = false;
+        }
         if let Some(f) = &self.input.error
-            && f.at_end
-            && self
-                .input
-                .text
-                .get(self.pos..)
-                .is_none_or(|r| r.iter().filter(|&&b| b & 0xC0 != 0x80).count() < 4)
+            && ((f.at_end
+                && self
+                    .input
+                    .text
+                    .get(self.pos..)
+                    .is_none_or(|r| r.iter().filter(|&&b| b & 0xC0 != 0x80).count() < 4))
+                || (!f.at_end && self.pos.saturating_add(4) > f.at))
         {
             return Err(line_error(0, &f.message));
         }
@@ -386,6 +408,7 @@ impl Scanner {
         }
 
         self.fetch_content()?;
+        self.check_reader()?;
 
         if self.newlines == 0 && self.at(0) == b'#' && self.last_end.index == self.mark.index {
             return self.fail_here("found a comment without preceding whitespace");
@@ -443,10 +466,31 @@ impl Scanner {
     fn scan_to_next_token(&mut self) -> Result<()> {
         loop {
             self.check_reader()?;
-            // Go looks for the mark at the start of its buffer, not where it
-            // stands, so only a second mark at the start of the input counts.
-            if self.mark.column == 1 && self.input.text.starts_with(b"\xef\xbb\xbf") {
-                self.skip();
+            if self.mark.column == 1 {
+                if self.go_buffer_starts_with_bom() {
+                    // Go's isBOM examines buffer[0], not buffer[pos].  Once an
+                    // interior BOM lands at buffer[0] during refill, Go skips
+                    // the first character of each following line too.
+                    self.skip();
+                } else {
+                    self.go_bom_buffer_end = None;
+                    self.go_bom_skip_at_end = false;
+                    if self
+                        .input
+                        .text
+                        .get(self.pos..)
+                        .is_some_and(|rest| rest.starts_with(b"\xef\xbb\xbf"))
+                        && self.go_refill_starts_at_bom()
+                    {
+                        // The next token scan asks for four characters.  If
+                        // fewer than four decoded characters remain in this
+                        // 512-byte raw chunk, Go compacts the unread suffix,
+                        // making this BOM the start of its scanner buffer.
+                        let next_chunk = (self.pos / 512 + 2) * 512;
+                        self.go_bom_buffer_end = Some(next_chunk.min(self.input.text.len()));
+                        self.go_bom_skip_at_end = false;
+                    }
+                }
             }
 
             while self.at(0) == b' '
@@ -487,6 +531,48 @@ impl Scanner {
                 self.simple_key_allowed = true;
             }
         }
+    }
+
+    /// Whether Go's four-character lookahead has to refill at this BOM.
+    fn go_refill_starts_at_bom(&self) -> bool {
+        let raw_chunk_left = 512 - self.pos % 512;
+        let mut bytes = 0;
+        let mut chars = 0;
+        while bytes < raw_chunk_left {
+            let Some(&first) = self.input.text.get(self.pos + bytes) else {
+                break;
+            };
+            let width = width(first);
+            if width == 0 || bytes + width > raw_chunk_left {
+                break;
+            }
+            bytes += width;
+            chars += 1;
+        }
+
+        (1..4).contains(&chars)
+    }
+
+    fn note_bom_refill(&mut self, skip_at_end: bool) {
+        if !self.input.text.starts_with(b"\xef\xbb\xbf")
+            && self
+                .input
+                .text
+                .get(self.pos..)
+                .is_some_and(|rest| rest.starts_with(b"\xef\xbb\xbf"))
+            && self.go_refill_starts_at_bom()
+        {
+            let next_chunk = (self.pos / 512 + 2) * 512;
+            self.go_bom_buffer_end = Some(next_chunk.min(self.input.text.len()));
+            self.go_bom_skip_at_end = skip_at_end;
+        }
+    }
+
+    fn go_buffer_starts_with_bom(&self) -> bool {
+        self.go_initial_bom
+            || self
+                .go_bom_buffer_end
+                .is_some_and(|end| self.pos < end || (self.go_bom_skip_at_end && self.pos == end))
     }
 
     /// Passes comments, with the blank lines between them.
@@ -874,8 +960,13 @@ impl Scanner {
 
         let start = self.mark;
         self.skip();
+        // Go's reader buffer keeps its first BOM across token boundaries until
+        // refill compacts the unread suffix.  Anchor scanning observes that
+        // stale prefix when the unread name still belongs to the buffer.
+        let go_buffer_starts_with_bom =
+            self.go_buffer_starts_with_bom() && self.input.text.len().saturating_sub(self.pos) > 2;
         let mut name = Vec::new();
-        while is_name(self.at(0)) {
+        while !go_buffer_starts_with_bom && is_name(self.at(0)) {
             // A colon at the end isn't a part of the name.
             if self.at(0) == b':' {
                 let mut n = 1;
@@ -1307,6 +1398,7 @@ impl Scanner {
         let start = self.mark;
         let mut end = self.mark;
         loop {
+            self.note_bom_refill(self.flow_level == 0);
             self.check_token_start()?;
             if self.mark.column == 1 && (self.at_marker(b'-') || self.at_marker(b'.')) {
                 break;
@@ -1401,5 +1493,6 @@ fn fold(out: &mut Vec<u8>, leading: &mut Vec<u8>, trailing: &mut Vec<u8>) {
 }
 
 fn text(bytes: Vec<u8>) -> String {
-    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    String::from_utf8(bytes)
+        .unwrap_or_else(|e| agh_base::bytestring::lossy(e.as_bytes()).into_owned())
 }

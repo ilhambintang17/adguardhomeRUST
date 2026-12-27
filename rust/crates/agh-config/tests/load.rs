@@ -42,7 +42,12 @@ fn upgrade_is_written_back() {
         0o640
     );
 
-    let hash = &loaded.config.users.0[0].as_ref().unwrap().password_hash;
+    let hash = loaded.config.users.0[0]
+        .as_ref()
+        .unwrap()
+        .password_hash
+        .to_str()
+        .expect("generated password hash is UTF-8");
     assert!(hash.starts_with("$2a$10$"), "{hash}");
     assert!(bcrypt::verify("secret-for-a-test", hash).unwrap());
 
@@ -88,7 +93,10 @@ fn a_failed_upgrade_leaves_the_file() {
 
 #[test]
 fn a_string_must_be_utf8() {
-    let body = "schema_version: 35\nlanguage: !!binary /w==\n";
-    let err = parse(body.as_bytes(), &options(&dir("load-binary"))).unwrap_err();
-    assert_eq!(err.to_string(), "yaml: line 2: string is not valid UTF-8");
+    let body = b"schema_version: 35\nlanguage: \xff\n";
+    let err = parse(body, &options(&dir("load-invalid-utf8"))).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "parsing config file for upgrade: yaml: invalid leading UTF-8 octet (value: 255)"
+    );
 }

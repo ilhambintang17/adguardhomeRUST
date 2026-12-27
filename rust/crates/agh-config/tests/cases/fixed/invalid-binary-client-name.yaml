@@ -1,0 +1,6 @@
+schema_version: 35
+clients:
+  persistent:
+    - name: !!binary /w==
+      ids:
+        - 127.0.0.1
