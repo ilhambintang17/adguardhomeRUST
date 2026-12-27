@@ -28,6 +28,11 @@ the encrypted-transport rows below.
 | `proxy.TestProxy_HandleDNSRequest_quic` | `tests/transports.rs::doq_listener_answers_one_length_prefixed_query` | Counterpart exists: one loopback framed DoQ query, DNS reply and ID. Rerun pending. |
 | `proxy.TestProxy_HandleDNSRequest_quicLargePackets` | `tests/transports.rs::doq_listener_returns_large_response` | Counterpart exists: large TXT reply through a framed DoQ stream. Rerun pending. |
 | `proxy.TestProxy_HandleDNSRequest_quicTruncatedRequest` | — | Missing. Go sends a valid length prefix with a truncated DNS body and verifies the stream write is accepted without invoking the handler. |
+| `proxy.TestProxy_HandleDNSRequest_tls` | `tests/transports.rs::dot_and_doh_http1_http2_upstreams_restore_ids` | Partial: Rust exercises the DoT listener with a valid local TLS certificate and checks caller-ID restoration, but only sends one DoT request. Go's test sends its shared request cases over the listener. Rerun and repeated-request coverage pending. |
+| `proxy.TestProxy_HandleDNSRequest_https` | `tests/transports.rs::dot_and_doh_http1_http2_upstreams_restore_ids`, `tests/transports.rs::doh3_listener_answers_post_request` | Partial: Rust covers H1/H2 listener exchanges and H3 POST with local certificates; current source tests do not mirror every Go server/client method and protocol combination. Rerun pending. |
+| `proxy.TestProxy_HandleDNSRequest_trustedProxies`, `TestProxy_HandleDNSRequest_realIPFromHeader`, `TestProxy_HandleDNSRequest_realIPFromHeaderXFF` | `tests/oracle.rs::doh_client_address_matches_go` | Counterpart checks trusted and untrusted proxies, four real-IP headers, malformed values, priority and XFF parsing against the Go oracle. Rerun pending. |
+| `proxy.TestRemoteAddr_direct`, `TestRemoteAddr_proxied` | `tests/oracle.rs::doh_client_address_matches_go` | Partial: Rust checks client-IP selection after the listener has parsed the peer as `SocketAddr`; Go also unit-tests malformed textual `RemoteAddr` values and exact parse errors, which have no `SocketAddr` input counterpart. |
+| `proxy.TestProxy_HandleDNSRequest_dnscrypt` | — | Missing: Rust `ListenerConfig` has no DNSCrypt listener. The `agh-dnscrypt::Resolver::start` no-reply handler API is required; see the integration gap below. |
 | `upstream.TestUpstream_dnsOverTLS` | `tests/transports.rs::dot_and_doh_http1_http2_upstreams_restore_ids` | Partial: current test checks one DoT exchange and caller-ID restoration; Go repeats ten exchanges. Rerun and repeated-use coverage pending. |
 | `upstream.TestUpstream_dnsOverTLS_race` | — | Missing: Go runs ten concurrent exchanges on one DoT upstream. The current DoT test is sequential. |
 | `upstream.TestUpstream_dnsOverTLS_poolReconnect` | — | Missing: Go closes an idle pooled connection, exchanges again, and checks reconnection/session resumption. |
@@ -52,10 +57,17 @@ the encrypted-transport rows below.
 | `upstream.TestNewUpstreamResolver` | `BootstrapResolver` trait; no direct counterpart | Gap: Go adapts an `Upstream` into a host-to-IP resolver. Rust currently exposes a host-to-IP trait but no equivalent adapter test. Confirm ownership with the config/runtime scope. |
 | `upstream.TestNewUpstreamResolver_validity` | `tests/oracle.rs::upstream_address_parser_matches_go` | Partial: current address oracle checks protocol construction using IP literals and stamps. Go additionally checks resolver bootstrap validity and rejects domain names used as bootstrap addresses; those cases are not represented. |
 | `upstream.TestCachingResolver_staleness`, `TestUpstreamResolver_RequestResult_expire`, `TestCachingResolver_LookupNetIP_empty`, `TestCachingResolver_LookupNetIP_concurrent` | — | No cache-resolver counterpart in `agh-dnsproxy`; the public `BootstrapResolver` delegates host lookup and cache policy to its caller. Assign the lifecycle/cache parity to the application bootstrap owner or document an explicit scope exception. |
+| `internal/bootstrap.TestLookupParallel` | — | Missing composition test: Rust accepts a caller-provided `BootstrapResolver`, but this crate does not provide Go's first-success parallel resolver across multiple resolver implementations. Confirm whether this belongs to the app bootstrap owner. |
+| `internal/bootstrap.TestResolveDialContext` | `upstream_from_address_with_bootstrap` plus `FallbackUpstream` | Partial: Rust retains resolver candidate order and tries upstream candidates on exchange errors. Go additionally sorts addresses according to `preferIPv6`, strips invalid entries, and tests actual dial fallback/no-address behavior. No current transport test covers these cases. |
 | `upstream.TestUpstream_bootstrapTimeout` | — | Missing: Go shares a stalled local bootstrap resolver across ten exchanges and checks timeout bounds. |
 | `upstream.TestUpstreamDoTBootstrap` | — | Missing local-only equivalent: Go test queries public bootstrap addresses and a public DoT provider. Do not run it against the network; port the behavior with loopback stubs. |
 | `upstream.TestUpstreamsInvalidBootstrap` | — | Missing local-only equivalent: Go test uses public DNS servers/provider addresses. Port candidate fallback and all-invalid behavior with local stubs before claiming coverage. |
 | `upstream.TestUpstreams` | — | Not run: the Go test contacts public resolvers. It needs a local-stub equivalent for encrypted upstream exchange cases. |
+
+The `internal/bootstrap` rows are included because `dnsproxy` upstream transport
+construction depends on this package. Any ownership transfer to `agh-config`,
+`agh-net`, or `agh-dnsforward` must be recorded by the coordinator; do not mark
+the rows complete solely because `BootstrapResolver` exists.
 
 ## Known integration gap
 
@@ -65,6 +77,21 @@ sending a reply, so the listener needs a handler result such as
 `Result<Option<Msg>, Error>`. This API belongs to `agh-dnscrypt`; it must be
 implemented by that crate's owner or connected through a crate-local trait. No
 cross-crate source change is made here.
+
+## Certificate fixture path
+
+Go's DoT/DoH/DoQ listener tests create a local certificate authority and leaf
+certificate with `dnsproxytest.NewTLSConfig`. Rust's transport tests use
+`tests/testdata/transport-leaf-cert.pem` and
+`tests/testdata/transport-leaf-key.pem`, trusted through
+`rust/app-inputs/cert.pem`. Current rows exercise valid local certificate
+chains; invalid-certificate configuration parity belongs to the TLS/config
+scope and is not demonstrated by this transport map.
+
+There are no Go `Fuzz*` functions in the `upstream` or `proxy` packages for
+these transport paths. The required parser differential fuzz campaign is the
+Rust/Go `plain_proxy_go` suite, not a Go fuzz target. `upstream.TestMain` is
+test setup that disables QUIC GSO; it has no runtime behavior to port.
 
 ## `plain_proxy_go` differential
 

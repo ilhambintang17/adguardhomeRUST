@@ -36,6 +36,11 @@ Open work for this scope:
   particular, current Rust tests do not cover DoT concurrent exchange/pool
   reconnect/pool deadline, truncated DoQ listener requests, bootstrap timeout,
   or local-only encrypted bootstrap fallback.
+- Exact-name Go test audit now includes `upstream`, encrypted `proxy` listener,
+  and `internal/bootstrap` `Test`/`Fuzz` declarations. There are no Go `Fuzz*`
+  targets in those transport packages; the required 600-second campaign is
+  the Rust/Go differential oracle. The map records remaining listener, cert,
+  resolver ordering, and candidate-dial gaps.
 - DNSCrypt listener no-reply parity depends on the owning
   `agh-dnscrypt::Resolver::start` API. It currently accepts a handler returning
   `Result<Msg, Error>`; Go can drop a blocked request. The requested shape is
