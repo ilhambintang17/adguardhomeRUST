@@ -1281,7 +1281,7 @@ fn legacy_v6_renewal_and_server_id_policy_match_go() -> Result<(), Box<dyn std::
     let rust_config = LegacyV6Config {
         range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
         lease_duration_seconds: 86_400,
-        server_id,
+        server_id: server_id.clone(),
         dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
     };
     let static_lease = Lease {
@@ -1541,13 +1541,13 @@ fn differential_legacy_packet_parsers_match_go() -> Result<(), Box<dyn std::erro
 
 fn fuzz_packet(rng: &mut u64, case: u64, ipv6: bool, mac: [u8; 6]) -> Vec<u8> {
     let mode = fuzz_next(rng);
-    if mode % 5 == 0 {
+    if mode.is_multiple_of(5) {
         let length = (fuzz_next(rng) % 512) as usize;
         return fuzz_bytes(rng, length);
     }
 
     let mut packet = if ipv6 {
-        if mode % 3 == 0 {
+        if mode.is_multiple_of(3) {
             v6_solicit_packet(mac)
         } else {
             v6_request_packet(
@@ -1572,14 +1572,12 @@ fn fuzz_packet(rng: &mut u64, case: u64, ipv6: bool, mac: [u8; 6]) -> Vec<u8> {
         let index = (fuzz_next(rng) as usize) % packet.len();
         packet[index] ^= fuzz_next(rng) as u8;
     }
-    if fuzz_next(rng) % 4 == 0 {
+    if fuzz_next(rng).is_multiple_of(4) {
         let extra = (fuzz_next(rng) % 64) as usize;
         packet.extend(fuzz_bytes(rng, extra));
     }
-    if ipv6 && packet.len() >= 4 {
-        if mode % 4 == 0 {
-            packet[0] = [1, 3, 4, 5, 6, 7, 8, 9, 11][(case as usize / 2) % 9];
-        }
+    if ipv6 && packet.len() >= 4 && mode.is_multiple_of(4) {
+        packet[0] = [1, 3, 4, 5, 6, 7, 8, 9, 11][(case as usize / 2) % 9];
     }
 
     packet

@@ -33,8 +33,8 @@ Case names refer to `legacy_test.go`; their full output is in
 | `TestIPRange_Offset` | Exception: internal offsets. Note the observable quirk: a static lease outside the range marks offset 0, so `RangeStart` is never offered (`v4_decline`, `v4_hostname_conflict`). |
 | `TestV6_AddRemove_static` | Partial: `v6_http_static_lifecycle` (add, update, remove, file contents). |
 | `TestV6_AddReplace` | Partial: HTTP replace path only. |
-| `TestV6GetLease` | Partial: Go-only `v6_solicit_request`, `v6_bound_transitions`; Rust wire parity covers initial SOLICIT, matching REQUEST, static/dynamic RENEW, and wrong-Server-ID silence in the corresponding `legacy_v6_*` tests (new renewal/SID cases pending execution); valid DUID-LLT extraction, no-IA_NA `ADGH` fallback, Rapid Commit echo, unsupported-DUID outer replies, and malformed option parse errors still need completed validation. Lease list/file assertions remain Go-only. |
-| `TestV6GetDynamicLease` | Partial: `v6_exhaustion_and_reclaim`; `legacy_v6_renewal_and_server_id_policy_match_go` and the `legacy_v6` unit test add dynamic renewal wire/expiry checks, pending execution. |
+| `TestV6GetLease` | Partial: Go-only `v6_solicit_request`, `v6_bound_transitions`; Rust wire parity covers initial SOLICIT, matching REQUEST, static/dynamic RENEW, and wrong-Server-ID silence in `legacy_v6_*` tests, all passing in the latest `agh-dhcp` run; valid DUID-LLT extraction, no-IA_NA `ADGH` fallback, Rapid Commit echo, unsupported-DUID outer replies, and malformed option parse cases also pass. Lease list/file assertions remain Go-only. |
+| `TestV6GetDynamicLease` | Partial: `v6_exhaustion_and_reclaim`; `legacy_v6_renewal_and_server_id_policy_match_go` and the `legacy_v6` unit test pass dynamic renewal wire/expiry checks. |
 | `TestIP6InRange` | Exception: private helper; no direct case. |
 | `TestV6_FindMACbyIP` | Partial: `lookup` step on one active v6 lease. |
 | `TestV6Server_HostByIP` | Partial: the application-level `HostByIP` returns "" for IPv6; the `v6Server` method is not reachable through it. |

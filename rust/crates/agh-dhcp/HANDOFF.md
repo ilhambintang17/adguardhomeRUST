@@ -49,41 +49,53 @@ project completion criteria.
 ## Verification
 
 - Test-first commit `a562319` adds `legacy_database_envelope_edges_match_go`
-  for legacy DB comparisons covering a
-  missing file, `{}`, JSON `null`, unknown integer version, invalid rows, array
-  root, and string `version`; the loader now rejects the last two shapes like
-  `internal/dhcpd.dbLoad`. `legacy_v6_renewal_and_server_id_policy_match_go`
-  compares legacy renew replies and wrong Server ID silence, and a private
-  unit test asserts dynamic expiry extension while static expiry stays zero.
-  The Go oracle also has `TestLegacyDatabaseEnvelopeTypeOracle`. These tests
-  are committed without execution because Cargo is held; no red-before-fix or
-  post-fix Rust result is claimed yet. The `database.rs` parser fix and map /
-  handoff updates are still uncommitted.
+  for legacy DB comparisons covering a missing file, `{}`, JSON `null`, unknown
+  integer version, invalid rows, array root, and string `version`; the loader
+  rejects the last two shapes like `internal/dhcpd.dbLoad`. The new
+  `legacy_v6_renewal_and_server_id_policy_match_go` compares legacy renew
+  replies and wrong Server ID silence; a private unit test checks dynamic
+  expiry extension while static expiry stays zero. The Go oracle has
+  `TestLegacyDatabaseEnvelopeTypeOracle`.
+- `GOCACHE=<worktree rust/target/go-cache-dhcp-a2> TMPDIR=<worktree rust/target/tmp-dhcp-a2>
+  rtk go test -count=1 ./rust/oracle/dhcp` — PASS, 157 tests. The unique cache
+  and temp directories were removed afterward. The global cache under
+  `/home/atomic/.cache` is read-only in this environment.
+- All Cargo commands below used `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2`,
+  a worktree-local `TMPDIR`, and `sh rust/tools/slot.sh cargo`. The initial
+  `agh-dhcp` test build inherited the global read-only Go cache; rerunning with
+  the worktree-local `GOCACHE` passed.
+- `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo fmt
+  --manifest-path rust/Cargo.toml --all -- --check` — PASS.
+- `cargo test -p agh-dhcp legacy_database_envelope_edges_match_go -- --exact`
+  — PASS with the worktree-local `GOCACHE` and `TMPDIR`.
+- `cargo test -p agh-dhcp legacy_v6_renewal_and_server_id_policy_match_go
+  -- --exact` — PASS. It checks static and expired-dynamic renew replies plus
+  wrong Server ID silence for Request, Renew, Rebind, Release and Decline.
+- `cargo test -p agh-dhcp
+  legacy_v6::tests::renewal_extends_dynamic_expiry_and_preserves_static_expiry
+  -- --exact` — PASS.
+- `cargo test -p agh-dhcp` — PASS, 3 unit + 32 integration tests, 0 failures.
+- `cargo clippy -p agh-dhcp --all-targets -- -D warnings` — PASS. Fixed the
+  DHCPv6 parser's needless explicit lifetime and manual modulo checks in the
+  parser fuzz test without removing cases or mutations.
+- `cargo check -p agh-dhcp --target aarch64-unknown-linux-gnu` — PASS, 2.32 s.
+- `git diff --check` and cargo fmt check — PASS. Rust regressions were not run
+  before the database fix, so no red-before-fix result is claimed. A first
+  targeted compile caught a moved `server_id`; it was fixed before the passing
+  tests. A first test launch inherited the global read-only Go cache; rerunning
+  with a worktree-local `GOCACHE` passed.
 - `GO-TEST-MAP.md` marks future-service-only `dhcpsvc` handler/database rows
   `NOT_APPLICABLE` to the shipped app path: `internal/home/home.go` calls
   `internal/dhcpd.Create`, and no non-test caller uses `dhcpsvc.New`. The new
   service v6 cases have different Server ID semantics and are not ported into
   the legacy server.
-- Latest oracle-only continuation: `GOCACHE=/tmp/agh-dhcp-oracle-gocache-prep-dhcp
+- Earlier oracle-only continuation: `GOCACHE=/tmp/agh-dhcp-oracle-gocache-prep-dhcp
   rtk go test ./rust/oracle/dhcp` — PASS, 153 tests. Added Go cases for static
   update collisions (including case-folded hostname), direct blocked-lease
   removal, missing/empty/versioned/partially invalid JSON databases, reachable
   legacy IPv4 range-constructor errors, and DHCPv6 renew/rebind Server ID,
-  static/expired renewal, and first-IA_NA behavior. These prove Go behavior;
-  matching Rust cases are still pending.
-- No Cargo command was run in this continuation because the Cargo slot is held
-  by the coordinator/A1. Re-run the new crate-side regressions and crate tests
-  once the slot is released. The existing user-namespace preflight is blocked:
-  `unshare -Urnm true` returns `unshare failed: Operation not permitted`.
-- `sh rust/tools/slot.sh cargo fmt --manifest-path rust/Cargo.toml --all` — pass
-  before the latest BOOTP/short-packet/default-IAID regressions; rerun pending.
-- `sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-dhcp`
-  — PASS, 2 unit + 21 integration tests before the latest BOOTP, short-packet,
-  missing-IAID, and fuzz regressions. The newer targeted Go-wire regressions
-  for BOOTP fields, short packets, and missing-IAID each pass individually;
-  rerun the complete crate suite after the fuzz fixes.
-- `sh rust/tools/slot.sh cargo clippy --manifest-path rust/Cargo.toml -p agh-dhcp --all-targets -- -D warnings`
-  — pass.
+  static/expired renewal, and first-IA_NA behavior. The new legacy envelope
+  oracle case brings the uncached count to 157.
 - `go test ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc` — pass,
   706 tests in 3 packages.
 - `sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-dhcp
@@ -108,9 +120,8 @@ project completion criteria.
 - `legacy_v4_composite_duration_option_matches_go_wire` — pass in the last
   complete crate run; `2h5s` is compared as a complete DHCPv4 UDP payload.
 - `legacy_v4_reply_clears_unused_bootp_fields_like_go` and
-  `legacy_v4_short_packet_is_parse_error_like_go` passed before the latest
-  `siaddr` extension. The header test now also pins Go's zeroed `siaddr`; rerun
-  after that unverified source change.
+  `legacy_v4_short_packet_is_parse_error_like_go` — PASS in the latest full
+  crate run, including Go's zeroed `siaddr` behavior.
 - `legacy_v6_solicit_reply_matches_go_wire`,
   `legacy_v6_request_with_dns_matches_go_wire`,
   `legacy_v6_release_reply_matches_go_wire`, and
@@ -120,84 +131,73 @@ project completion criteria.
   complete crate run. `legacy_v6_solicit_without_ia_uses_go_default_iaid` —
   targeted pass after matching Go's `ADGH` fallback.
 - `legacy_v6_rapid_commit_echo_matches_go_wire` and the echo implementation
-  are newly added and not yet run.
+  pass in the latest full crate run.
 - Static review of Go's `dhcpv6.FromBytes` found that messages shorter than
   the four-byte header are parse errors; `legacy_v6_short_packet_is_parse_error_like_go`
-  and the Rust error path are newly added and not yet run.
+  and the Rust error path pass in the latest full crate run.
 - Go's `OptIANA` decoder requires its 12-byte fixed header and validates nested
   option lengths; Go's ORO decoder rejects an odd byte count. Rust regressions
-  and matching parse validation are now added, but not yet run. Static review
+  and matching parse validation pass in the latest full crate run. Static review
   then found the same nested-option framing requirement inside IA Address; a
   Go-wire regression now covers a one-byte truncated inner option.
 - The Go DHCPv6 decoder runs `DUIDFromBytes` for Client ID and Server ID. Rust
   now mirrors its typed DUID minimums (LLT 8, EN 6, LL 4, UUID exactly 18
   bytes) and accepts opaque unknown types with the two-byte type. New Go-wire
-  tests cover malformed DUID lengths and a valid DUID-EN outer reply; all are
-  pending execution.
+  tests cover malformed DUID lengths and a valid DUID-EN outer reply; all pass
+  in the latest full crate run.
 - The latest differential fuzz smoke (`AGH_FUZZ_SECS=3`, seed
   `2026122701`) found a DHCPv4 response mismatch at case 30: Go clears
-  `siaddr` (BOOTP bytes 20..24), while Rust preserved it. A fixed Go-wire
-  regression and the zeroing change are now committed, but neither has been
-  rerun yet because the solo Cargo slot is reserved for config fixture triage.
-  Static review also found that Go echoes Rapid Commit option 14 on a
-  rapid-commit SOLICIT; a Rust wire regression and matching source change are
-  now present, also awaiting a Cargo slot.
+  `siaddr` (BOOTP bytes 20..24), while Rust preserved it. The fixed Go-wire
+  regression and zeroing change pass in the latest full crate run. Static
+  review also found Rapid Commit echo parity; its Rust wire regression passes.
 - The same static review found the Go parser rejects DHCPv6 packets shorter
-  than four bytes; a fixed regression and matching Rust parse error are now
-  present, also awaiting a Cargo slot.
+  than four bytes; the regression and matching Rust parse error pass.
 - Further static review found malformed IA_NA bodies and odd-length ORO values
-  are parse errors in Go; fixed Rust regressions and validation are now present,
-  also awaiting a Cargo slot.
+  are parse errors in Go; the Rust regressions and validation pass.
 - Static comparison against the pinned `insomniacslk/dhcp` parser found that
   IA Address parses its own nested options. Rust now validates nested option
   headers/values and fixed payloads for DUID, IA, ORO, preference, elapsed-time,
   status-code, and DNS options. `legacy_v6_malformed_options_are_parse_errors_like_go`
   now includes malformed IA_NA, IA Address (including its inner TLVs), IA_TA,
   IA_PD, IA Prefix, ORO, preference, elapsed-time, status-code, and DNS cases.
-  This Go-wire regression has not been executed.
+  This Go-wire regression passes in the latest full crate run.
 - Earlier smoke findings already fixed: implicit DNS option 6; clearing
   `secs`, unused `chaddr`, `sname`, and `file`; short DHCPv4 datagrams as Go
   parse errors; and DHCPv6's `ADGH` default IAID.
-- `sh rust/tools/slot.sh cargo clippy --manifest-path rust/Cargo.toml -p agh-dhcp
-  --all-targets -- -D warnings` — pass before the latest source changes; rerun
-  after the final fuzz-discovered fixes.
 
 ## Remaining work
 
 - Match Go JSON decoding failures for malformed database envelope and invalid
-  IP fields; cover atomic file replacement and file permissions with tests.
+  IP fields; root shape and version type now match, while invalid IP fields,
+  atomic replacement and file permissions still need tests.
 - Finish the DHCPv4 option parser and implicit option table, destination
   selection, raw Ethernet responses, static lease HTTP routes, DHCPv6 protocol
   coverage/config, and lookup/update notifications.
 - Port the applicable legacy Go test inventory and close every `Partial` entry in
   `rust/oracle/dhcp/GO-TEST-MAP.md` or record an evidence-backed exception.
-- Add the Rust side of frame and HTTP oracle comparisons; run differential
-  fuzzing for 600 seconds after handler changes. The current Rust packet fuzz
-  test is `tests/database.rs::differential_legacy_packet_parsers_match_go`;
-  only 2- and 3-second smoke runs have been attempted. The latest one found
-  the `siaddr` mismatch above. Run the fixed tests, smoke, and then 600 seconds
-  after both the `siaddr` and Rapid Commit changes are verified.
+- Add the Rust side of remaining frame and HTTP oracle comparisons; run the
+  required 600-second differential fuzz after parser changes. The current Rust
+  packet fuzz test is `tests/database.rs::differential_legacy_packet_parsers_match_go`;
+  only 2- and 3-second smoke runs have been attempted. The earlier `siaddr`
+  mismatch is fixed and its Go-wire regression passes, but no 600-second
+  campaign has run after the latest changes.
 - Run DHCPv4 and DHCPv6 in an isolated namespace/veth, then capture evidence.
 - Namespace setup is currently blocked: `rootlesskit unshare -nm true` returns
   `[rootlesskit:parent] error: failed to start the child: fork/exec /proc/self/exe: operation not permitted`.
 - Native namespace setup is also blocked: `unshare -Urnm true` returns
   `unshare failed: Operation not permitted`.
-- 600-second DHCP differential fuzz, workspace tests, and AArch64 check remain
-  pending.
-- Latest unverified tests: malformed nested IA Address, malformed DHCPv6 DUIDs,
-  malformed recognized DHCPv6 option lengths, and valid unsupported DUID
-  outer-reply parity. `rustfmt --check --edition 2024` and `git diff --check`
-  pass for this static patch. No Cargo command has run while A1 owns the build
-  slot; rerun all new and previously pending tests after the slot is released.
-- Run fmt, clippy, crate and workspace tests, AArch64 check, and the remaining
-  scope 6 integration gates before marking the crate complete.
+- Workspace tests and the 600-second DHCP differential fuzz remain pending.
+  The coordinator's prior workspace gate is blocked by rootless UID-map and
+  loopback restrictions. The local namespace preflight is blocked by
+  `unshare -Urnm true` returning `unshare failed: Operation not permitted`.
+- Run the remaining Scope 6 integration gates before marking the crate
+  complete.
 
 ## Current slot state
 
-- The coordinator/A1 owns Cargo. Do not run `cargo` until a slot is explicitly
-  released. The new database and DHCPv6 regressions, `cargo fmt`, crate tests,
-  clippy, workspace tests, and AArch64 validation are all pending. Static source
-  review is not a substitute for those results.
+- The coordinator released Cargo for the listed crate validations. All Cargo
+  processes finished and the slot is free again. Workspace tests and the
+  600-second fuzz remain for the coordinator to schedule.
 - Namespace/veth remains blocked by the recorded `unshare -Urnm true` failure
   (`Operation not permitted`); no DHCPv4/v6 namespace proof is available.
 

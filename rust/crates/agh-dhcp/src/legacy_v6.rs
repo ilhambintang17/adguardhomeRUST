@@ -333,7 +333,7 @@ fn validate_v6_option<'a>(
     Ok(())
 }
 
-fn validate_nested_v6_options<'a>(mut streams: Vec<&'a [u8]>) -> Result<()> {
+fn validate_nested_v6_options(mut streams: Vec<&[u8]>) -> Result<()> {
     while let Some(data) = streams.pop() {
         let mut cursor = 0;
         while cursor < data.len() {
