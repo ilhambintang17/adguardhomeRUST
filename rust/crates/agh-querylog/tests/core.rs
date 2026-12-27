@@ -177,6 +177,113 @@ fn legacy_response_status_criterion_filters_by_go_reason_groups() {
 }
 
 #[test]
+fn response_status_and_client_name_use_resolved_go_entry_fields() {
+    let path = std::env::temp_dir().join(format!(
+        "agh-querylog-status-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    let _ = std::fs::remove_file(&path);
+    let files = FileQueryLog::new(&path);
+    let entries = [
+        (
+            "blocked-no-flag.example",
+            "FilteredBlackList",
+            false,
+            "no-flag",
+        ),
+        (
+            "filtered-not-found.example",
+            "NotFilteredNotFound",
+            true,
+            "filtered",
+        ),
+        (
+            "allowlisted.example",
+            "NotFilteredWhiteList",
+            false,
+            "allow",
+        ),
+        ("blocked.example", "FilteredBlackList", true, "blocked"),
+        (
+            "payload.example",
+            "NotFilteredNotFound",
+            false,
+            "device-main",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (host, reason, is_filtered, client_id))| LogEntry {
+        time: index as i64 + 1,
+        host: host.to_owned(),
+        client_ip: format!("192.0.2.{}", index + 1),
+        client_id: client_id.to_owned(),
+        client_name: if client_id == "device-main" {
+            "client-device-main".to_owned()
+        } else {
+            String::new()
+        },
+        reason: reason.to_owned(),
+        is_filtered,
+    })
+    .collect::<Vec<_>>();
+    test_ok(files.append_all(&entries));
+
+    let blocked = test_ok(files.search(
+        &[],
+        &test_ok(SearchParams::parse_query(
+            "response_status=blocked&limit=10",
+        )),
+    ));
+    assert_eq!(
+        blocked
+            .entries
+            .iter()
+            .map(|entry| entry.host.as_str())
+            .collect::<Vec<_>>(),
+        ["blocked.example"]
+    );
+
+    let filtered = test_ok(files.search(
+        &[],
+        &test_ok(SearchParams::parse_query(
+            "response_status=filtered&limit=10",
+        )),
+    ));
+    assert_eq!(
+        filtered
+            .entries
+            .iter()
+            .map(|entry| entry.host.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "blocked.example",
+            "allowlisted.example",
+            "filtered-not-found.example"
+        ]
+    );
+
+    let by_client_name = test_ok(files.search(
+        &[],
+        &test_ok(SearchParams::parse_query(
+            "search=client-device-main&limit=10",
+        )),
+    ));
+    assert_eq!(
+        by_client_name
+            .entries
+            .iter()
+            .map(|entry| entry.host.as_str())
+            .collect::<Vec<_>>(),
+        ["payload.example"]
+    );
+    test_ok(files.clear());
+}
+
+#[test]
 fn file_query_log_rotates_and_searches_active_before_previous_file() {
     let path = std::env::temp_dir().join(format!(
         "agh-querylog-{}-{}.json",
