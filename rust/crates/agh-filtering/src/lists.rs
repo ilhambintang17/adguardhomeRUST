@@ -85,6 +85,18 @@ fn quote(s: &str) -> String {
 }
 
 impl FilterYaml {
+    /// A list as it is in the configuration file.  `url` is a URL or an
+    /// absolute file path; a zero `id` is filled in by [`DnsFilter`].
+    pub fn new(url: impl Into<String>, name: impl Into<String>, id: u64, enabled: bool) -> Self {
+        Self {
+            url: url.into(),
+            name: name.into(),
+            id,
+            enabled,
+            ..Self::default()
+        }
+    }
+
     /// The path of the contents of the list.
     pub fn path(&self, data_dir: &Path) -> PathBuf {
         data_dir.join("filters").join(format!("{}.txt", self.id))
