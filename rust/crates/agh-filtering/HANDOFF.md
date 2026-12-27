@@ -1,6 +1,6 @@
 # agh-filtering handoff
 
-## Coordinator verification after merge 08e6591 (2026-12-28)
+## Agent verification after merge 08e6591 (2026-12-28; coordinator rerun pending)
 
 - `prep-runtime` was clean before merging the then-current clean `rust-rewrite`
   branch; merge `08e6591` completed without conflicts, including `Cargo.lock`.
@@ -363,3 +363,12 @@ Differential fuzz against Go, 0 differences:
 - Performance and memory with large lists.
 - The rule-list storage behind the environment variable against Go.
 - Behaviour across DST changes of the schedule (`agh-json` owns it).
+
+## Stop checkpoint 2026-12-28
+
+- Scope 7 WIP commit: `3226fe41`. The fuzz/package/lint results above are the
+  author's run; the coordinator has not rerun them, and no independent Scope 7
+  review has completed. Do not mark the crate PASS from these notes alone.
+- RSS/performance measurement is still pending and was intentionally deferred
+  until all builds are idle. Workspace formatting still includes the unrelated
+  `agh-urlfilter/tests/oracle.rs:1600` difference; no fix was made here.
