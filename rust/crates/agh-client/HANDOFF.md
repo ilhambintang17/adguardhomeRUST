@@ -67,17 +67,19 @@ rows remain open.
   has run in this checkpoint.
 - Verify the non-Linux unsupported boundary and Go oracle coverage.
 
-Pending adapter validation (not run while the coordinator holds Cargo):
+Decoder flag regression:
 
-- `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh rust/tools/slot.sh cargo
-  test --manifest-path rust/Cargo.toml -p agh-client --lib
-  ipset::ipset_linux::tests`
-- `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh rust/tools/slot.sh cargo
-  test --manifest-path rust/Cargo.toml -p agh-client --test ipset
-  manager_uses_header_family_when_list_omits_it_like_go`
-- After both focused tests pass: package tests, fmt, clippy `-D warnings`,
-  and aarch64 check. Keep namespace/kernel validation explicitly blocked until
-  an authorized environment is available.
+- `attribute_decoder_rejects_nested_network_order_flag_combination` was RED
+  against the prior decoder, then passed after rejecting attributes with both
+  `NLA_F_NESTED` and `NLA_F_NET_BYTEORDER`. The exact focused command was
+  `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/adguardrust-s1-base-ipset-decoder-a2
+  rtk sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p
+  agh-client ipset::ipset_linux::tests::attribute_decoder_rejects_nested_network_order_flag_combination
+  -- --exact` (1 selected, 1 passed after the fix). This is a local result
+  awaiting coordinator rerun.
+- Full `agh-client` package tests, fmt, clippy `-D warnings`, and aarch64 have
+  not been rerun after the decoder change. Keep namespace/kernel validation
+  explicitly unverified until an authorized environment is available.
 - Complete the Go-facing differential path for the Rust client behavior,
   including runtime/address processing and persistent storage.
 - Finish the complete upstream Go test map, 600-second differential fuzz,

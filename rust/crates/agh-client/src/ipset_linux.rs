@@ -155,8 +155,14 @@ fn decode_attributes(mut data: &[u8]) -> Result<Vec<Attribute>, Error> {
             return Err(Error::msg("invalid netfilter attribute length"));
         }
         let raw_kind = u16::from_ne_bytes([data[2], data[3]]);
-        let payload = &data[4..length];
         let nested = raw_kind & NLA_F_NESTED != 0;
+        let network_byte_order = raw_kind & NLA_F_NET_BYTEORDER != 0;
+        if nested && network_byte_order {
+            return Err(Error::msg(
+                "netfilter attribute cannot be both nested and network byte order",
+            ));
+        }
+        let payload = &data[4..length];
         let children = if nested {
             decode_attributes(payload)?
         } else {
