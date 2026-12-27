@@ -1,0 +1,21 @@
+# Sparse input; every other value comes from Go defaults.
+unknown_key: dropped
+schema_version: 35
+language: xx
+users:
+  - name: admin
+    password: $2a$10$0123456789012345678901u1234567890123456789012345678901
+filters: []
+whitelist_filters: []
+dns:
+  port: {{DNS_PORT}}
+  bind_hosts:
+    - 127.0.0.1
+  upstream_dns:
+    - 127.0.0.1:9
+  bootstrap_dns:
+    - 127.0.0.1:9
+filtering:
+  filters_update_interval: 100000
+http:
+  address: 127.0.0.1:{{WEB_PORT}}
