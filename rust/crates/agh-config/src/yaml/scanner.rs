@@ -511,11 +511,9 @@ impl Scanner {
         let start = self.pos;
         let mut comment = None;
         for peek in 0..512 {
-            if self.buffered_characters() <= peek {
-                if self.ensure_buffer(peek + 1).is_err() {
-                    self.ignored_reader_chunk = Some(self.go_loaded_chunks);
-                    break;
-                }
+            if self.buffered_characters() <= peek && self.ensure_buffer(peek + 1).is_err() {
+                self.ignored_reader_chunk = Some(self.go_loaded_chunks);
+                break;
             }
             let mut at = start;
             for _ in 0..peek {

@@ -48,9 +48,10 @@ Lihat `rust/KNOWN_BUGS.md`, bagian "Perilaku Go yang tidak ditiru". Selain itu:
 
 ## Status verifikasi 2026-12-26
 
-Scope ini belum selesai dan belum boleh dilaporkan PASS. Worktree memiliki
-perubahan belum di-commit pada `yaml/reader.rs`, `yaml/scanner.rs`, dan fixture
-regresi baru.
+Scope ini belum selesai dan belum boleh dilaporkan PASS. Parser, reader, migrasi,
+dan fixture ada pada commit lokal `5073197c` (`wip: agh-config YAML reader
+parity`) di branch `s2-urlfilter`; follow-up lint fix dan bukti di bawah sedang
+disiapkan untuk commit berikutnya.
 
 - Run fuzz pertama setelah perubahan tanpa suppression berhenti lebih awal pada
   220,54 s: 64.914 dokumen, seed `2026122601`, 12 perbedaan. Semua input
@@ -70,6 +71,10 @@ regresi baru.
 - Fuzz diferensial 600 detik tanpa suppression lulus: seed `2026122601`,
   177.021 dokumen, 0 beda, 600,19 s. Ini memenuhi run fuzz 600 detik crate ini;
   fuzz satu jam per parser pada gate akhir masih wajib.
+- Perintah untuk smoke dan fuzz menggunakan `rust/tools/slot.sh cargo test
+  --manifest-path rust/Cargo.toml -p agh-config --test oracle random_documents
+  -- --nocapture` dengan `RUSTUP_TOOLCHAIN=1.97`, `CARGO_BUILD_JOBS=2`,
+  `AGH_FUZZ_SEED=2026122601`, dan `AGH_FUZZ_SECS=10` atau `600`.
 - `cargo test -p agh-config --test oracle -- --nocapture` pernah lulus 5/5,
   termasuk 2.835 dokumen seed 1 tanpa perbedaan dan `upstream_fixtures`; run
   tersebut mendahului fixture dan refill BOM terakhir.
@@ -77,11 +82,20 @@ regresi baru.
   parser pada input dua BOM, flow sequence, dan CRLF; guard EOF dipersempit agar
   cocok dengan fixture itu sekaligus mempertahankan fixture BOM lama.
 - `cargo fmt --manifest-path rust/Cargo.toml --all -- --check` lulus sesudah
-  perubahan terakhir. `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`, dan check aarch64 belum dijalankan pada kode terbaru.
-- `cargo check --target aarch64-unknown-linux-gnu` sebelumnya terblokir karena
-  `aarch64-linux-gnu-gcc` tidak terpasang; `aws-lc-sys` membutuhkan compiler C
-  lintas tersebut.
+  perbaikan lint terakhir.
+- `cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D
+  warnings` lulus sesudah satu `collapsible_if` diperbaiki di `scanner.rs`.
+- `cargo test --manifest-path rust/Cargo.toml -p agh-config` lulus: 4 unit,
+  5 oracle, 0 gagal; test oracle selesai dalam 58,60 s.
+- `cargo check --manifest-path rust/Cargo.toml --target
+  aarch64-unknown-linux-gnu -p agh-config` lulus dalam 4,88 s.
+- `cargo test --manifest-path rust/Cargo.toml --workspace` tetap BLOCKED di
+  sandbox: dengan `GOCACHE` lokal Go oracle terbentuk dan agh-config lulus 5/5,
+  tetapi tujuh tes `agh-dnscrypt` gagal pada bind/connect loopback dengan
+  `Operation not permitted`. `rootlesskit unshare -nm` juga gagal dimulai karena
+  sandbox menolak fork (`operation not permitted`). Tidak ada tes dilewati atau
+  diubah. Gate workspace penuh perlu dijalankan di runner yang mengizinkan
+  namespace jaringan.
 
 ### Usulan ADR-016 untuk koordinator
 
