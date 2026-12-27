@@ -4,25 +4,57 @@ Rust consumer coverage is in agh-client/tests/oracle.rs::representable_golden_cl
 
 Fixed input cases are in `cases.jsonl`; `cases_test.go` asserts persistent add/update/find/remove/conflict behavior, subnet-only settings, client settings by DHCP MAC, DHCP/ARP runtime sources, and WHOIS parse/redirect with the dialed hosts, and compares all output with `golden.jsonl`. `address_processing_test.go` uses a local rDNS exchanger, `net.Pipe` WHOIS stub, and a mutable loopback-free ARP stub to verify address updates and ARP refresh.
 
-| Go test | Oracle case or status | What the evidence covers / remains open |
-|---|---|---|
-| `internal/client/persistent_internal_test.go::TestPersistent_EqualIDs` | `tests/identity.rs::persistent_equal_ids_matches_all_go_identifier_cases` | All 15 upstream equality cases are ported and pass. |
-| `internal/client/index_internal_test.go::TestClientIndex_Find`; `::TestClientIndex_Clashes` | `tests/storage.rs::find_ip_uses_longest_subnet_and_find_params_priority`; `::index_clashes_cover_ip_subnet_mac_and_client_id`; `::subnet_lookup_strips_zone_for_link_local_addresses` | IP/subnet/MAC/ClientID clashes, longest-prefix selection, and link-local zone stripping are tested. Full per-identifier lookup precedence and every upstream case still need comparison. |
-| `::TestMACToKey`; `::TestIndex_FindByIPWithoutZone`; `::TestClientIndex_RangeByName`; `::TestIndex_FindByName`; `::TestIndex_FindByMAC` | `tests/identity.rs`; `tests/storage.rs::range_by_name_is_sorted_like_go_storage`; `::subnet_lookup_strips_zone_for_link_local_addresses` | MAC spellings, name ordering, and zone-less lookup have direct Rust tests. Individual index APIs are not represented by the JSONL script. |
-| `internal/client/storage_test.go::TestStorage_Add_hostsfile` | NOT_REPRESENTABLE | Current runtime oracle accepts DHCP/ARP inputs only; host-file updates require a `HostsContainer` operation. |
-| `::TestStorage_Add_arp` | `TestClientARPRefreshOracle` (partial) | Mutable local ARP refresh replaces a stale neighbor. Periodic ticker timing is not tested. |
-| `::TestStorage_Add_whois` | PARTIAL | The direct address processor verifies a parsed WHOIS update and the JSONL case verifies WHOIS parsing/redirect; storage persistence/precedence against persistent clients is open. |
-| `::TestClientsDHCP` | `dhcp_arp_runtime_and_filtering` (partial) | DHCP runtime source; `find`, `find_loose` and `apply_filtering` select the persistent client by lease MAC. Lease conflicts and updates are open. |
-| `::TestClientsAddExisting`; `::TestStorage_Add` | `persistent_mutations_and_conflict`; `cidr_conflict` (partial) | Duplicate IP and exact CIDR conflict are asserted. Other malformed IDs, MAC collisions, and duplicate-name cases remain open. |
-| `::TestStorage_RemoveByName`; `::TestStorage_Update`; `::TestStorage_Find` | `persistent_mutations_and_conflict` | Update keeps the UID, the old IP and ClientID stop matching, removal empties the storage. Full field validation is open. |
-| `::TestStorage_FindLoose` | `dhcp_arp_runtime_and_filtering` (partial) | DHCP-MAC match and no match for an ARP-only MAC. Zone stripping is not covered. |
-| `::TestStorage_RangeByName` | `tests/storage.rs::range_by_name_is_sorted_like_go_storage` | Ordering and the resulting persistent client list are asserted. |
-| `::TestStorage_CustomUpstreamConfig` | NOT_REPRESENTABLE | Client JSONL output does not expose the effective upstream selector; source: `internal/client/storage.go::CustomUpstreamConfig`. |
-| `internal/client/addrproc_test.go::TestEmptyAddrProc` | NOT_APPLICABLE | Empty implementation lifecycle only; no address data behavior. |
-| `::TestDefaultAddrProc_Process_rDNS`; `::TestDefaultAddrProc_Process_WHOIS` | `TestClientAddressProcessingOracle` (partial) | Combined successful rDNS and WHOIS update through local stubs. Private/loopback skips, errors, and cache behavior remain open. |
-| `::TestDefaultAddrProc_Close`; `rust/oracle/client/address_processing_test.go::TestClientAddressProcessorCloseDoesNotWaitForWorker` | `src/address_processor.rs::close_returns_while_worker_is_processing` | Go `Close` returns while an updater is blocked and still drains queued work asynchronously; second close returns `ErrClosed`. Rust parity test PASS. |
-| `internal/whois/whois_test.go::TestDefault_Process` | `whois_redirect`; `TestClientAddressProcessingOracle` (partial) | Local parser redirect and one structured WHOIS response are asserted. Invalid records, redirect limits, and size bounds remain open. Go's `internal/dnsforward.DialContext` retries resolved addresses; Rust's ordered fallback test PASS. |
-| `internal/ipset/ipset_linux_internal_test.go::TestManager_Add` | `tests/ipset.rs::manager_add_routes_ipv4_and_ipv6_like_go_test_manager_add`; `manager_uses_header_family_when_list_omits_it_like_go`; `system_manager_skips_empty_configuration_without_opening_netfilter`; `src/ipset_linux.rs::tests` | Manager core tests cover IPv4/IPv6 routing, suffix/catch-all lookup, persistent deduplication, and list-family fallback to a nonpersistent header result. `attribute_decoder_rejects_nested_network_order_flag_combination` was RED before the decoder fix and focused GREEN locally after it; coordinator rerun is pending. Other adapter tests, package gates, and the system factory's EPROTONOSUPPORT branch remain unverified. The real netfilter backend has not run against a kernel or in a namespace; keep this row PARTIAL. |
-| `internal/client/client_test.go::TestMain` | NOT_APPLICABLE | Go test harness setup, not a behavior case. |
+| Go test | Go oracle (`gotests.golden.jsonl`) | Rust test | Open |
+|---|---|---|---|
+| `persistent_internal_test.go::TestPersistent_EqualIDs` | (Rust port only) | `tests/identity.rs::persistent_equal_ids_matches_all_go_identifier_cases` | none |
+| `index_internal_test.go::TestClientIndex_Find` | yes, + precedence, unmasked subnet tie | partial: `tests/storage.rs` | subnet tie |
+| `index_internal_test.go::TestClientIndex_Clashes` | yes, exact errors | partial: `storage.rs::index_clashes_cover_ip_subnet_mac_and_client_id` (no messages) | messages |
+| `index_internal_test.go::TestMACToKey` | yes; 3-byte panic is unexported (only the parse rejection) | partial: `identity.rs` MAC tests | none known |
+| `index_internal_test.go::TestIndex_FindByIPWithoutZone` | yes | partial: `storage.rs::find_uses_dhcp_mac_and_loose_zone_fallback` | zero address, zoned argument |
+| `index_internal_test.go::TestClientIndex_RangeByName` | yes | `storage.rs::range_by_name_is_sorted_like_go_storage` | none |
+| `index_internal_test.go::TestIndex_FindByName` | yes, via Update/RemoveByName | missing (not-found update untested) | error prefix |
+| `index_internal_test.go::TestIndex_FindByMAC` | yes | partial: MAC lookup via DHCP test | none known |
+| `storage_test.go::TestStorage_Add_hostsfile` | yes | missing | runtime storage |
+| `storage_test.go::TestStorage_Add_arp` | yes, + empty/error refresh, periodic | missing (`oracle.rs` only fills the index) | runtime storage |
+| `storage_test.go::TestStorage_Add_whois` | yes | missing | runtime storage |
+| `storage_test.go::TestClientsDHCP` | yes | partial: `oracle.rs` DHCP source selection | runtime storage |
+| `storage_test.go::TestClientsAddExisting` | yes; dhcpd replaced by MACByIP fake | missing | runtime storage |
+| `storage_test.go::TestStorage_Add` | yes, all errors, order, tags, upstreams, SetIDs errors | partial: `storage.rs::add_conflict_update_and_remove_match_go_storage` | tags, upstreams, messages |
+| `storage_test.go::TestStorage_RemoveByName` | yes | `storage.rs` (add/remove test) | none |
+| `storage_test.go::TestStorage_Find` | yes (shared with TestClientIndex_Find) | partial: `storage.rs` | parse step |
+| `storage_test.go::TestStorage_FindLoose` | yes, + id/DHCP/zoneless order | partial: `storage.rs` | none known |
+| `storage_test.go::TestStorage_Update` | yes, exact errors | partial: success path only | messages |
+| `storage_test.go::TestStorage_RangeByName` | yes | `storage.rs::range_by_name_is_sorted_like_go_storage` | none |
+| `storage_test.go::TestStorage_CustomUpstreamConfig` | yes (config identity) | missing | upstream manager |
+| `storage_test.go::BenchmarkFindParams_Set` | yes, as parse cases | missing: no `FindParams::set` | parser |
+| `storage_test.go::BenchmarkStorage_Find` | behavior covered by find cases | NOT_APPLICABLE (benchmark) | none |
+| `addrproc_test.go::TestEmptyAddrProc` | yes | `address_processor.rs::empty_processor_close_is_idempotent` | none |
+| `addrproc_test.go::TestDefaultAddrProc_Process_rDNS` | yes, all 6 + loopback with private enabled | partial: loopback and success only | private, no host, error |
+| `addrproc_test.go::TestDefaultAddrProc_Process_WHOIS` | yes, all 3 + private/loopback | partial: success only | no info, error |
+| `addrproc_test.go::TestDefaultAddrProc_Close` | yes | `address_processor.rs` close tests | none |
+| `client_test.go::TestMain` | NOT_APPLICABLE | NOT_APPLICABLE | harness |
+| `internal/whois/whois_test.go::TestDefault_Process` | yes, all 14 + limits, redirect loop, cache | partial: `whois.rs` tests | read limit |
+| `internal/ipset::TestManager_Add` | not part of this oracle | `tests/ipset.rs` | real kernel untested |
 
-`go test` and `go vet` evidence is recorded in [`../runtime/HANDOFF.md`](../runtime/HANDOFF.md). Rows marked PARTIAL or NOT_REPRESENTABLE remain open for Rust parity.
+`gotests_test.go` records one case per line in `gotests.golden.jsonl`
+(`go_test`, `case`, ordered `ops` with arguments and `out`). Client UID `n` is
+`00000000-0000-7000-8000-%012d`. No Rust test reads this file yet.
+Run: `go test ./rust/oracle/client` (`ORACLE_REGEN=1` rewrites the file).
+
+## Gaps the Rust writer must close
+
+1. Runtime storage is missing: update_address, update_dhcp, reload_arp and the
+   periodic update, hosts updates, client_runtime (lazy DHCP), range_runtime,
+   WHOIS skip for persistent IP/subnet matches (not DHCP MAC).
+2. Upstream manager and custom_upstream_config are missing.
+3. PersistentClient has no tags, upstreams or settings: allowed_tags, tag and
+   upstream validation, apply_client_filtering.
+4. Error texts differ (read from `src/lib.rs`, not yet run): UID clash must name
+   the stored client (`another client "x" uses the same uid`); `adding client: `
+   and `updating client: ` prefixes are absent; MAC clash must quote the MAC;
+   invalid clientid lacks the reason suffix.
+5. No `FindParams::set` equivalent (parse_id ops).
+6. `find_by_ip` with equal-length subnets takes the last client by name; Go takes
+   the lowest prefix address (`equal_length_unmasked_subnets`).
+7. WHOIS over the read limit: Go fails the query (no info); Rust truncates and
+   parses (`read_limit`).
