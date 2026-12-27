@@ -36,3 +36,7 @@ Fixed DNS input is in `cases.jsonl`; `cases_test.go` asserts each step's client-
 | `internal/dnsforward/http_internal_test.go::TestDNSForwardHTTP_handleGetConfig`; `::TestDNSForwardHTTP_handleSetConfig`; `::TestServer_HandleSetConfig_upstreamFile`; `::TestServer_HandleSetConfig_deletedUpstreamFile`; `::TestServer_HandleSetConfig_emptyUpstreamFile`; `::TestServer_HandleTestUpstreamDNS` | SCOPE 12 | Admin HTTP configuration/test-upstream routes; keep with `agh-home` route tests, separate from runtime scope 10. |
 
 The listed Go packages are run and vetted as recorded in [`../runtime/HANDOFF.md`](../runtime/HANDOFF.md). PARTIAL, NOT_REPRESENTABLE, and SCOPE 12 rows remain open for Rust parity.
+
+## Rust parity
+
+The table above describes the Go oracle corpus. In Rust, `rust/crates/agh-dnsforward/tests/behavior.rs` covers the access, ClientID (including host header, strict SNI, invalid IDs and DoQ), DDR, DHCP, filtering, HTTPS hint, safe search, protection pause, ipset, custom upstream and exchange rows, and `tests/oracle.rs` compares the fixed scripts and random ones with Go. Configuration, lifecycle, rate limit and real encrypted listeners stay open; see the crate `HANDOFF.md`.

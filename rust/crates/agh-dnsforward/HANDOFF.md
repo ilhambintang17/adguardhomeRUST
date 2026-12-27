@@ -1,25 +1,54 @@
 # agh-dnsforward
 
-Port Go `internal/dnsforward` request processing into a Rust `agh-dnsproxy::Handler`. The target pipeline has nine ordered stages: initial handling, DDR, DHCP hosts, DHCP addresses, request filtering, upstream, response filtering, ipset, and query log/statistics.
+Port of the request path of Go `internal/dnsforward` as an `agh-dnsproxy::Handler`: `Server.Wrap` (access settings, ClientID) and the nine stages of `requesthandler.go` in their Go order.
 
-## Posisi terakhir
+## Selesai
 
-- Worktree `/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s1-os`, branch `s1-os`.
-- Commit `f604026f wip: cover dnsforward filtering and block modes` adds six fixed Go oracle cases: client/tag rules, `/etc/hosts`, `$dnsrewrite`, filtered upstream A/AAAA addresses, and all four non-default block modes. The next local change adds `access_allowlist_cidr_v4_v6`; `cases.jsonl` and `golden.jsonl` now contain eleven cases.
-- Oracle tests passed after the latest case: `ORACLE_REGEN=1 TMPDIR=$PWD/rust/target/s10-oracle-tmp GOCACHE=$PWD/rust/target/s10-oracle-cache go test -count=1 ./rust/oracle/dnsforward` — PASS, 10.249 s; the same command without `ORACLE_REGEN=1` — PASS, 10.201 s. The fixed case proves IPv4 CIDR allowlist acceptance, TCP REFUSED for a nonmember, and IPv6 UDP drop. `gofmt -d` and `git diff --check` were clean.
-- `Cargo.toml` and initial behavior tests are present. Tests describe Go block-mode replies and post-upstream CNAME/A/AAAA filtering. No Rust behavior implementation or Cargo verification is claimed yet; run the tests red before implementing after the build slot is released.
-- No Cargo command has been run for this crate. The current Cargo slot belongs to another agent.
+- Stages: initial (AAAA disabled, `use-application-dns.net`, healthcheck, protection pause), DDR, DHCP hosts, DHCP addresses, request filtering (`$dnsrewrite`, blocking modes, safe search, safe browsing and parental block hosts), upstream (DHCP names, custom upstreams, bogus NXDOMAIN, failures), response filtering (CNAME, A, AAAA, HTTPS hints), ipset, query log and statistics.
+- `refuse_any` answers NOTIMP in `Handler::handle`. The proxy config must keep its own `refuse_any` off.
+- Access lists, ClientID rules, access list validation, `Exchange` (reverse DNS).
+- `src/`: `server.rs` (pipeline), `access.rs`, `clientid.rs`, `msg.rs`, `rewrite.rs`, `deps.rs` (traits).
+- `tests/behavior.rs` (ported Go tests and required cases), `tests/oracle.rs` (fixed and random differential against `rust/oracle/runtime`), `tests/support/` (fakes).
 
-## Design and integration boundary
+## Trait yang dibutuhkan (`src/deps.rs`)
 
-- Keep crate-local traits/adapters for filtering, client identity, DHCP, ipset, query log, and statistics until the corresponding crates/APIs are merged. Do not edit their crates from this worktree.
-- `agh-dnsproxy::Request` currently contains the DNS message, protocol, peer/local socket addresses, and custom upstream only. It does not carry the DoH/DoT `ClientID`; an adapter or a later request-context API is required to preserve exact client identity behavior.
-- `agh-dnsproxy::Proxy::resolve` performs upstream resolution without invoking the application handler again. The server handler should call it at stage 6 after local/early handling and before response filtering.
-- The Go oracle covers pipeline traces, access drop/REFUSED behavior, IPv4 CIDR allowlist and an IPv6 blocked peer, CNAME and answer IP filtering, DHCP A/PTR, DNS64, DDR, `RefuseAny`/NOTIMP, client IDs, tags, hosts, rewrite, block modes, query log, and stats. HTTPS/SVCB hint filtering, broader malformed-input and lifecycle branches, real listeners, and some Go tests remain open in `GO-TEST-MAP.md`.
+The other crates implement these; tests use fakes.
 
-## Bukti dan perintah berikutnya
+| Trait | Go source | Methods |
+|---|---|---|
+| `Filtering` | `filtering.DNSFilter` | `settings`, `apply_additional_filtering`, `check_host`, `check_host_rules`, `blocking_mode`, `blocked_response_ttl`, `safe_browsing_block_host`, `parental_block_host`, `protection_status`, `resume_protection` |
+| `Dhcp` | `dnsforward.DHCP` | `enabled`, `host_by_ip`, `ip_by_host` |
+| `Clients` | `ClientsContainer` | `custom_upstream` |
+| `AddrProcessor` | `client.AddressProcessor` | `process` |
+| `Ipset` | `ipset.Manager` | `add` |
+| `QueryLog` | `querylog.QueryLog` | `should_log`, `add` |
+| `Stats` | `stats.Interface` | `should_count`, `update` |
 
-- Go oracle: PASS, 11 fixed scripts, recorded above.
-- Rust: NOT RUN. After a Cargo slot is granted, set `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2`; use `sh rust/tools/slot.sh cargo ...`. First run `cargo test -p agh-dnsforward --test behavior` and retain its expected red result, then implement without changing fixtures.
-- Required later checks: `cargo fmt --all -- --check`, `cargo clippy -p agh-dnsforward --all-targets -- -D warnings`, focused and workspace tests, and `cargo check -p agh-dnsforward --target aarch64-unknown-linux-gnu`. Fuzz only when parser inputs are added and a solo slot is assigned.
-- Integration, complete Go test mapping, broader fixed cases, independent review, and merge are outstanding. Do not mark Scope 10 complete until parity and gates have fresh evidence.
+## Permintaan ke agh-dnsproxy
+
+- A message constructor hook. The proxy builds its private-ARPA NXDOMAIN without the SOA of AdGuard Home, and its FORMERR is not built by the server. A rate-limited ANY is dropped instead of getting NOTIMP.
+- `Request` should carry the TLS server name, the HTTP host and the path ClientID. The handler passes `Transport::default()`, so ClientIDs of DoT, DoH and DoQ do not work over real listeners yet.
+- `Resolution` should carry the address of the upstream of a cached answer and the statistics of failed and fallback upstreams.
+
+## Perilaku Go yang ditiru
+
+- A hosts-file match reports the rules of both address families, with values of the asked family only.
+- A failed upstream exchange or filter error ends the pipeline, so the request is neither logged nor counted.
+- With AAAA disabled, IPv6 hints are removed from HTTPS answers.
+
+## Belum
+
+- Upstream, bootstrap and TLS preparation, `configvalidator`, lifecycle and reconfiguration.
+- HTTP handlers (scope 12), rate limit and log middleware.
+- `internal/ipset` itself; only the trait exists.
+- IPv6 zones of peers. A SVCB rewrite drops an `ipv6hint` with an IPv4 value where Go fails to pack. No AAAA answer from an IPv6 DHCP lease.
+
+## Belum diuji
+
+- Real DoT, DoH and DoQ listeners.
+- The real implementations of the traits.
+- HTTPS hint filtering and custom upstreams have Rust tests only; the oracle stub cannot express them.
+
+## Catatan tes
+
+The random differential (`AGH_FUZZ_SECS`, `AGH_FUZZ_SEED`, `AGH_FUZZ_SKIP`) asks the Go oracle a second time when its query log file comes back empty. This happened once in about 16000 cases and did not repeat for the same case or in 4000 runs of another.
