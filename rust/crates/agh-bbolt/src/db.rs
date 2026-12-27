@@ -26,6 +26,8 @@ const MAX_TXID: u64 = u64::MAX - 1;
 const MAX_DEPTH: usize = 64;
 /// The bytes of a meta page after the page header.
 const META_LEN: usize = 64;
+/// A page must hold the page header and the whole meta payload.
+const MIN_PAGE_SIZE: u32 = (page::HEADER + META_LEN) as u32;
 /// A bucket value begins with its root page and its sequence.
 const BUCKET_HEADER: usize = 16;
 
@@ -200,23 +202,29 @@ impl Db {
             return Err(BAD);
         }
         // `read_meta` checked that all pages below `pgid` are in the file.
-        let offset = id * u64::from(self.meta.page_size);
-        let mut data = vec![0; self.page_size()];
-        self.disk.file.read_exact_at(&mut data, offset)?;
-        if page::u64_at(&data, 0) != id {
+        let page_size = self.page_size();
+        let offset = id.checked_mul(u64::from(self.meta.page_size)).ok_or(BAD)?;
+        let mut header = [0; page::HEADER];
+        self.disk.file.read_exact_at(&mut header, offset)?;
+        if page::u64_at(&header, 0) != id {
             return Err(Error::Corrupt("wrong page number"));
         }
-        let pages = u64::from(page::u32_at(&data, 12)) + 1;
+        let pages = u64::from(page::u32_at(&header, 12))
+            .checked_add(1)
+            .ok_or(BAD)?;
         if pages > self.meta.pgid - id {
             return Err(BAD);
         }
-        if pages > 1 {
-            data.resize(pages as usize * self.page_size(), 0);
-            self.disk.file.read_exact_at(
-                &mut data[self.page_size()..],
-                offset + self.page_size() as u64,
-            )?;
+        let page_count = usize::try_from(pages).map_err(|_| BAD)?;
+        let len = page_count.checked_mul(page_size).ok_or(BAD)?;
+        let end = offset
+            .checked_add(u64::try_from(len).map_err(|_| BAD)?)
+            .ok_or(BAD)?;
+        if end > self.disk.file.metadata()?.len() {
+            return Err(BAD);
         }
+        let mut data = vec![0; len];
+        self.disk.file.read_exact_at(&mut data, offset)?;
 
         Ok(data)
     }
@@ -434,7 +442,7 @@ fn read_meta(file: &File) -> Result<Meta> {
             .or((len >= PAGE_SIZE as u64).then_some(PAGE_SIZE as u32))
             .ok_or(Error::Invalid)?,
     };
-    if !(128..=1 << 16).contains(&page_size) {
+    if page_size < MIN_PAGE_SIZE {
         return Err(Error::Invalid);
     }
 

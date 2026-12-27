@@ -193,6 +193,111 @@ fn reads_and_rewrites_go_files() {
     );
 }
 
+/// A Go database with a custom page size above the common 64 KiB maximum.
+#[test]
+fn reads_go_database_with_128_kib_pages() {
+    let dir = TempDir::new("largepages");
+    let mut go = Oracle::start();
+    let source = dir.file("source");
+    let target = dir.file("go-128k");
+    let bucket = hex(b"bucket");
+    go.apply(
+        &source,
+        &format!(
+            "begin\nmk {bucket}\nput {bucket} {} 19 7\ncommit\n",
+            hex(b"key")
+        ),
+    )
+    .unwrap();
+    go.call(
+        "repage",
+        &[
+            source.as_os_str().as_encoded_bytes(),
+            target.as_os_str().as_encoded_bytes(),
+            b"131072",
+        ],
+    )
+    .unwrap();
+
+    let want = go.dump(&target).unwrap();
+    assert_eq!(common::dump(&target).unwrap().as_bytes(), want);
+}
+
+/// The fallback page-size scan limit does not restrict a valid first meta page.
+#[test]
+fn reads_and_writes_go_database_with_17_mib_pages() {
+    let dir = TempDir::new("largepages-17m");
+    let mut go = Oracle::start();
+    let source = dir.file("source");
+    let target = dir.file("go-17m");
+    let bucket = hex(b"bucket");
+    go.apply(
+        &source,
+        &format!(
+            "begin\nmk {bucket}\nput {bucket} {} 19 7\ncommit\n",
+            hex(b"key")
+        ),
+    )
+    .unwrap();
+    go.call(
+        "repage",
+        &[
+            source.as_os_str().as_encoded_bytes(),
+            target.as_os_str().as_encoded_bytes(),
+            b"17825792",
+        ],
+    )
+    .unwrap();
+
+    let original = go.dump(&target).unwrap();
+    assert_eq!(common::dump(&target).unwrap().as_bytes(), original);
+    let mut db = common::open(&target).unwrap();
+    let mut tx = db.begin().unwrap();
+    assert_eq!(
+        tx.get(b"bucket", b"key").unwrap(),
+        Some(common::value(19, 7))
+    );
+    tx.put(b"bucket", b"rust-key", b"rust-value").unwrap();
+    tx.commit().unwrap();
+    drop(db);
+
+    let want = go.dump(&target).unwrap();
+    assert_eq!(common::dump(&target).unwrap().as_bytes(), want);
+}
+
+/// A page of the smallest size that can contain a bbolt meta page.
+#[test]
+fn reads_go_database_with_minimum_meta_page_size() {
+    let dir = TempDir::new("largepages-minimum");
+    let mut go = Oracle::start();
+    let source = dir.file("source");
+    let target = dir.file("go-80");
+    let bucket = hex(b"bucket");
+    go.apply(
+        &source,
+        &format!(
+            "begin\nmk {bucket}\nput {bucket} {} 19 7\ncommit\n",
+            hex(b"key")
+        ),
+    )
+    .unwrap();
+    go.call(
+        "repage",
+        &[
+            source.as_os_str().as_encoded_bytes(),
+            target.as_os_str().as_encoded_bytes(),
+            b"80",
+        ],
+    )
+    .unwrap();
+    let go_dump = go.dump(&target).unwrap();
+    assert_eq!(
+        common::dump(&target).unwrap().as_bytes(),
+        go_dump,
+        "Go and Rust disagree on the minimum meta page size"
+    );
+}
+
 #[test]
 fn open_errors() {
     let dir = TempDir::new("open");
