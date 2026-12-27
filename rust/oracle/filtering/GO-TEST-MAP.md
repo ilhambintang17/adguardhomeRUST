@@ -19,7 +19,9 @@ Go source: `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`,
 | `rewrite/storage_internal_test.go`, `item_internal_test.go` | `tests/rewrite.rs` |
 | `rulelist/*_test.go` | `tests/rulelist.rs`; `FuzzParser_Parse` by the differential fuzz in `src/download.rs` |
 | `rulelist/rulelist_test.go`: `TestIDs` | constants in `src/result.rs::list_id` |
-| `safesearch/*_test.go` | `tests/filtering.rs::safe_search_yandex`, `safe_search_cnames`, `safe_search_disabled_and_update` (`searchHost` and the cache lookup are private) |
+| `safesearch_internal_test.go::TestSafeSearch`, `safesearch_test.go::TestDefault_CheckHost_google`, `TestDefault_CheckHost_duckduckgoAAAA` | `tests/filtering.rs::safe_search_cnames` |
+| `safesearch_internal_test.go::TestSafeSearchCacheYandex`, `safesearch_test.go::TestDefault_CheckHost_yandex` | `tests/filtering.rs::safe_search_yandex`, `safe_search_disabled_and_update`, `src/safesearch.rs::tests::yandex_result_is_cached` |
+| `safesearch_test.go::TestDefault_Update` | `tests/filtering.rs::safe_search_disabled_and_update` |
 | `rewritehttp_test.go`, `http_internal_test.go` | scope 12; the operations behind them are in `tests/updates.rs` and `tests/ops.rs` |
 
 ## Differential tests

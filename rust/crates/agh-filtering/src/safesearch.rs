@@ -244,3 +244,26 @@ impl SafeSearch for DefaultSafeSearch {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yandex_result_is_cached() {
+        let conf = SafeSearchConfig {
+            enabled: true,
+            yandex: true,
+            ..SafeSearchConfig::default()
+        };
+        let search = DefaultSafeSearch::new(&conf, 5000, Duration::from_secs(1800)).unwrap();
+        let _ = search.check_host("yandex.ru", TYPE_A).unwrap();
+
+        assert!(search
+            .cache
+            .lock()
+            .entries
+            .contains_key(&(TYPE_A, "yandex.ru".to_owned())));
+    }
+}
