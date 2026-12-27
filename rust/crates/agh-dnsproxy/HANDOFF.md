@@ -120,7 +120,10 @@ Open work for this scope:
   is pending because the coordinator's bbolt fuzz owns the Cargo slot:
   `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --lib https::tests::doh_get_decoder_accepts_go_raw_url_query_at_h3_handler_boundary -- --exact`.
   Actual H3 GET listener dispatch, accepted 0-RTT, and a full Go-equivalent
-  transport exchange remain unverified; keep the map row Partial.
+  transport exchange remain unverified; keep the map row Partial. Coordinator
+  rerun of the Rust decoder boundary test passed on current HEAD:
+  `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo test --offline --manifest-path rust/Cargo.toml -p agh-dnsproxy --lib https::tests::doh_get_decoder_accepts_go_raw_url_query_at_h3_handler_boundary -- --exact`
+  (1 passed, 0 failed).
 - DoQ server-close concurrency: Go
   `upstream/doq_internal_test.go::TestDNSOverQUIC_Exchange_quicCloseConn`
   first warms a DoQ connection, calls `srv.closeConns()` while leaving the
