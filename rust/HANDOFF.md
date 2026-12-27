@@ -1,11 +1,12 @@
 # Serah terima
 
-Diperbarui 2026-12-27. Posisi, pembagian 10 agen, dan sisa kerja: `../../PROMPT-LANJUT.md`. Status per scope: `MAP.md`. Bukti: `REPORT.md`.
+Diperbarui 2026-12-27 setelah resume. Posisi, pembagian scope, dan syarat penuh: `../../PROMPT-LANJUT.md`. Status per scope: `MAP.md`. Bukti dan kekurangannya: `REPORT.md`.
 
 ## Posisi
-- `rust-rewrite`, tidak ada push. Gate terakhir: 249 lulus, 1 ignored.
-- Tidak ada agen atau job yang berjalan.
-- Belum di-merge: `agh-config` (`.worktrees/s2-urlfilter`, `dd58564c`), `agh-net`+`agh-user` (`.worktrees/s5-dnscrypt`, `f41706c1`).
+- Branch utama `rust-rewrite` di `4399a18a`, tanpa push. Gate historis terakhir di branch gabungan: 249 lulus, 1 ignored; ulangi tes gabungan sesudah merge berikutnya.
+- Tiga subagent aktif: A1 `agh-config` di `.worktrees/s2-urlfilter`, A2 `agh-net`+`agh-user` di `.worktrees/s5-dnscrypt`, A3 transport DNS di `.worktrees/s3-dnsproxy`. Runtime alat saat ini hanya menyediakan 4 slot total termasuk koordinator, sehingga maksimum 3 subagent dapat berjalan bersama; putar agen saat slot kosong. `PROMPT-LANJUT.md` tetap mencatat permintaan 10 agen.
+- Worktree `prep-dhcp` berisi WIP `agh-dhcp`, commit terakhir `4ea4eb2d`: storage silang `leases.json` dan validasi DHCPv4 dasar. Empat tes target + clippy lulus di worktree; belum direview, belum di-merge, dan scope 6 belum selesai.
+- WIP lain masih kotor dan belum direview/merge. A1 memperbaiki BOM YAML/invalid UTF-8 dan akan menjalankan fuzz 600 detik. A2 mengerjakan temuan X.509/password/session, dengan fuzz TLS 600 detik aktif. A3 menulis DoH3/DoQ/DNSCrypt transport; dependency fetch baru berhasil, sehingga perubahan transport belum diverifikasi ulang setelah unduhan.
 
 ## Lingkungan
 - RAM 12 GB, 12 thread. Semua cargo lewat `rust/tools/slot.sh`.
