@@ -24,11 +24,10 @@ The other crates implement these; tests use fakes.
 | `QueryLog` | `querylog.QueryLog` | `should_log`, `add` |
 | `Stats` | `stats.Interface` | `should_count`, `update` |
 
-## Permintaan ke agh-dnsproxy
+## Integration with agh-dnsproxy
 
-- A message constructor hook. The proxy builds its private-ARPA NXDOMAIN without the SOA of AdGuard Home, and its FORMERR is not built by the server. A rate-limited ANY is dropped instead of getting NOTIMP.
-- `Request` should carry the TLS server name, the HTTP host and the path ClientID. The handler passes `Transport::default()`, so ClientIDs of DoT, DoH and DoQ do not work over real listeners yet.
-- `Resolution` should carry the address of the upstream of a cached answer and the statistics of failed and fallback upstreams.
+- `Request.connection` carries TLS SNI, the HTTP host and the DoH path. `Handler::handle` maps it into the ClientID transport.
+- `Resolution` carries the upstream statistics and the scrubbed response. `Server` is the message constructor; the integrator sets `messages` and keeps the proxy's own `refuse_any` off.
 
 ## Perilaku Go yang ditiru
 
@@ -43,11 +42,12 @@ The other crates implement these; tests use fakes.
 - `internal/ipset` itself; only the trait exists.
 - IPv6 zones of peers. A SVCB rewrite drops an `ipv6hint` with an IPv4 value where Go fails to pack. No AAAA answer from an IPv6 DHCP lease.
 
-## Belum diuji
+## Coverage and gates
 
-- Real DoT, DoH and DoQ listeners.
-- The real implementations of the traits.
+- `tests/listeners.rs` exercises the real DoT, DoH and DoQ listeners on ephemeral loopback ports. It checks blocked ClientID from TLS SNI, strict-SNI mismatch (SERVFAIL), and for DoH that TLS SNI takes precedence over a conflicting `Host` header. The test-only verifier skips only certificate-chain/hostname validation and still verifies TLS handshake signatures.
+- Go source oracle: `internal/dnsforward/clientid.go` (`clientIDFromClientServerName`, `clientServerName`, `clientServerNameFromHTTP`) and `internal/dnsforward/clientid_internal_test.go` (`TestServer_clientIDFromDNSContext`, `TestClientIDFromDNSContextHTTPS`).
 - HTTPS hint filtering and custom upstreams have Rust tests only; the oracle stub cannot express them.
+- Real implementations of the `Filtering`, `Dhcp`, `QueryLog` and `Stats` traits remain outside these tests.
 
 ## Catatan tes
 
@@ -55,63 +55,20 @@ The random differential (`AGH_FUZZ_SECS`, `AGH_FUZZ_SEED`, `AGH_FUZZ_SKIP`) asks
 
 The aarch64 check does not run on this machine: `aws-lc-sys`, pulled in by `agh-dnsproxy`, needs `aarch64-linux-gnu-gcc`.
 
-## Review findings (2026-12-27, stopped early)
+## Verified since 2026-12-28
 
-| Finding | State |
-|---|---|
-| 1 `check_host` sync | Fixed (9d85e95f): returns a boxed future. `host` stays `&[u8]`; the adapter converts for the `&str` of `agh-filtering`. |
-| 2 ClientID over DoT/DoH/DoQ | Our side only (9d85e95f): `Transport::from_connection`, `Server::handle_connection`. Real listeners stay broken until `agh-dnsproxy` passes the connection. |
-| 3 cached upstream and failed stats | Our side only (9d85e95f): `UpstreamStat::failed`, `logged_upstream`. A cache hit still logs `Upstream ""`. |
-| 4 bogus NXDOMAIN on fallback and DNS64 | Fixed (9d85e95f) with `Config::fallbacks`; a cached fallback answer is still checked. |
-| 6 retry on empty query log | WIP, unverified: the Go oracle reads `querylog.json.1`, the retry is removed. |
-| cache, ECS, DNSSEC, custom upstreams, fallback in the differential | WIP, FAILING. |
+- The seed 2026122701 case 1087 exposed a bogus-NXDOMAIN mismatch: Go used the scrubbed OPT with DO=0; Rust rebuilt from the DNSSEC-mutated request and returned DO=1. `src/server.rs` now takes OPT records from `resolution.message` for the synthetic NXDOMAIN and returns `resolution.message` unchanged for the no-upstream error path. The unused `started` variable was removed.
+- `tests/oracle.rs::bogus_nxdomain_with_ecs_dnssec_keeps_scrubbed_do_bit` was observed RED before that production change, then green afterward.
+- Focused seed rerun: from `rust/`, `AGH_FUZZ_SECS=1 AGH_FUZZ_SKIP=1086 AGH_FUZZ_SEED=2026122701 sh tools/slot.sh env CARGO_BUILD_JOBS=2 cargo test -p agh-dnsforward --test oracle random_cases_match_go -- --exact --nocapture` — PASS, 1302 cases / 1523 queries, 0 differences.
+- Listener command: from `rust/`, `sh tools/slot.sh env CARGO_BUILD_JOBS=2 cargo test -p agh-dnsforward --test listeners -- --nocapture` — PASS, 3/3 (actual loopback DoT, DoH, DoQ).
+- These commands were run with `RUSTUP_TOOLCHAIN=1.97`, a per-task TMPDIR and GOCACHE, and the slot wrapper. A direct worktree-root Cargo invocation failed only because `Cargo.toml` is under `rust/`; it was rerun from the correct directory.
 
-Fields needed from `agh-dnsproxy` (being added on branch `s3-dnsproxy`): `Request::connection` (`ConnectionInfo { tls_server_name, http_host, http_path }`), passed to `Transport::from_connection` in `Handler::handle`; `Resolution::statistics` (`QueryStatistics { main, fallback }` of `UpstreamStatistics { address, duration, error, cached }`), to fill `UpstreamStat` for main and fallback (`failed = error.is_some()`); its `MessageConstructor` hook. Set `server_name.strict` only once `connection` is wired.
+- `go test -count=1 ./rust/oracle/dnsforward ./rust/oracle/runtime` — PASS (dnsforward 10.923s, runtime 0.103s); the unprivileged attempt could not bind loopback, and the authorized escalated rerun passed.
+- `cargo test -p agh-dnsforward` — PASS (1 unit, 27 behavior, 3 listener, 4 oracle, doc tests); the workspace run repeated these crate tests successfully.
+- `cargo fmt --check -p agh-dnsforward` — PASS.
+- `cargo clippy -p agh-dnsforward --all-targets -- -D warnings` — PASS.
+- `AGH_FUZZ_SECS=600 cargo test -p agh-dnsforward --test oracle -- --nocapture` — PASS: 20,465 randomized cases, 138,037 queries, seed 2026122701, 0 differences in 601.04s.
+- `cargo test --workspace` — BLOCKED at `agh-sys/tests/service.rs::services_same_as_go`; the test's `rootlesskit unshare -nm` failed to write `uid_map` (`newuidmap ... Operation not permitted`). All workspace tests before this case passed, including the complete `agh-dnsforward` package, `agh-dnsproxy`, and `agh-bbolt`. No namespace skip flag or test edits were used.
+- `cargo check --target aarch64-unknown-linux-gnu -p agh-dnsforward` — BLOCKED in `aws-lc-sys`: `aarch64-linux-gnu-gcc` is missing. The Rust target is installed.
 
-Open failure (`AGH_FUZZ_SECS=60`, seed 2026122701, case 7, with cache and DNSSEC): for a filtered `Laptop.LAN` CNAME query Go answers with an OPT record (DO set) and Rust without; the query log differs too. Not analysed. The failing case is in `target/slots/*/tmp/dnsforward-failed.json`.
-
-## Deterministic regression staged (2026-12-27)
-
-- Added `filtered_cname_with_dnssec_keeps_do_and_querylog` in `tests/oracle.rs`. It constructs a filtered `Laptop.LAN` CNAME response with cache and DNSSEC enabled, repeats the query, calls the live Go oracle, asserts that Go's response has the DO bit, then compares Rust response packets and query logs.
-- This is test-only: no production code or recorded `cases.jsonl` / `golden.jsonl` files changed. The expected RED against Rust is **unverified** because the Cargo slot is held by A2; the Go assertion itself is also unrun.
-- Pending focused command from `rust/`: `sh tools/slot.sh cargo test -p agh-dnsforward --test oracle filtered_cname_with_dnssec_keeps_do_and_querylog -- --exact --nocapture`.
-
-Not run since the last edits: fmt check, clippy, `--lib --test behavior`, the fixed oracle cases, the Go tests of `rust/oracle/dnsforward`, the 600 s differential, aarch64 (blocked).
-
-Next commands, from `rust/` (S is `/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh`):
-
-```sh
-AGH_FUZZ_SECS=60 sh $S cargo test -p agh-dnsforward --test oracle -- --nocapture
-sh $S cargo test -p agh-dnsforward
-sh $S cargo fmt --check -p agh-dnsforward
-sh $S cargo clippy --workspace --all-targets -- -D warnings
-(cd .. && go test -count=1 ./rust/oracle/dnsforward ./rust/oracle/runtime)
-AGH_FUZZ_SECS=600 sh $S cargo test -p agh-dnsforward --test oracle -- --nocapture
-```
-
-## State at stop (2026-12-28)
-
-This section replaces the older review table and "Next commands" above.
-
-Done (wip commit, built and run once with `cargo test -p agh-dnsforward`):
-- `Handler::handle` reads the ClientID from `Request.connection`; `handle_connection` removed.
-- Statistics and cached upstream come from `Resolution.statistics`.
-- `Server` is the proxy's `MessageConstructor`; the integrator sets `messages` and `refuse_any` in the proxy config.
-- ECS and DO are mirrored into the request after `resolve`; new `Config::cache_enabled` and `Config::dnssec`. This fixes the filtered CNAME case (deterministic test passes).
-- `Clients` returns `CustomUpstream { config, cache_enabled }`; `src/adapters.rs`: `ClientStorage`, `ClientAddrProc`, `Ipset` for `IpSetManager`, `system_ipset`. The oracle test uses the real `agh_client::Storage`.
-- Go oracle reads `querylog.json`, else `querylog.json.1`.
-- At that run: 27 behavior tests and the fixed oracle cases passed.
-
-Failing: random differential, seed 2026122701, case 1087 (cache, ECS, DNSSEC, bogus NXDOMAIN): Go's OPT has DO=0, Rust DO=1.
-
-Not done, in order:
-1. In `process_upstream`, the bogus NXDOMAIN reply must take the OPT records of `resolution.message` (the proxy scrubbed it with the client's flags): `resp.extra = take(&mut resolution.message.extra)`, retain `TYPE_OPT`, `compress = true`.
-2. Same place: when no upstream answered, use `resolution.message` as is instead of rebuilding it (Go's SERVFAIL has no OPT).
-3. Remove the unused `started` variable.
-4. `tests/listeners.rs`: real DoT, DoH, DoQ on loopback with ClientID from SNI and strict SNI (dev-deps quinn, rustls, tokio-rustls added; cert in `agh-dnsproxy/tests/testdata` covers only `dns.example.com`, so use a test-only verifier).
-5. Tests for `system_ipset`, `ClientAddrProc`; `Filtering`, `Dhcp`, `QueryLog`, `Stats` stay traits with fakes.
-6. 600 s differential, fmt, clippy, aarch64 check.
-
-Request to scope 8: `IpSetManager::new` drops the errno chain, so `system_ipset` probes `list_all` first.
-
-Next, from `rust/`: `AGH_FUZZ_SECS=60 sh $S env CARGO_BUILD_JOBS=2 cargo test -p agh-dnsforward`, then fmt, clippy, `AGH_FUZZ_SECS=600 ... --test oracle`, `cargo check --target aarch64-unknown-linux-gnu -p agh-dnsforward`.
+Remaining: retry the workspace namespace test in an environment that permits `rootlesskit unshare -nm`; retry the aarch64 check where `aarch64-linux-gnu-gcc` is installed; coordinator review and the rest of the project-wide scope gates remain outside this crate task.

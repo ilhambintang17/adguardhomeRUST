@@ -461,6 +461,32 @@ async fn fixed_cases_match_go() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn bogus_nxdomain_with_ecs_dnssec_keeps_scrubbed_do_bit() {
+    let case = json!({
+        "case_id": "bogus_nxdomain_ecs_dnssec_scrubbed_do",
+        "op": "dnsforward_script",
+        "dnsforward": {
+            "bogus_nxdomain": ["192.0.2.9/32"],
+            "cache": true,
+            "dnssec": true,
+            "ecs": true,
+            "ecs_custom_ip": "1.2.3.4",
+            "stub_records": [{"host": "both.test", "a": ["192.0.2.9", "1.2.3.4"]}],
+            "queries": [{"host": "both.test", "qtype": 1, "proto": "tls"}]
+        }
+    });
+    let go = Oracle::start().run(&case);
+    let raw = go["steps"][0]["raw_packet"]
+        .as_str()
+        .expect("Go response packet");
+    let expected = Msg::unpack(&unbase64(raw)).expect("unpack Go response");
+    assert!(expected.edns0().is_some_and(|opt| !opt.do_bit()));
+
+    let diffs = compare(&case, &go).await;
+    assert!(diffs.is_empty(), "{}", diffs.join("\n"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn filtered_cname_with_dnssec_keeps_do_and_querylog() {
     // The query name passes pre-request filtering; the CNAME target is blocked
     // only after the upstream reply. Repetition also exercises the cache path.

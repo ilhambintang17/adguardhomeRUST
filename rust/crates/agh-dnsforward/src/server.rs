@@ -13,8 +13,8 @@ use agh_base::netutil::{
 };
 use agh_dnsmsg::{
     Edns0, Msg, Question, RCODE_FORMAT_ERROR, RCODE_NAME_ERROR, RCODE_NOT_IMPLEMENTED,
-    RCODE_SERVER_FAILURE, RCODE_SUCCESS, Subnet, RData, Record, Svcb, SvcbParam, TYPE_A, TYPE_AAAA, TYPE_ANY, TYPE_CNAME,
-    TYPE_HTTPS, TYPE_PTR, TYPE_SVCB, fqdn, new_id, rcode_to_string,
+    RCODE_SERVER_FAILURE, RCODE_SUCCESS, RData, Record, Subnet, Svcb, SvcbParam, TYPE_A, TYPE_AAAA,
+    TYPE_ANY, TYPE_CNAME, TYPE_HTTPS, TYPE_OPT, TYPE_PTR, TYPE_SVCB, fqdn, new_id, rcode_to_string,
 };
 use agh_dnsproxy::{
     ConnectionInfo, Handler, Handling, MessageConstructor, Protocol, Proxy, Request,
@@ -860,7 +860,6 @@ impl Server {
         let ecs = ecs.flatten();
         ctx.req_ecs = ecs.map(|(subnet, _)| subnet);
 
-        let started = Instant::now();
         let mut resolution = ctx
             .proxy
             .resolve(Request {
@@ -889,14 +888,7 @@ impl Server {
         if resolution.upstream.is_none() && !resolution.cached {
             // No upstream answered.  The proxy of Go builds these with the
             // message constructor of the server.
-            let mut resp = if resolution.message.rcode == RCODE_NAME_ERROR {
-                self.msgs().nxdomain(&ctx.req)
-            } else {
-                reply(&ctx.req, RCODE_SERVER_FAILURE)
-            };
-            // The proxy of Go scrubs failed resolutions too.
-            resp.compress = true;
-            ctx.res = Some(resp);
+            ctx.res = Some(resolution.message);
             ctx.error = Some("exchanging with upstreams failed".into());
 
             return Flow::Error;
@@ -924,7 +916,12 @@ impl Server {
             && !self.is_synthesized(&ctx.req, &resolution.message)
             && self.is_bogus(&ctx.req, &resolution.message)
         {
+            let extra = std::mem::take(&mut resolution.message.extra)
+                .into_iter()
+                .filter(|record| record.rtype == TYPE_OPT)
+                .collect();
             resolution.message = self.msgs().nxdomain(&ctx.req);
+            resolution.message.extra = extra;
             resolution.message.compress = true;
         }
 

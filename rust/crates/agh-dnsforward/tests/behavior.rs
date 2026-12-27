@@ -15,7 +15,8 @@ use agh_dnsmsg::{
     TYPE_AAAA, TYPE_ANY, TYPE_CNAME, TYPE_HTTPS, TYPE_NS, TYPE_PTR, TYPE_SVCB,
 };
 use agh_dnsproxy::{
-    Config as ProxyConfig, ConnectionInfo, CustomUpstreamConfig, PlainUpstream, Protocol, Proxy, Routes, Upstream,
+    Config as ProxyConfig, ConnectionInfo, CustomUpstreamConfig, PlainUpstream, Protocol, Proxy,
+    Routes, Upstream,
 };
 use serde_json::{Value, json};
 use support::*;
