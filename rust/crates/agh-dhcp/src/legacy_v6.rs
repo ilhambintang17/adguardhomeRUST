@@ -18,10 +18,15 @@ const DHCPV6_RAPID_COMMIT: u16 = 14;
 const DHCPV6_CLIENT_ID: u16 = 1;
 const DHCPV6_SERVER_ID: u16 = 2;
 const DHCPV6_IA_NA: u16 = 3;
+const DHCPV6_IA_TA: u16 = 4;
 const DHCPV6_IA_ADDRESS: u16 = 5;
 const DHCPV6_ORO: u16 = 6;
+const DHCPV6_PREFERENCE: u16 = 7;
+const DHCPV6_ELAPSED_TIME: u16 = 8;
 const DHCPV6_STATUS_CODE: u16 = 13;
 const DHCPV6_DNS_SERVERS: u16 = 23;
+const DHCPV6_IA_PD: u16 = 25;
+const DHCPV6_IA_PREFIX: u16 = 26;
 const DHCPV6_FQDN: u16 = 39;
 
 /// DHCPv6 configuration for the legacy packet handler.
@@ -72,9 +77,6 @@ impl LegacyV6Server {
             return Ok(None);
         }
 
-        let Some(mac) = client_mac(client_id) else {
-            return Ok(None);
-        };
         let rapid_commit = request.option(DHCPV6_RAPID_COMMIT).is_some();
         let response_type = match request.message_type {
             DHCPV6_SOLICIT if rapid_commit => DHCPV6_REPLY,
@@ -86,9 +88,12 @@ impl LegacyV6Server {
             _ => return Ok(None),
         };
 
-        let lease = match self.find_lease(&mac) {
-            Some(index) => Some(index),
-            None if request.message_type == DHCPV6_SOLICIT => self.allocate_v6(mac, now),
+        let lease = match client_mac(client_id) {
+            Some(mac) => match self.find_lease(&mac) {
+                Some(index) => Some(index),
+                None if request.message_type == DHCPV6_SOLICIT => self.allocate_v6(mac, now),
+                None => None,
+            },
             None => None,
         };
 
@@ -237,6 +242,7 @@ impl<'a> V6Request<'a> {
             ));
         };
         let mut options = Vec::new();
+        let mut nested_options = Vec::new();
         let mut cursor = 4;
         while cursor < packet.len() {
             let Some(header) = packet.get(cursor..cursor + 4) else {
@@ -252,18 +258,11 @@ impl<'a> V6Request<'a> {
                     "dhcpv6: truncated option value".to_owned(),
                 ));
             };
-            match code {
-                DHCPV6_IA_NA => validate_ia_na(value)?,
-                DHCPV6_ORO if !value.len().is_multiple_of(2) => {
-                    return Err(Error::InvalidPacket(
-                        "dhcpv6: odd option request length".to_owned(),
-                    ));
-                }
-                _ => {}
-            }
+            validate_v6_option(code, value, &mut nested_options)?;
             options.push((code, value));
             cursor += length;
         }
+        validate_nested_v6_options(nested_options)?;
 
         Ok(Some(Self {
             message_type: header[0],
@@ -279,34 +278,105 @@ impl<'a> V6Request<'a> {
     }
 }
 
-fn validate_ia_na(data: &[u8]) -> Result<()> {
-    if data.len() < 12 {
-        return Err(Error::InvalidPacket(
-            "dhcpv6: truncated IA_NA fixed fields".to_owned(),
-        ));
-    }
-
-    let mut cursor = 12;
-    while cursor < data.len() {
-        let Some(header) = data.get(cursor..cursor + 4) else {
+fn validate_v6_option<'a>(
+    code: u16,
+    data: &'a [u8],
+    nested_options: &mut Vec<&'a [u8]>,
+) -> Result<()> {
+    let fixed_fields = match code {
+        DHCPV6_CLIENT_ID | DHCPV6_SERVER_ID => {
+            validate_duid(data)?;
+            return Ok(());
+        }
+        DHCPV6_IA_NA => Some((12, "IA_NA")),
+        DHCPV6_IA_PD => Some((12, "IA_PD")),
+        DHCPV6_IA_TA => Some((4, "IA_TA")),
+        DHCPV6_IA_ADDRESS => Some((24, "IA Address")),
+        DHCPV6_IA_PREFIX => Some((25, "IA Prefix")),
+        DHCPV6_ORO if !data.len().is_multiple_of(2) => {
             return Err(Error::InvalidPacket(
-                "dhcpv6: truncated IA_NA option header".to_owned(),
-            ));
-        };
-        let code = u16::from_be_bytes([header[0], header[1]]);
-        let length = usize::from(u16::from_be_bytes([header[2], header[3]]));
-        cursor += 4;
-        let Some(value) = data.get(cursor..cursor + length) else {
-            return Err(Error::InvalidPacket(
-                "dhcpv6: truncated IA_NA option value".to_owned(),
-            ));
-        };
-        if code == DHCPV6_IA_ADDRESS && value.len() < 24 {
-            return Err(Error::InvalidPacket(
-                "dhcpv6: truncated IA Address fixed fields".to_owned(),
+                "dhcpv6: odd option request length".to_owned(),
             ));
         }
-        cursor += length;
+        DHCPV6_PREFERENCE if data.len() != 1 => {
+            return Err(Error::InvalidPacket(
+                "dhcpv6: invalid preference option length".to_owned(),
+            ));
+        }
+        DHCPV6_ELAPSED_TIME if data.len() != 2 => {
+            return Err(Error::InvalidPacket(
+                "dhcpv6: invalid elapsed-time option length".to_owned(),
+            ));
+        }
+        DHCPV6_STATUS_CODE if data.len() < 2 => {
+            return Err(Error::InvalidPacket(
+                "dhcpv6: truncated status-code option".to_owned(),
+            ));
+        }
+        DHCPV6_DNS_SERVERS if !data.len().is_multiple_of(16) => {
+            return Err(Error::InvalidPacket(
+                "dhcpv6: invalid DNS-server option length".to_owned(),
+            ));
+        }
+        _ => None,
+    };
+
+    if let Some((minimum, name)) = fixed_fields {
+        if data.len() < minimum {
+            return Err(Error::InvalidPacket(format!(
+                "dhcpv6: truncated {name} fixed fields"
+            )));
+        }
+        nested_options.push(&data[minimum..]);
+    }
+
+    Ok(())
+}
+
+fn validate_nested_v6_options<'a>(mut streams: Vec<&'a [u8]>) -> Result<()> {
+    while let Some(data) = streams.pop() {
+        let mut cursor = 0;
+        while cursor < data.len() {
+            let Some(header) = data.get(cursor..cursor + 4) else {
+                return Err(Error::InvalidPacket(
+                    "dhcpv6: truncated nested option header".to_owned(),
+                ));
+            };
+            let code = u16::from_be_bytes([header[0], header[1]]);
+            let length = usize::from(u16::from_be_bytes([header[2], header[3]]));
+            cursor += 4;
+            let Some(value) = data.get(cursor..cursor + length) else {
+                return Err(Error::InvalidPacket(
+                    "dhcpv6: truncated nested option value".to_owned(),
+                ));
+            };
+            validate_v6_option(code, value, &mut streams)?;
+            cursor += length;
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_duid(data: &[u8]) -> Result<()> {
+    let Some(kind) = data.get(..2) else {
+        return Err(Error::InvalidPacket(
+            "dhcpv6: truncated DUID type".to_owned(),
+        ));
+    };
+    let kind = u16::from_be_bytes([kind[0], kind[1]]);
+    let valid = match kind {
+        1 => data.len() >= 8,
+        2 => data.len() >= 6,
+        3 => data.len() >= 4,
+        4 => data.len() == 18,
+        _ => true,
+    };
+    if !valid {
+        return Err(Error::InvalidPacket(format!(
+            "dhcpv6: invalid DUID-{kind} length {}",
+            data.len()
+        )));
     }
 
     Ok(())

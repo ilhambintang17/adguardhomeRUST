@@ -32,10 +32,13 @@ project completion criteria.
   complete implicit option table remain partial.
 - Initial DHCPv6 packet handling supports SOLICIT/ADVERTISE, matching REQUEST
   and IA validation, DNS option requests, RELEASE replies, DUID-LLT/LL MAC
-  extraction, and Go's default IAID when SOLICIT has no IA_NA. Rapid-commit
-  echo parity now has a direct Go-wire regression and source change, pending
-  execution. The DHCPv6 protocol state machine and config/route integration
-  remain partial.
+  extraction, and Go's default IAID when SOLICIT has no IA_NA. Go's DUID
+  length rules are checked for LLT, EN, LL, and UUID; valid non-link DUIDs still
+  receive the outer reply without IA data, as in Go. IA_NA/IA_TA/IA_PD and
+  nested IA-address/prefix option framing, ORO parity, and several recognized
+  option payload lengths are checked. Rapid-commit echo parity has a direct
+  Go-wire regression. The DHCPv6 protocol state machine and config/route
+  integration remain partial.
 - DHCPv4 replies clear unused BOOTP fields like Go, and short datagrams return
   parse errors like the Go parser.
 - Cross-read tests compare Rust loading and storing against the Go
@@ -96,7 +99,14 @@ project completion criteria.
   and the Rust error path are newly added and not yet run.
 - Go's `OptIANA` decoder requires its 12-byte fixed header and validates nested
   option lengths; Go's ORO decoder rejects an odd byte count. Rust regressions
-  and matching parse validation are now added, but not yet run.
+  and matching parse validation are now added, but not yet run. Static review
+  then found the same nested-option framing requirement inside IA Address; a
+  Go-wire regression now covers a one-byte truncated inner option.
+- The Go DHCPv6 decoder runs `DUIDFromBytes` for Client ID and Server ID. Rust
+  now mirrors its typed DUID minimums (LLT 8, EN 6, LL 4, UUID exactly 18
+  bytes) and accepts opaque unknown types with the two-byte type. New Go-wire
+  tests cover malformed DUID lengths and a valid DUID-EN outer reply; all are
+  pending execution.
 - The latest differential fuzz smoke (`AGH_FUZZ_SECS=3`, seed
   `2026122701`) found a DHCPv4 response mismatch at case 30: Go clears
   `siaddr` (BOOTP bytes 20..24), while Rust preserved it. A fixed Go-wire
@@ -111,6 +121,13 @@ project completion criteria.
 - Further static review found malformed IA_NA bodies and odd-length ORO values
   are parse errors in Go; fixed Rust regressions and validation are now present,
   also awaiting a Cargo slot.
+- Static comparison against the pinned `insomniacslk/dhcp` parser found that
+  IA Address parses its own nested options. Rust now validates nested option
+  headers/values and fixed payloads for DUID, IA, ORO, preference, elapsed-time,
+  status-code, and DNS options. `legacy_v6_malformed_options_are_parse_errors_like_go`
+  now includes malformed IA_NA, IA Address (including its inner TLVs), IA_TA,
+  IA_PD, IA Prefix, ORO, preference, elapsed-time, status-code, and DNS cases.
+  This Go-wire regression has not been executed.
 - Earlier smoke findings already fixed: implicit DNS option 6; clearing
   `secs`, unused `chaddr`, `sname`, and `file`; short DHCPv4 datagrams as Go
   parse errors; and DHCPv6's `ADGH` default IAID.
@@ -140,6 +157,11 @@ project completion criteria.
   `unshare failed: Operation not permitted`.
 - 600-second DHCP differential fuzz, workspace tests, and AArch64 check remain
   pending.
+- Latest unverified tests: malformed nested IA Address, malformed DHCPv6 DUIDs,
+  malformed recognized DHCPv6 option lengths, and valid unsupported DUID
+  outer-reply parity. `rustfmt --check --edition 2024` and `git diff --check`
+  pass for this static patch. No Cargo command has run while A1 owns the build
+  slot; rerun all new and previously pending tests after the slot is released.
 - Run fmt, clippy, crate and workspace tests, AArch64 check, and the remaining
   scope 6 integration gates before marking the crate complete.
 

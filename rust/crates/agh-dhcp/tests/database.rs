@@ -592,8 +592,7 @@ fn legacy_v4_parameter_request_list_matches_go_wire() -> Result<(), Box<dyn std:
 }
 
 #[test]
-fn legacy_v4_reply_clears_unused_bootp_fields_like_go()
--> Result<(), Box<dyn std::error::Error>> {
+fn legacy_v4_reply_clears_unused_bootp_fields_like_go() -> Result<(), Box<dyn std::error::Error>> {
     let mut packet = v4_discover_packet([2, 0, 0, 0, 0, 1]);
     packet[8..10].copy_from_slice(&[0x12, 0x34]);
     packet[20..24].copy_from_slice(&[198, 51, 100, 7]);
@@ -647,9 +646,11 @@ fn legacy_v4_short_packet_is_parse_error_like_go() -> Result<(), Box<dyn std::er
 
     let config = legacy_v4_config(Ipv4Addr::new(192, 0, 2, 100), Ipv4Addr::new(192, 0, 2, 200));
     let mut server = LegacyV4Server::new(config, Vec::new())?;
-    assert!(server
-        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))
-        .is_err());
+    assert!(
+        server
+            .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))
+            .is_err()
+    );
 
     Ok(())
 }
@@ -813,8 +814,7 @@ fn legacy_v6_solicit_with_valid_duid_llt_matches_go_wire() -> Result<(), Box<dyn
 }
 
 #[test]
-fn legacy_v6_solicit_without_ia_uses_go_default_iaid()
--> Result<(), Box<dyn std::error::Error>> {
+fn legacy_v6_solicit_without_ia_uses_go_default_iaid() -> Result<(), Box<dyn std::error::Error>> {
     let client_duid = [
         0, 1, 0, 1, // DUID-LLT, Ethernet
         0, 0, 0, 0, // time
@@ -877,16 +877,18 @@ fn legacy_v6_short_packet_is_parse_error_like_go() -> Result<(), Box<dyn std::er
         dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
     };
     let mut server = LegacyV6Server::new(config, Vec::new())?;
-    assert!(server
-        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))
-        .is_err());
+    assert!(
+        server
+            .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))
+            .is_err()
+    );
 
     Ok(())
 }
 
 #[test]
-fn legacy_v6_malformed_ia_and_oro_are_parse_errors_like_go()
--> Result<(), Box<dyn std::error::Error>> {
+fn legacy_v6_malformed_options_are_parse_errors_like_go() -> Result<(), Box<dyn std::error::Error>>
+{
     let client_duid = [0, 1, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1];
     let mut truncated_ia = vec![1, 1, 2, 3];
     truncated_ia.extend_from_slice(&[0, 1, 0, client_duid.len() as u8]);
@@ -899,8 +901,36 @@ fn legacy_v6_malformed_ia_and_oro_are_parse_errors_like_go()
     odd_oro.extend_from_slice(&client_duid);
     odd_oro.extend_from_slice(&[0, 6, 0, 1, 23]);
 
+    let mut malformed_nested_ia_address = vec![1, 1, 2, 3];
+    malformed_nested_ia_address.extend_from_slice(&[0, 1, 0, client_duid.len() as u8]);
+    malformed_nested_ia_address.extend_from_slice(&client_duid);
+    malformed_nested_ia_address.extend_from_slice(&[0, 3, 0, 41]);
+    malformed_nested_ia_address.extend_from_slice(&[0; 12]);
+    malformed_nested_ia_address.extend_from_slice(&[0, 5, 0, 25]);
+    malformed_nested_ia_address.extend_from_slice(&[0; 25]);
+
+    let make_packet = |code: u16, data: &[u8]| {
+        let mut packet = vec![1, 1, 2, 3];
+        packet.extend_from_slice(&code.to_be_bytes());
+        packet.extend_from_slice(&(data.len() as u16).to_be_bytes());
+        packet.extend_from_slice(data);
+        packet
+    };
+    let malformed_fixed_options = [
+        make_packet(5, &[0; 23]),
+        make_packet(4, &[0; 3]),
+        make_packet(25, &[0; 11]),
+        make_packet(26, &[0; 24]),
+        make_packet(7, &[]),
+        make_packet(8, &[0]),
+        make_packet(13, &[0]),
+        make_packet(23, &[0]),
+    ];
+    let mut malformed_packets = vec![truncated_ia, odd_oro, malformed_nested_ia_address];
+    malformed_packets.extend(malformed_fixed_options);
+
     let mut go = Oracle::start()?;
-    for packet in [truncated_ia, odd_oro] {
+    for packet in malformed_packets {
         let response = go.call(json!({
             "op": "legacy",
             "config": {
@@ -918,9 +948,96 @@ fn legacy_v6_malformed_ia_and_oro_are_parse_errors_like_go()
             dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
         };
         let mut server = LegacyV6Server::new(config, Vec::new())?;
-        assert!(server
-            .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))
-            .is_err());
+        assert!(
+            server
+                .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))
+                .is_err()
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v6_unsupported_duid_still_gets_outer_reply_like_go()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut packet = vec![1, 1, 2, 3];
+    let client_duid = [0, 2, 0, 0, 0, 1, b'A'];
+    packet.extend_from_slice(&[0, 1, 0, client_duid.len() as u8]);
+    packet.extend_from_slice(&client_duid);
+
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "range_start_v6": "2001:db8::100",
+            "lease_duration": 86400
+        },
+        "steps": [{"op": "v6", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no DHCPv6 ADVERTISE"))?;
+
+    let config = LegacyV6Config {
+        range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+        lease_duration_seconds: 86_400,
+        server_id: vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff],
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let mut server = LegacyV6Server::new(config, Vec::new())?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCPv6 ADVERTISE"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v6_malformed_duids_are_parse_errors_like_go() -> Result<(), Box<dyn std::error::Error>> {
+    let mut short_uuid = vec![0, 4];
+    short_uuid.extend_from_slice(&[0; 15]);
+    let malformed_duids = [
+        vec![],
+        vec![0],
+        vec![0, 1, 0, 1, 0, 0, 0],
+        vec![0, 2, 0, 0, 0],
+        vec![0, 3, 0],
+        short_uuid,
+    ];
+
+    let mut go = Oracle::start()?;
+    for duid in malformed_duids {
+        let mut packet = vec![1, 1, 2, 3];
+        packet.extend_from_slice(&[0, 1, (duid.len() >> 8) as u8, duid.len() as u8]);
+        packet.extend_from_slice(&duid);
+        let response = go.call(json!({
+            "op": "legacy",
+            "config": {
+                "range_start_v6": "2001:db8::100",
+                "lease_duration": 86400
+            },
+            "steps": [{"op": "v6", "packet": base64(&packet)}]
+        }))?;
+        assert_eq!(response[0]["outcome"], "parse_error");
+
+        let config = LegacyV6Config {
+            range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+            lease_duration_seconds: 86_400,
+            server_id: vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff],
+            dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+        };
+        let mut server = LegacyV6Server::new(config, Vec::new())?;
+        assert!(
+            server
+                .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))
+                .is_err()
+        );
     }
 
     Ok(())
