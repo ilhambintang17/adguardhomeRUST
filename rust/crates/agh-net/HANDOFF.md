@@ -19,6 +19,7 @@
 - `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`: passed.
 - `cargo test --workspace`: stopped in unrelated `agh-dnscrypt` tests; 7 local UDP/TCP bind/connect cases failed with `Operation not permitted`. `agh-base` and `agh-bbolt` tests preceding that point passed.
 - `cargo check --target aarch64-unknown-linux-gnu`: blocked because `aws-lc-sys` could not find `aarch64-linux-gnu-gcc`.
+- Review follow-up: the reported leading-dot DNS mismatch is a false positive for commit `b7c9ea7f`. In `src/tls/verify.rs:490-497`, `dns_within` returns `name.ends_with(&constraint)` when the constraint starts with `.`, so `api.example.test` matches `.example.test` while the apex does not. `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo test -p agh-net --lib email_and_uri_constraints_allow_matching_domains_and_ports` passed; that regression exercises the same matcher through email and URI constraints. No code change or additional fuzz run was needed.
 
 ## Remaining limitations / integration needs
 
