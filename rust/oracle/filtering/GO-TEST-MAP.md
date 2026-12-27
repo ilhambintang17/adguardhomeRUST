@@ -4,13 +4,13 @@ Go source baseline: `internal/filtering/...` (including `hashprefix`, `rewrite`,
 
 | Go test | Oracle case or status | What the evidence covers / remains open |
 |---|---|---|
-| `internal/filtering/filtering_internal_test.go::TestDNSFilter_CheckHost_hostRules` | `host_rule_null_ip`; `host_rule_two_ips` (partial) | Hosts-syntax rules in a filter list: null-IP block and two addresses for one name. IPv6, cross-family and subdomain non-matches remain open. |
+| `internal/filtering/filtering_internal_test.go::TestDNSFilter_CheckHost_hostRules` | `host_rule_null_ip`; `host_rule_two_ips`; Rust unit `hosts_syntax_rules_match_go_family_and_name_cases` | Ported Go matrix covers IPv4/IPv6, cross-family fallback, exact names, subdomain non-match, null-IP blocks, and multiple addresses for one name. |
 | `::TestSafeBrowsing`; `::TestParentalControl` | `safe_browsing_stub_hit`; `parental_stub_hit` | Fixed local hashprefix-stub hits. Cache, error, and concurrency paths remain open. |
 | `::TestParallelSB` | PARTIAL | Fixed safe-browsing hit exists; concurrent checker behavior has no oracle case. |
 | `::TestMatching` | `network_rule` (partial) | One adblock network rule; the pattern/option matrix is not represented. |
 | `::TestWhitelist` | `whitelist_precedence` (partial) | Allow list wins over a matching block rule for the fixed input. |
 | `::TestClientSettings` | `client/persistent_mutations_and_conflict` | Per-client filtering, parental, and blocked-service settings are applied; complete settings matrix remains open. |
-| `internal/filtering/hosts_test.go::TestDNSFilter_CheckHost_hostsContainer` | `hosts_container` (partial) | `Config.EtcHosts` built with `hostsfile.Parse`, winning over a block rule. PTR, AAAA, mapped addresses and file watching are not covered. |
+| `internal/filtering/hosts_test.go::TestDNSFilter_CheckHost_hostsContainer` | `hosts_container`; Rust unit `hosts_container_matches_families_ptr_and_deduplicates` | Ported Go case matrix covers A/AAAA, mapped IPv6, IPv4 and IPv6 PTR, family mismatch, duplicate entries, misses, and unsupported types. Hosts-file watching is owned by the hosts-container runtime scope. |
 | `internal/filtering/dnsrewrite_test.go::TestDNSFilter_CheckHostRules_dnsrewrite` | `dnsrewrite_rule` | Fixed `$dnsrewrite` A rule and `RewriteRule` result. Full DNS rewrite type matrix remains open. |
 | `internal/filtering/rewrites_internal_test.go::TestRewrites` | `legacy_rewrite`; `rewrite_beats_block` (partial) | Wildcard A rewrite, and a rewrite returning before a matching block rule. |
 | `::TestRewritesLevels`; `::TestRewritesExceptionCNAME`; `::TestRewritesExceptionIP`; `::TestLegacyRewrite_trailingDot` | PARTIAL | Only a legacy wildcard rewrite is fixed. Level precedence, CNAME/IP exceptions, and trailing-dot cases remain open. |

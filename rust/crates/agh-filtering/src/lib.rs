@@ -2,7 +2,7 @@
 
 use agh_base::netip::Addr;
 use agh_urlfilter::{DnsEngine, DnsRequest, RewriteValue, RuleList};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
 /// The filtering result reason, with the numeric values used by Go.
@@ -418,34 +418,95 @@ impl FilterEngine {
     }
 
     fn match_hosts(&self, host: &str, rr_type: u16) -> Option<Result> {
+        if !matches!(rr_type, 1 | 12 | 28) {
+            return None;
+        }
+
+        let reverse = (rr_type == 12).then(|| reverse_address(host)).flatten();
+        let mut seen_rules = std::collections::HashSet::new();
+        let mut rules = Vec::new();
+        let mut answers = Vec::new();
+
         for entry in &self.etc_hosts {
-            if !entry.host.eq_ignore_ascii_case(host) {
-                continue;
-            }
             let Ok(ip) = entry.ip.parse::<IpAddr>() else {
                 continue;
             };
-            let rr_type = match ip {
-                IpAddr::V4(_) if rr_type == 1 => 1,
-                IpAddr::V6(_) if rr_type == 28 => 28,
-                _ => continue,
-            };
-            return Some(Result {
-                reason: Reason::RewrittenAutoHosts,
-                rules: vec![ResultRule {
-                    text: format!("{} {}", ip, entry.host),
-                    filter_list_id: -1,
-                    ip: None,
-                }],
-                dns_rewrite: Some(DnsRewriteResult {
-                    rcode: 0,
-                    response: [(rr_type, vec![ip.to_string()])].into_iter().collect(),
-                }),
-                ..Result::default()
+            let host_matches = rr_type != 12 && entry.host.eq_ignore_ascii_case(host);
+            let address_matches = reverse.is_some_and(|address| address == ip);
+            if !host_matches && !address_matches {
+                continue;
+            }
+
+            let rule_key = (ip, entry.host.to_ascii_lowercase());
+            if !seen_rules.insert(rule_key) {
+                continue;
+            }
+            rules.push(ResultRule {
+                text: format!("{ip} {}", entry.host),
+                filter_list_id: -1,
+                ip: None,
             });
+
+            let answer = match (rr_type, ip) {
+                (1, IpAddr::V4(_)) | (28, IpAddr::V6(_)) => Some(ip.to_string()),
+                (12, _) => Some(entry.host.clone()),
+                _ => None,
+            };
+            if let Some(answer) = answer
+                && !answers.contains(&answer)
+            {
+                answers.push(answer);
+            }
         }
-        None
+
+        if rules.is_empty() {
+            return None;
+        }
+
+        Some(Result {
+            reason: Reason::RewrittenAutoHosts,
+            rules,
+            dns_rewrite: Some(DnsRewriteResult {
+                rcode: 0,
+                response: [(rr_type, answers)].into_iter().collect(),
+            }),
+            ..Result::default()
+        })
     }
+}
+
+fn reverse_address(host: &str) -> Option<IpAddr> {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    if let Some(name) = host.strip_suffix(".in-addr.arpa") {
+        let octets = name
+            .split('.')
+            .rev()
+            .map(str::parse::<u8>)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .ok()?;
+        let [a, b, c, d] = octets.as_slice() else {
+            return None;
+        };
+        return Some(Ipv4Addr::new(*a, *b, *c, *d).into());
+    }
+
+    let name = host.strip_suffix(".ip6.arpa")?;
+    let nibbles = name.split('.').collect::<Vec<_>>();
+    if nibbles.len() != 32 {
+        return None;
+    }
+    let mut address = String::with_capacity(32);
+    for nibble in nibbles.into_iter().rev() {
+        let byte = *nibble.as_bytes().first()?;
+        if nibble.len() != 1 || !byte.is_ascii_hexdigit() {
+            return None;
+        }
+        address.push(byte as char);
+    }
+    u128::from_str_radix(&address, 16)
+        .ok()
+        .map(Ipv6Addr::from)
+        .map(IpAddr::V6)
 }
 
 fn domain_matches(pattern: &str, host: &str) -> bool {
@@ -549,16 +610,18 @@ fn result_from_dns(matched: &agh_urlfilter::DnsResult<'_>, rr_type: u16, reason:
             ip: None,
         });
     } else {
-        let hosts = match rr_type {
-            1 => &matched.host_rules_v4,
-            28 => &matched.host_rules_v6,
-            _ => &matched.host_rules_v4,
+        let (hosts, include_ip) = match rr_type {
+            1 if !matched.host_rules_v4.is_empty() => (&matched.host_rules_v4[..], true),
+            28 if !matched.host_rules_v6.is_empty() => (&matched.host_rules_v6[..], true),
+            _ if !matched.host_rules_v4.is_empty() => (&matched.host_rules_v4[..1], false),
+            _ if !matched.host_rules_v6.is_empty() => (&matched.host_rules_v6[..1], false),
+            _ => (&[][..], false),
         };
         for host in hosts {
             rules.push(ResultRule {
                 text: String::from_utf8_lossy(host.text).into_owned(),
                 filter_list_id: host.list_id as i64,
-                ip: Some(host.ip.to_string()),
+                ip: include_ip.then(|| host.ip.to_string()),
             });
         }
     }
@@ -667,6 +730,80 @@ mod tests {
         assert_eq!(result.rules[0].ip.as_deref(), Some("0.0.0.1"));
         assert_eq!(result.rules[1].ip.as_deref(), Some("0.0.0.2"));
         assert!(result.is_filtered);
+    }
+
+    #[test]
+    fn hosts_syntax_rules_match_go_family_and_name_cases() {
+        let engine = FilterEngine::new(
+            Vec::new(),
+            vec![list(
+                112,
+                "216.239.38.120 google.com www.google.com # safe search\n\
+                 ::1 ipv6.com\n\
+                 0.0.0.0 block.com\n\
+                 0.0.0.1 host2\n\
+                 0.0.0.2 host2\n\
+                 ::1 host2\n",
+            )],
+        )
+        .unwrap();
+        let settings = Settings {
+            filtering_enabled: true,
+            protection_enabled: true,
+            ..Settings::default()
+        };
+
+        let google = engine.check_host("google.com", 1, &settings).unwrap();
+        assert_eq!(google.reason, Reason::FilteredBlockList);
+        assert_eq!(google.rules[0].ip.as_deref(), Some("216.239.38.120"));
+        let www_google = engine.check_host("www.google.com", 1, &settings).unwrap();
+        assert_eq!(www_google.rules[0].ip.as_deref(), Some("216.239.38.120"));
+
+        let subdomain = engine
+            .check_host("subdomain.google.com", 1, &settings)
+            .unwrap();
+        assert_eq!(subdomain.reason, Reason::NotFilteredNotFound);
+        assert_eq!(
+            engine
+                .check_host("example.org", 1, &settings)
+                .unwrap()
+                .reason,
+            Reason::NotFilteredNotFound
+        );
+
+        let block_a = engine.check_host("block.com", 1, &settings).unwrap();
+        assert_eq!(block_a.reason, Reason::FilteredBlockList);
+        assert_eq!(block_a.rules[0].ip.as_deref(), Some("0.0.0.0"));
+
+        let block_aaaa = engine.check_host("block.com", 28, &settings).unwrap();
+        assert_eq!(block_aaaa.reason, Reason::FilteredBlockList);
+        assert_eq!(block_aaaa.rules.len(), 1);
+        assert_eq!(block_aaaa.rules[0].ip, None);
+
+        let ipv6 = engine.check_host("ipv6.com", 28, &settings).unwrap();
+        assert_eq!(ipv6.reason, Reason::FilteredBlockList);
+        assert_eq!(ipv6.rules[0].ip.as_deref(), Some("::1"));
+
+        let ipv6_mismatch = engine.check_host("ipv6.com", 1, &settings).unwrap();
+        assert_eq!(ipv6_mismatch.reason, Reason::FilteredBlockList);
+        assert_eq!(ipv6_mismatch.rules.len(), 1);
+        assert_eq!(ipv6_mismatch.rules[0].ip, None);
+
+        let host2_v4 = engine.check_host("host2", 1, &settings).unwrap();
+        assert_eq!(host2_v4.reason, Reason::FilteredBlockList);
+        assert_eq!(
+            host2_v4
+                .rules
+                .iter()
+                .filter_map(|rule| rule.ip.as_deref())
+                .collect::<Vec<_>>(),
+            ["0.0.0.1", "0.0.0.2"]
+        );
+
+        let host2_v6 = engine.check_host("host2", 28, &settings).unwrap();
+        assert_eq!(host2_v6.reason, Reason::FilteredBlockList);
+        assert_eq!(host2_v6.rules.len(), 1);
+        assert_eq!(host2_v6.rules[0].ip.as_deref(), Some("::1"));
     }
 
     #[test]
@@ -924,6 +1061,96 @@ mod tests {
             result.dns_rewrite.as_ref().unwrap().response[&1],
             ["192.0.2.33"]
         );
+    }
+
+    #[test]
+    fn hosts_container_matches_families_ptr_and_deduplicates() {
+        let engine = FilterEngine::new(Vec::new(), Vec::new())
+            .unwrap()
+            .with_hosts(vec![
+                HostsEntry {
+                    ip: "1.2.3.4".into(),
+                    host: "v4.host.example".into(),
+                },
+                HostsEntry {
+                    ip: "::1".into(),
+                    host: "v6.host.example".into(),
+                },
+                HostsEntry {
+                    ip: "::ffff:1.2.3.4".into(),
+                    host: "mapped.host.example".into(),
+                },
+                HostsEntry {
+                    ip: "4.3.2.1".into(),
+                    host: "v4.host.with-dup".into(),
+                },
+                HostsEntry {
+                    ip: "4.3.2.1".into(),
+                    host: "v4.host.with-dup".into(),
+                },
+            ]);
+        let settings = Settings::default();
+
+        let v4 = engine.check_host("v4.host.example", 1, &settings).unwrap();
+        assert_eq!(v4.dns_rewrite.as_ref().unwrap().response[&1], ["1.2.3.4"]);
+
+        let v4_mismatch = engine.check_host("v4.host.example", 28, &settings).unwrap();
+        assert_eq!(v4_mismatch.rules.len(), 1);
+        assert!(v4_mismatch.dns_rewrite.as_ref().unwrap().response[&28].is_empty());
+
+        let v6 = engine.check_host("v6.host.example", 28, &settings).unwrap();
+        assert_eq!(v6.dns_rewrite.as_ref().unwrap().response[&28], ["::1"]);
+        let v6_mismatch = engine.check_host("v6.host.example", 1, &settings).unwrap();
+        assert_eq!(v6_mismatch.rules.len(), 1);
+        assert!(v6_mismatch.dns_rewrite.as_ref().unwrap().response[&1].is_empty());
+
+        let mapped = engine
+            .check_host("mapped.host.example", 28, &settings)
+            .unwrap();
+        assert_eq!(
+            mapped.dns_rewrite.as_ref().unwrap().response[&28],
+            ["::ffff:1.2.3.4"]
+        );
+
+        let ptr = engine
+            .check_host("4.3.2.1.in-addr.arpa", 12, &settings)
+            .unwrap();
+        assert_eq!(
+            ptr.dns_rewrite.as_ref().unwrap().response[&12],
+            ["v4.host.example"]
+        );
+
+        let mapped_ptr = "4.0.3.0.2.0.1.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa";
+        assert_eq!(
+            reverse_address(mapped_ptr),
+            "::ffff:1.2.3.4".parse::<IpAddr>().ok()
+        );
+        let ptr_mapped = engine.check_host(mapped_ptr, 12, &settings).unwrap();
+        assert_eq!(
+            ptr_mapped.dns_rewrite.as_ref().unwrap().response[&12],
+            ["mapped.host.example"]
+        );
+
+        let duplicate = engine.check_host("v4.host.with-dup", 1, &settings).unwrap();
+        assert_eq!(duplicate.rules.len(), 1);
+        assert_eq!(
+            duplicate.dns_rewrite.as_ref().unwrap().response[&1],
+            ["4.3.2.1"]
+        );
+
+        for (host, rr_type) in [
+            ("not-present.example", 1),
+            ("not-present.example", 28),
+            ("4.3.2.2.in-addr.arpa", 12),
+            ("4.3.2.1.ip6.arpa", 12),
+            ("v4.host.example", 5),
+        ] {
+            assert_eq!(
+                engine.check_host(host, rr_type, &settings).unwrap().reason,
+                Reason::NotFilteredNotFound,
+                "unexpected hosts result for {host} type {rr_type}"
+            );
+        }
     }
 
     #[test]

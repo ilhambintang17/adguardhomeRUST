@@ -8,17 +8,20 @@ Status: WIP. This crate currently ports the first runtime `CheckHost` slice.
 - Rule-list block and allow matching, hosts-syntax rules, client tags, and client identifiers.
 - Legacy exact and wildcard address/CNAME rewrites.
 - `$dnsrewrite` results for the URL filter rewrite variants.
-- `/etc/hosts` style exact host results.
+- `/etc/hosts` style A/AAAA and PTR results, including mapped IPv6, family
+  mismatches, and duplicate entries.
+- Filter-list hosts rules for IPv4/IPv6, family mismatches, exact hostnames,
+  subdomain non-matches, and multiple addresses for one hostname.
 - Blocked-service rule matching with `agh-json::schedule::Weekly` pause checks.
 - Pluggable Safe Browsing, parental, and Safe Search checks with Go result IDs/text.
 - Ordering for legacy rewrites, system hosts, allow/block rules, blocked services, Safe Browsing, parental, and Safe Search.
 
 ## Evidence
 
-- `cargo test --manifest-path rust/Cargo.toml -p agh-filtering` — PASS, 12 unit
+- `cargo test --manifest-path rust/Cargo.toml -p agh-filtering` — PASS, 14 unit
   tests and one integration test. The integration test compares all 13 fixed
   `rust/oracle/filtering` cases with their Go goldens.
-- `cargo fmt --manifest-path rust/Cargo.toml --all` — PASS.
+- `cargo fmt --manifest-path rust/Cargo.toml --all -- --check` — PASS.
 - `cargo clippy --manifest-path rust/Cargo.toml -p agh-filtering --all-targets -- -D warnings` — PASS.
 
 Cargo test and clippy were run through `sh rust/tools/slot.sh cargo ...` with
