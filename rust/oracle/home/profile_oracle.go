@@ -41,11 +41,14 @@ func run(ctx context.Context) (err error) {
 	replacement := filepath.Join(root, "rust", "oracle", "home", "profile_overlay.go.overlay")
 	virtualDNSTest := filepath.Join(root, "internal", "dnsforward", "zz_oracle_dns_admin_test.go")
 	dnsReplacement := filepath.Join(root, "rust", "oracle", "home", "dns_admin_overlay.go.overlay")
+	virtualFilteringTest := filepath.Join(root, "internal", "filtering", "zz_oracle_filtering_routes_test.go")
+	filteringReplacement := filepath.Join(root, "rust", "oracle", "home", "filtering_routes_overlay.go.overlay")
 	overlayData, err := json.Marshal(struct {
 		Replace map[string]string `json:"Replace"`
 	}{Replace: map[string]string{
-		virtualTest:    replacement,
-		virtualDNSTest: dnsReplacement,
+		virtualTest:         replacement,
+		virtualDNSTest:      dnsReplacement,
+		virtualFilteringTest: filteringReplacement,
 	}})
 	if err != nil {
 		return fmt.Errorf("marshal Go overlay: %w", err)
@@ -64,9 +67,10 @@ func run(ctx context.Context) (err error) {
 		"-overlay",
 		overlayPath,
 		"-run",
-		"^(TestHomeProfileOracle|TestHomeAuthOracle|TestHomeClientsOracle|TestDNSAdminOracle|TestWeb_HandleGetProfile|TestWeb_HandlePutProfile|TestAuthMiddlewareDefault|TestAuthMiddlewareDefault_public|TestAuth_ServeHTTP_logout|TestClientsContainer_HandleAddClient|TestClientsContainer_HandleDelClient|TestClientsContainer_HandleUpdateClient|TestClientsContainer_HandleSearchClient)$",
+		"^(TestHomeProfileOracle|TestHomeAuthOracle|TestHomeClientsOracle|TestDNSAdminOracle|TestHomeFilteringRoutesOracle|TestWeb_HandleGetProfile|TestWeb_HandlePutProfile|TestAuthMiddlewareDefault|TestAuthMiddlewareDefault_public|TestAuth_ServeHTTP_logout|TestClientsContainer_HandleAddClient|TestClientsContainer_HandleDelClient|TestClientsContainer_HandleUpdateClient|TestClientsContainer_HandleSearchClient|TestDNSFilter_handleSettings|TestDNSFilter_handleSafeBrowsingStatus|TestDNSFilter_handleParentalStatus|TestDNSFilter_HandleRewriteSettings)$",
 		"./internal/home",
 		"./internal/dnsforward",
+		"./internal/filtering",
 	)
 	cmd.Dir = root
 	cmd.Stdout = os.Stdout
@@ -80,9 +84,11 @@ func run(ctx context.Context) (err error) {
 		"AGH_HOME_CLIENTS_CASES="+filepath.Join(root, "rust", "oracle", "home", "client_cases.jsonl"),
 		"AGH_DNS_ADMIN_ORACLE=1",
 		"AGH_DNS_ADMIN_CASES="+filepath.Join(root, "rust", "oracle", "home", "dns_admin_cases.jsonl"),
+		"AGH_HOME_FILTERING_ROUTES_ORACLE=1",
+		"AGH_HOME_FILTERING_ROUTES_CASES="+filepath.Join(root, "rust", "oracle", "home", "filtering_routes_cases.jsonl"),
 	)
 	if err = cmd.Run(); err != nil {
-		return fmt.Errorf("run Go home and DNS admin route oracles: %w", err)
+		return fmt.Errorf("run Go home, DNS admin, and filtering route oracles: %w", err)
 	}
 
 	return nil

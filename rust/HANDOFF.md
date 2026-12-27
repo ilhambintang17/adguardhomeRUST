@@ -122,3 +122,9 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
   middleware and do not cover direct handler branches.
 - Next: coordinator reviews this Go-only checkpoint and schedules the next
   Scope 12 route group; no `agh-home` Rust implementation exists yet.
+- Interrupted WIP saved 2026-12-27: `profile_oracle.go` now registers a
+  filtering overlay and selects Safe Browsing, Parental, and rewrite handler
+  tests. `filtering_routes_cases.jsonl` contains 28 request-sequence cases.
+  This WIP was not run or reviewed before stop; do not treat it as PASS. The
+  overlay source and case consumer still need inspection, the case count and
+  IDs need exact-once assertions, then run the Go oracle with a fresh cache.
