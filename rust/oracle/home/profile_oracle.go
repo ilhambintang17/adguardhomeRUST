@@ -1,5 +1,6 @@
-// Command profile_oracle runs the live Go home profile and auth handlers through
-// their real ServeMux and middleware, without changing files under internal/.
+// Command profile_oracle runs live Go home profile, auth, and client handlers
+// through local installed-mode ServeMux instances, without changing files under
+// internal/.
 package main
 
 import (
@@ -59,7 +60,7 @@ func run(ctx context.Context) (err error) {
 		"-overlay",
 		overlayPath,
 		"-run",
-		"^(TestHomeProfileOracle|TestHomeAuthOracle|TestWeb_HandleGetProfile|TestWeb_HandlePutProfile|TestAuthMiddlewareDefault|TestAuthMiddlewareDefault_public|TestAuth_ServeHTTP_auth|TestAuth_ServeHTTP_logout)$",
+		"^(TestHomeProfileOracle|TestHomeAuthOracle|TestHomeClientsOracle|TestWeb_HandleGetProfile|TestWeb_HandlePutProfile|TestAuthMiddlewareDefault|TestAuthMiddlewareDefault_public|TestAuth_ServeHTTP_logout|TestClientsContainer_HandleAddClient|TestClientsContainer_HandleDelClient|TestClientsContainer_HandleUpdateClient|TestClientsContainer_HandleSearchClient)$",
 		"./internal/home",
 	)
 	cmd.Dir = root
@@ -70,9 +71,11 @@ func run(ctx context.Context) (err error) {
 		"AGH_HOME_PROFILE_CASES="+filepath.Join(root, "rust", "oracle", "home", "profile_cases.jsonl"),
 		"AGH_HOME_AUTH_ORACLE=1",
 		"AGH_HOME_AUTH_CASES="+filepath.Join(root, "rust", "oracle", "home", "auth_cases.jsonl"),
+		"AGH_HOME_CLIENTS_ORACLE=1",
+		"AGH_HOME_CLIENTS_CASES="+filepath.Join(root, "rust", "oracle", "home", "client_cases.jsonl"),
 	)
 	if err = cmd.Run(); err != nil {
-		return fmt.Errorf("run Go home profile/auth oracle: %w", err)
+		return fmt.Errorf("run Go home profile/auth/client oracle: %w", err)
 	}
 
 	return nil

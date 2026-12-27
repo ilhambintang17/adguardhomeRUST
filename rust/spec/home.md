@@ -1,8 +1,8 @@
 # Scope 12: Home dan HTTP API
 
-Status: persiapan kontrak berdasarkan kode Go dan tes yang ada. Belum ada crate
-`agh-home` atau oracle route-level di worktree ini. Dokumen ini tidak menyatakan
-paritas Rust.
+Status: persiapan kontrak dan oracle Go route-level untuk profile, auth/sesi,
+dan client. Belum ada crate `agh-home` atau pembandingan rute Rust. Dokumen ini
+tidak menyatakan paritas Rust.
 
 ## Susunan aplikasi dan mode rute
 
@@ -21,7 +21,10 @@ auth, atau perilaku first-run aplikasi.
 - Setelah install: halaman frontend dan control handlers didaftarkan. Modul
   runtime mendaftarkan endpoint mereka melalui registrar yang sama.
 
-Route masuk melalui `webMw` serta wrapper registrar. Urutan dan hasil
+Route masuk melalui `webMw` serta wrapper registrar. Oracle `profile`, `auth`,
+dan `client` saat ini membangun mux installed-mode lokal dengan registrar,
+middleware, dan handler Go yang sebenarnya; oracle itu belum melewati mux
+aplikasi bersama dari `home.run`. Urutan dan hasil
 `preInstallHandler`, `postInstallHandler`, autentikasi, pemeriksaan metode,
 Content-Type, dan gzip adalah kontrak API. Route module yang diuji langsung
 belum membuktikan hasil setelah wrapper dan mux aplikasi dipasang.
@@ -72,6 +75,18 @@ bahwa handler control tersedia saat first run: route table
 **Clients (`internal/home/clientshttp.go`):** `GET /control/clients`, `POST
 /control/clients/add`, `POST /control/clients/delete`, `POST
 /control/clients/update`, `POST /control/clients/search`.
+
+`rust/oracle/home/client_cases.jsonl` contains 18 request-only inputs mapped to
+the existing `TestClientsContainer_HandleAddClient`,
+`TestClientsContainer_HandleDelClient`,
+`TestClientsContainer_HandleUpdateClient`, and
+`TestClientsContainer_HandleSearchClient` subtests. The Go overlay sends them
+through a local installed-mode mux and captures live responses, config-modifier
+calls, persistent-client counts, and a test-owned config snapshot. It does not
+exercise the shared application mux. There is no direct Go test for
+`GET /control/clients`; that handler calls `Storage.UpdateDHCP`, so the oracle
+does not invoke it. Its client storage uses `client.EmptyDHCP`, nil hosts/ARP
+sources, and is never started.
 
 **Filtering (`internal/filtering/http.go`):**
 

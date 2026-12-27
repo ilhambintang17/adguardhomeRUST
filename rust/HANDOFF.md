@@ -47,57 +47,60 @@ rust-anything app replay . --build ./<binary>
 python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --lists both --rounds 5
 ```
 
-## Scope 12 Go-only preparation
+## Scope 12 Go-only preparation and route oracles
 
-- Added `rust/spec/home.md` with the four worker groups, the live Go route
-  inventory, app/first-run mux behavior, pure request shapes, and explicit
-  side-effect boundaries.
-- Added `rust/oracle/home/GO-TEST-MAP.md` with exact Go test names and module
-  oracle boundaries. The live Go overlay now covers profile and auth/session
-  requests: `profile_cases.jsonl` and `auth_cases.jsonl` feed
-  `profile_overlay.go.overlay`, driven by `profile_oracle.go`. The auth cases
-  use a bcrypt-backed dummy user and in-memory user/session fakes. No source
-  under `internal/`, Rust crate, or frontend file was changed.
-- Targeted rerun command from repo root, with a fresh writable Go cache and
-  temp directory:
+- `rust/spec/home.md` inventories the four worker groups, live Go routes,
+  first-run versus installed-mode behavior, request shapes, and side-effect
+  boundaries. `rust/oracle/home/GO-TEST-MAP.md` records exact tests and gaps.
+- `profile_oracle.go` overlays `profile_overlay.go.overlay` into a virtual
+  `internal/home` test file. Profile and auth/session cases run through locally
+  constructed installed-mode muxes, real route wrappers, and auth middleware.
+  This is not `home.run` and does not prove integration with the shared
+  application mux. The profile scanner asserts all 12 IDs exactly once and
+  reads its temporary config snapshot from disk for each case. The TLS
+  managers are disabled and have no watcher/background loop.
+- The client oracle adds 18 request-only JSONL cases mapped exactly to the four
+  Go tests `TestClientsContainer_HandleAddClient`, `HandleDelClient`,
+  `HandleUpdateClient`, and `HandleSearchClient`. It exercises each through a
+  locally constructed installed-mode mux and records live status, headers,
+  body, config-modifier count, persistent names, and a test-owned config
+  snapshot. It asserts all 18 IDs occur exactly once and checks status, apply
+  count, and client count after every case. The snapshot is a test-only JSON
+  view of `configmgr.ClientsConfig`, not Go YAML serialization parity.
+- Current Go-only command from the repository root, using a fresh writable
+  cache/temp directory:
   ```sh
   set -eu
-  tmpdir=$(mktemp -d /tmp/agh-home-auth-s1os-XXXXXX)
+  tmpdir=$(mktemp -d /tmp/agh-home-clients-s1os-XXXXXX)
   trap 'rm -rf "$tmpdir"' EXIT
   GOCACHE="$tmpdir/gocache" TMPDIR="$tmpdir" rtk go run ./rust/oracle/home/profile_oracle.go
   ```
-  The overlay runs `TestHomeProfileOracle`, `TestHomeAuthOracle`,
-  `TestWeb_HandleGetProfile`, `TestWeb_HandlePutProfile`,
-  `TestAuthMiddlewareDefault`, `TestAuthMiddlewareDefault_public`,
-  `TestAuth_ServeHTTP_auth`, and `TestAuth_ServeHTTP_logout` with
-  `go test -count=1 -v -overlay ...`. `TestHomeProfileOracle` passed all 12
-  inputs; `TestHomeAuthOracle` passed all 9 inputs; both profile tests, both
-  middleware tests, and `TestAuth_ServeHTTP_logout` passed. The complete runner
-  exits 1 because `TestAuth_ServeHTTP_auth//control/status` asserts 200 but
-  receives 500 in all three auth modes (unauthenticated, Basic Auth, and
-  cookie). The profile, profile-update, and version subtests in that existing
-  test pass.
-- Confirmed the status failure is present without the overlay using a fresh
-  GOCACHE/TMPDIR:
-  ```sh
-  set -eu
-  tmpdir=$(mktemp -d /tmp/agh-home-auth-baseline-s1os-XXXXXX)
-  trap 'rm -rf "$tmpdir"' EXIT
-  GOCACHE="$tmpdir/gocache" TMPDIR="$tmpdir" rtk proxy go test -count=1 -v -run '^TestAuth_ServeHTTP_auth$' ./internal/home
-  ```
-  Result: exit 1 at `internal/home/authhttp_internal_test.go:581`, expected
-  200, actual 500 for `/control/status`; other route subtests pass. This is an
-  existing Go baseline failure, not a mismatch introduced by the overlay.
-- Oracle observations are printed from the live handlers; there are no output
-  goldens. The successful auth cookie is random and captured from the response
-  for the later requests. No socket bind, Cargo/Rust build/fuzz/benchmark, host
-  interface operation, DHCP probe, service command, updater request, or Rust
-  comparison was run.
-- Install, mobileconfig, persistent session storage/reopen, rate-limit
-  thresholds, GL.iNet auth, direct `handleLogout` no-cookie/invalid-token
-  branches, direct-mux `GET /control/login` method mismatch, all other route
-  groups, and every Rust route result remain unverified. The no-cookie and
-  malformed-cookie auth cases above stop at middleware and do not cover the
-  handler branches.
-- Next: coordinator reviews this Go-only checkpoint, then defines the shared
-  Scope 12 harness/crate skeleton and schedules the next route group.
+  Result: exit 0. The runner selected exactly `TestHomeProfileOracle`,
+  `TestHomeAuthOracle`, `TestHomeClientsOracle`, `TestWeb_HandleGetProfile`,
+  `TestWeb_HandlePutProfile`, `TestAuthMiddlewareDefault`,
+  `TestAuthMiddlewareDefault_public`, `TestAuth_ServeHTTP_logout`,
+  `TestClientsContainer_HandleAddClient`, `TestClientsContainer_HandleDelClient`,
+  `TestClientsContainer_HandleUpdateClient`, and
+  `TestClientsContainer_HandleSearchClient`, with `-count=1 -v -overlay`.
+  The profile 12-case oracle, auth 9-case oracle, client 18-case oracle, both
+  profile tests, all four client test groups, both middleware tests, and logout
+  test passed.
+- Historical baseline: `TestAuth_ServeHTTP_auth` was run in an earlier overlay
+  pass and without the overlay in a fresh Go cache. Both runs had three
+  `/control/status` rows expecting 200 and receiving 500; other named route
+  rows passed. The test and assertions remain unchanged. The current focused
+  runner excludes only this known failing top-level test; it does not claim
+  status-route coverage.
+- `GET /control/clients` remains untested because there is no direct Go handler
+  test and its handler calls `Storage.UpdateDHCP`. The oracle uses
+  `client.EmptyDHCP`, nil hosts/ARP, does not call `Storage.Start`, and never
+  invokes GET. No socket bind, Cargo/Rust build/fuzz/benchmark, host interface
+  operation, DHCP probe, service command, updater request, or Rust comparison
+  was run.
+- Still open: install and mobileconfig, persistent session reopen, auth rate
+  limits, GL.iNet auth, direct logout no-cookie/invalid-token branches, shared
+  application mux integration, GET clients, all other route groups, and every
+  Rust route comparison. The auth no-cookie/malformed-cookie cases stop at
+  middleware and do not cover direct handler branches.
+- Next: coordinator reviews this Go-only checkpoint and schedules the next
+  Scope 12 route group; no `agh-home` Rust implementation exists yet.

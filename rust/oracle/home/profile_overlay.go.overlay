@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,9 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/aghtest"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghuser"
+	"github.com/AdguardTeam/AdGuardHome/internal/client"
+	"github.com/AdguardTeam/AdGuardHome/internal/configmgr"
+	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
 	"github.com/AdguardTeam/golibs/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -72,8 +76,12 @@ func TestHomeProfileOracle(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, casesFile.Close()) })
 
 	statePath := filepath.Join(t.TempDir(), "profile-config.json")
+	initialConfig, err := json.Marshal(homeProfileOracleState{Language: config.Language, Theme: config.Theme})
+	require.NoError(t, err)
+	initialConfig = append(initialConfig, '\n')
+	require.NoError(t, os.WriteFile(statePath, initialConfig, 0o600))
+
 	applyCalls := 0
-	var recordedConfig string
 	var modifierErr error
 	configModifier := &aghtest.ConfigModifier{
 		OnApply: func(_ context.Context) {
@@ -86,9 +94,6 @@ func TestHomeProfileOracle(t *testing.T) {
 			}
 			data = append(data, '\n')
 			modifierErr = os.WriteFile(statePath, data, 0o600)
-			if modifierErr == nil {
-				recordedConfig = string(data)
-			}
 		},
 	}
 
@@ -131,10 +136,14 @@ func TestHomeProfileOracle(t *testing.T) {
 
 	scanner := bufio.NewScanner(casesFile)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
+	seenIDs := make(map[string]struct{}, len(wantStatus))
 	for scanner.Scan() {
 		var oracleCase homeProfileOracleCase
 		require.NoError(t, json.Unmarshal(scanner.Bytes(), &oracleCase))
 		require.NotEmpty(t, oracleCase.ID)
+		_, duplicate := seenIDs[oracleCase.ID]
+		require.Falsef(t, duplicate, "duplicate profile oracle case %q", oracleCase.ID)
+		seenIDs[oracleCase.ID] = struct{}{}
 
 		handler := userlessHandler
 		if oracleCase.Auth == "protected" {
@@ -171,28 +180,33 @@ func TestHomeProfileOracle(t *testing.T) {
 		} else {
 			require.Equalf(t, before, after, "unexpected config change for case %q", oracleCase.ID)
 		}
+		recordedConfig, readErr := os.ReadFile(statePath)
+		require.NoError(t, readErr)
 
 		observation := homeProfileOracleObservation{
-			ID:           oracleCase.ID,
-			Auth:         oracleCase.Auth,
-			Method:       oracleCase.Method,
-			Path:         oracleCase.Path,
-			RequestBody:  oracleCase.Body,
-			Status:       w.Code,
-			Headers:      w.Header().Clone(),
-			ResponseBody: w.Body.String(),
-			ConfigBefore: before,
-			ConfigAfter:  after,
-			ApplyCalls:   applyCalls,
-		}
-		if recordedConfig != "" {
-			observation.RecordedConfig = recordedConfig
+			ID:             oracleCase.ID,
+			Auth:           oracleCase.Auth,
+			Method:         oracleCase.Method,
+			Path:           oracleCase.Path,
+			RequestBody:    oracleCase.Body,
+			Status:         w.Code,
+			Headers:        w.Header().Clone(),
+			ResponseBody:   w.Body.String(),
+			ConfigBefore:   before,
+			ConfigAfter:    after,
+			ApplyCalls:     applyCalls,
+			RecordedConfig: string(recordedConfig),
 		}
 		line, marshalErr := json.Marshal(observation)
 		require.NoError(t, marshalErr)
 		fmt.Printf("AGH_HOME_PROFILE_ORACLE\t%s\n", line)
 	}
 	require.NoError(t, scanner.Err())
+	require.Equal(t, len(wantStatus), len(seenIDs))
+	for id := range wantStatus {
+		_, ok := seenIDs[id]
+		require.Truef(t, ok, "missing profile oracle case %q", id)
+	}
 }
 
 type homeAuthOracleCase struct {
@@ -408,6 +422,8 @@ func newHomeAuthOracleHandler(
 		Logger: testLogger,
 	})
 	require.NoError(t, err)
+	// This disabled manager has no watcher or background event loop to clean up.
+	require.False(t, tlsManager.ExtendedTLSConfig().Enabled)
 	web := newTestWeb(t, &webConfig{
 		auth:       auth,
 		baseLogger: testLogger,
@@ -442,6 +458,8 @@ func newHomeProfileOracleHandler(
 
 	tlsManager, err := aghtls.NewDefaultManager(ctx, &aghtls.DefaultManagerConfig{Logger: testLogger})
 	require.NoError(t, err)
+	// This disabled manager has no watcher or background event loop to clean up.
+	require.False(t, tlsManager.ExtendedTLSConfig().Enabled)
 
 	mw := &webMw{}
 	mux := http.NewServeMux()
@@ -457,4 +475,269 @@ func newHomeProfileOracleHandler(
 	mw.set(web)
 
 	return auth.middleware().Wrap(mux)
+}
+
+type homeClientsOracleCase struct {
+	ID          string `json:"id"`
+	GoCase      string `json:"go_case"`
+	Group       string `json:"group"`
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	ContentType string `json:"content_type"`
+	Body        string `json:"body"`
+}
+
+type homeClientsOracleObservation struct {
+	ID              string      `json:"id"`
+	GoCase          string      `json:"go_case"`
+	Method          string      `json:"method"`
+	Path            string      `json:"path"`
+	RequestBody     string      `json:"request_body"`
+	Status          int         `json:"status"`
+	Headers         http.Header `json:"headers"`
+	ResponseBody    string      `json:"response_body"`
+	ApplyCalls      int         `json:"apply_calls"`
+	PersistentNames []string    `json:"persistent_names"`
+	ConfigBefore    string      `json:"config_before"`
+	ConfigAfter     string      `json:"config_after"`
+}
+
+type homeClientsOracleExpected struct {
+	goCase          string
+	group           string
+	path            string
+	status          int
+	applyCalls      int
+	persistentCount int
+}
+
+type homeClientsOracleFixture struct {
+	clients    *clientsContainer
+	handler    http.Handler
+	config     *configmgr.ClientsConfig
+	configPath string
+	applyCalls int
+}
+
+func TestHomeClientsOracle(t *testing.T) {
+	if os.Getenv("AGH_HOME_CLIENTS_ORACLE") != "1" {
+		t.Skip("run through rust/oracle/home/profile_oracle.go")
+	}
+
+	storeGlobals(t)
+	t.Setenv("ADGUARD_HOME_DEFAULT_WEB_PORT", "18080")
+	config.Clients.Sources = &configmgr.ClientSourcesConfig{}
+
+	casesPath := os.Getenv("AGH_HOME_CLIENTS_CASES")
+	require.NotEmpty(t, casesPath)
+	casesFile, err := os.Open(casesPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, casesFile.Close()) })
+
+	want := map[string]homeClientsOracleExpected{
+		"add_one":                    {"TestClientsContainer_HandleAddClient/add_one", "add", "/control/clients/add", http.StatusOK, 1, 1},
+		"add_two":                    {"TestClientsContainer_HandleAddClient/add_two", "add", "/control/clients/add", http.StatusOK, 2, 2},
+		"add_duplicate_client":       {"TestClientsContainer_HandleAddClient/duplicate_client", "add", "/control/clients/add", http.StatusBadRequest, 2, 2},
+		"add_empty_client_id":        {"TestClientsContainer_HandleAddClient/empty_client_id", "add", "/control/clients/add", http.StatusBadRequest, 2, 2},
+		"delete_remove_one":          {"TestClientsContainer_HandleDelClient/remove_one", "delete", "/control/clients/delete", http.StatusOK, 1, 1},
+		"delete_duplicate_client":    {"TestClientsContainer_HandleDelClient/duplicate_client", "delete", "/control/clients/delete", http.StatusBadRequest, 1, 1},
+		"delete_empty_client_name":   {"TestClientsContainer_HandleDelClient/empty_client_name", "delete", "/control/clients/delete", http.StatusBadRequest, 1, 1},
+		"delete_remove_two":          {"TestClientsContainer_HandleDelClient/remove_two", "delete", "/control/clients/delete", http.StatusOK, 2, 0},
+		"update_one":                 {"TestClientsContainer_HandleUpdateClient/update_one", "update", "/control/clients/update", http.StatusOK, 1, 1},
+		"update_empty_name":          {"TestClientsContainer_HandleUpdateClient/empty_name", "update", "/control/clients/update", http.StatusBadRequest, 1, 1},
+		"update_client_not_found":    {"TestClientsContainer_HandleUpdateClient/client_not_found", "update", "/control/clients/update", http.StatusBadRequest, 1, 1},
+		"update_empty_client_id":     {"TestClientsContainer_HandleUpdateClient/empty_client_id", "update", "/control/clients/update", http.StatusBadRequest, 1, 1},
+		"update_no_ids":              {"TestClientsContainer_HandleUpdateClient/no_ids", "update", "/control/clients/update", http.StatusBadRequest, 1, 1},
+		"search_single":              {"TestClientsContainer_HandleSearchClient/single", "search", "/control/clients/search", http.StatusOK, 0, 2},
+		"search_multiple":            {"TestClientsContainer_HandleSearchClient/multiple", "search", "/control/clients/search", http.StatusOK, 0, 2},
+		"search_runtime":             {"TestClientsContainer_HandleSearchClient/runtime", "search", "/control/clients/search", http.StatusOK, 0, 2},
+		"search_blocked_access":      {"TestClientsContainer_HandleSearchClient/blocked_access", "search", "/control/clients/search", http.StatusOK, 0, 2},
+		"search_non_existing_client": {"TestClientsContainer_HandleSearchClient/non_existing_client", "search", "/control/clients/search", http.StatusOK, 0, 2},
+	}
+
+	scanner := bufio.NewScanner(casesFile)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	seenIDs := make(map[string]struct{}, len(want))
+	var fixture *homeClientsOracleFixture
+	currentGroup := ""
+	for scanner.Scan() {
+		var oracleCase homeClientsOracleCase
+		require.NoError(t, json.Unmarshal(scanner.Bytes(), &oracleCase))
+		require.NotEmpty(t, oracleCase.ID)
+		_, duplicate := seenIDs[oracleCase.ID]
+		require.Falsef(t, duplicate, "duplicate clients oracle case %q", oracleCase.ID)
+		seenIDs[oracleCase.ID] = struct{}{}
+
+		wantCase, ok := want[oracleCase.ID]
+		require.Truef(t, ok, "missing Go test mapping for client case %q", oracleCase.ID)
+		require.Equal(t, wantCase.goCase, oracleCase.GoCase)
+		require.Equal(t, wantCase.group, oracleCase.Group)
+		require.Equal(t, http.MethodPost, oracleCase.Method)
+		require.Equal(t, wantCase.path, oracleCase.Path)
+		require.Equal(t, "application/json", oracleCase.ContentType)
+		if fixture == nil || currentGroup != oracleCase.Group {
+			fixture = newHomeClientsOracleFixture(t, oracleCase.Group)
+			currentGroup = oracleCase.Group
+		}
+
+		configBefore, readErr := os.ReadFile(fixture.configPath)
+		require.NoError(t, readErr)
+		req := httptest.NewRequest(oracleCase.Method, oracleCase.Path, strings.NewReader(oracleCase.Body))
+		req.Header.Set("Content-Type", oracleCase.ContentType)
+		w := httptest.NewRecorder()
+		fixture.handler.ServeHTTP(w, req)
+
+		require.Equalf(t, wantCase.status, w.Code, "case %q", oracleCase.ID)
+		require.Equalf(t, wantCase.applyCalls, fixture.applyCalls, "config modifier calls after %q", oracleCase.ID)
+		persistentNames := fixture.persistentNames(t)
+		require.Lenf(t, persistentNames, wantCase.persistentCount, "persistent clients after %q", oracleCase.ID)
+		configAfter, readErr := os.ReadFile(fixture.configPath)
+		require.NoError(t, readErr)
+
+		observation := homeClientsOracleObservation{
+			ID:              oracleCase.ID,
+			GoCase:          oracleCase.GoCase,
+			Method:          oracleCase.Method,
+			Path:            oracleCase.Path,
+			RequestBody:     oracleCase.Body,
+			Status:          w.Code,
+			Headers:         w.Header().Clone(),
+			ResponseBody:    w.Body.String(),
+			ApplyCalls:      fixture.applyCalls,
+			PersistentNames: persistentNames,
+			ConfigBefore:    string(configBefore),
+			ConfigAfter:     string(configAfter),
+		}
+		line, marshalErr := json.Marshal(observation)
+		require.NoError(t, marshalErr)
+		fmt.Printf("AGH_HOME_CLIENTS_ORACLE\t%s\n", line)
+	}
+	require.NoError(t, scanner.Err())
+	require.Equal(t, len(want), len(seenIDs))
+	for id := range want {
+		_, ok := seenIDs[id]
+		require.Truef(t, ok, "missing clients oracle case %q", id)
+	}
+}
+
+func newHomeClientsOracleFixture(t *testing.T, group string) (fixture *homeClientsOracleFixture) {
+	t.Helper()
+
+	tempDir := t.TempDir()
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+	auth, err := newAuth(ctx, &authConfig{
+		baseLogger:     testLogger,
+		rateLimiter:    emptyRateLimiter{},
+		trustedProxies: testTrustedProxies,
+		dbFilename:     filepath.Join(tempDir, "sessions.db"),
+		sessionTTL:     time.Minute,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { auth.close(testutil.ContextWithTimeout(t, testTimeout)) })
+
+	tlsManager, err := aghtls.NewDefaultManager(ctx, &aghtls.DefaultManagerConfig{Logger: testLogger})
+	require.NoError(t, err)
+	// This disabled manager has no watcher or background event loop to clean up.
+	require.False(t, tlsManager.ExtendedTLSConfig().Enabled)
+
+	mux := http.NewServeMux()
+	mw := &webMw{}
+	httpReg := aghhttp.NewDefaultRegistrar(mux, mw.wrap)
+	web := newTestWeb(t, &webConfig{
+		auth:       auth,
+		baseLogger: testLogger,
+		httpReg:    httpReg,
+		mux:        mux,
+		tlsManager: tlsManager,
+	})
+	mw.set(web)
+
+	fixture = &homeClientsOracleFixture{
+		config:     &configmgr.ClientsConfig{Sources: &configmgr.ClientSourcesConfig{}},
+		configPath: filepath.Join(tempDir, "clients-config.json"),
+	}
+	modifier := &aghtest.ConfigModifier{OnApply: func(_ context.Context) {
+		fixture.applyCalls++
+		fixture.writeSnapshot(t)
+	}}
+	fixture.clients = &clientsContainer{}
+	config.Clients.Sources = &configmgr.ClientSourcesConfig{}
+	err = fixture.clients.Init(
+		ctx,
+		testLogger,
+		fixture.config,
+		client.EmptyDHCP{},
+		nil,
+		nil,
+		&configmgr.FilteringConfig{},
+		newSignalHandler(testLogger, nil, nil),
+		modifier,
+		httpReg,
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, fixture.clients.storage.Shutdown(testutil.ContextWithTimeout(t, testTimeout)))
+	})
+	fixture.clients.clientChecker = &testBlockedClientChecker{
+		onIsBlockedClient: func(_ netip.Addr, _ string) (blocked bool, rule string) {
+			return false, ""
+		},
+	}
+	fixture.clients.registerWebHandlers()
+	fixture.handler = auth.middleware().Wrap(mux)
+
+	switch group {
+	case "add":
+	case "delete":
+		fixture.addSeedClient(t, "client1", testClientIP1)
+		fixture.addSeedClient(t, "client2", testClientIP2)
+	case "update":
+		fixture.addSeedClient(t, "client1", testClientIP1)
+	case "search":
+		fixture.addSeedClient(t, "client1", testClientIP1)
+		fixture.addSeedClient(t, "client2", testClientIP2)
+		fixture.clients.clientChecker = &testBlockedClientChecker{
+			onIsBlockedClient: func(ip netip.Addr, _ string) (blocked bool, rule string) {
+				if ip == netip.MustParseAddr("4.4.4.4") {
+					return true, "disallowed_rule"
+				}
+
+				return false, ""
+			},
+		}
+		fixture.clients.UpdateAddress(ctx, netip.MustParseAddr("3.3.3.3"), "runtime_client1", nil)
+	default:
+		require.FailNowf(t, "unknown clients oracle group", "%q", group)
+	}
+
+	fixture.writeSnapshot(t)
+
+	return fixture
+}
+
+func (fixture *homeClientsOracleFixture) addSeedClient(t *testing.T, name, ip string) {
+	t.Helper()
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+	c := newPersistentClientWithIDs(t, name, []string{ip})
+	c.SafeSearchConf = &filtering.SafeSearchConfig{}
+	require.NoError(t, fixture.clients.storage.Add(ctx, c))
+}
+
+func (fixture *homeClientsOracleFixture) writeSnapshot(t *testing.T) {
+	t.Helper()
+	fixture.clients.WriteDiskConfig(fixture.config)
+	data, err := json.Marshal(fixture.config)
+	require.NoError(t, err)
+	data = append(data, '\n')
+	require.NoError(t, os.WriteFile(fixture.configPath, data, 0o600))
+}
+
+func (fixture *homeClientsOracleFixture) persistentNames(t *testing.T) (names []string) {
+	t.Helper()
+	fixture.clients.storage.RangeByName(func(c *client.Persistent) (cont bool) {
+		names = append(names, c.Name)
+		return true
+	})
+
+	return names
 }
