@@ -4,6 +4,7 @@
 
 Scope 6 is in progress. The crate implements `leases.json`, DHCPv4 config
 validation, and pure DHCPv4 packet handling for DISCOVER, REQUEST, DECLINE, and
+RELEASE, plus an initial DHCPv6 packet handler for SOLICIT, REQUEST, and
 RELEASE. It is not yet a complete DHCP server and does not satisfy the scope or
 project completion criteria.
 
@@ -25,6 +26,16 @@ project completion criteria.
   reallocation after decline, and exact MAC/IP matching before a release can
   clear lease state. Static DHCPREQUEST replies encode the Go FQDN option flags
   and response codes.
+- DHCPv4 replies include requested implicit defaults and configured options
+  (override, delete, hex, IP, text, and composite Go-style duration values).
+  DNS option 6 uses the configured server address. The full option parser and
+  complete implicit option table remain partial.
+- Initial DHCPv6 packet handling supports SOLICIT/ADVERTISE, matching REQUEST
+  and IA validation, DNS option requests, RELEASE replies, DUID-LLT/LL MAC
+  extraction, and Go's default IAID when SOLICIT has no IA_NA. The DHCPv6
+  protocol state machine and config/route integration remain partial.
+- DHCPv4 replies clear unused BOOTP fields like Go, and short datagrams return
+  parse errors like the Go parser.
 - Cross-read tests compare Rust loading and storing against the Go
   `legacy_db` oracle; configuration tests compare directly with the Go
   `validate_legacy_v4` oracle; DHCPv4 packet regressions compare complete UDP
@@ -32,10 +43,13 @@ project completion criteria.
 
 ## Verification
 
-- `cargo fmt --manifest-path rust/Cargo.toml --all` — pass.
+- `sh rust/tools/slot.sh cargo fmt --manifest-path rust/Cargo.toml --all` — pass
+  before the latest BOOTP/short-packet/default-IAID regressions; rerun pending.
 - `sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-dhcp`
-  — pass, 13 tests (2 unit + 11 integration); live Go oracle ran for storage,
-  config, and DHCPv4 packet cases.
+  — PASS, 2 unit + 21 integration tests before the latest BOOTP, short-packet,
+  missing-IAID, and fuzz regressions. The newer targeted Go-wire regressions
+  for BOOTP fields, short packets, and missing-IAID each pass individually;
+  rerun the complete crate suite after the fuzz fixes.
 - `sh rust/tools/slot.sh cargo clippy --manifest-path rust/Cargo.toml -p agh-dhcp --all-targets -- -D warnings`
   — pass.
 - `go test ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc` — pass,
@@ -53,26 +67,59 @@ project completion criteria.
 - `sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-dhcp
   legacy_v4_static_request_fqdn_matches_go_wire -- --exact` — pass after the
   Go differential regression exposed incorrect FQDN flags/response codes.
+- `legacy_v4_unknown_decline_has_no_message_type_like_go` and
+  `legacy_v4_unknown_release_acks_like_go` — pass; complete DHCPv4 UDP payloads
+  compared against live Go.
+- `legacy_v4_parameter_request_list_matches_go_wire` and
+  `legacy_v4_explicit_options_match_go_wire` — pass; complete DHCPv4 UDP
+  payloads compared against live Go.
+- `legacy_v4_composite_duration_option_matches_go_wire` — pass in the last
+  complete crate run; `2h5s` is compared as a complete DHCPv4 UDP payload.
+- `legacy_v4_reply_clears_unused_bootp_fields_like_go` and
+  `legacy_v4_short_packet_is_parse_error_like_go` passed before the latest
+  `siaddr` extension. The header test now also pins Go's zeroed `siaddr`; rerun
+  after that unverified source change.
+- `legacy_v6_solicit_reply_matches_go_wire`,
+  `legacy_v6_request_with_dns_matches_go_wire`,
+  `legacy_v6_release_reply_matches_go_wire`, and
+  `legacy_v6_request_with_mismatched_ia_is_ignored_like_go` — pass; complete
+  DHCPv6 payloads compared against live Go.
+- `legacy_v6_solicit_with_valid_duid_llt_matches_go_wire` — pass in the last
+  complete crate run. `legacy_v6_solicit_without_ia_uses_go_default_iaid` —
+  targeted pass after matching Go's `ADGH` fallback.
+- The latest differential fuzz smoke (`AGH_FUZZ_SECS=3`, seed
+  `2026122701`) found a DHCPv4 response mismatch at case 30: Go clears
+  `siaddr` (BOOTP bytes 20..24), while Rust preserved it. A fixed Go-wire
+  regression and the zeroing change are now in the worktree, but neither has
+  been rerun yet because A1 currently owns the solo Cargo slot.
+- Earlier smoke findings already fixed: implicit DNS option 6; clearing
+  `secs`, unused `chaddr`, `sname`, and `file`; short DHCPv4 datagrams as Go
+  parse errors; and DHCPv6's `ADGH` default IAID.
 - `sh rust/tools/slot.sh cargo clippy --manifest-path rust/Cargo.toml -p agh-dhcp
-  --all-targets -- -D warnings` — pass after the latest changes.
-- `sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-dhcp
-  legacy_v4_full_pool_nak_matches_go_wire` — pass.
+  --all-targets -- -D warnings` — pass before the latest source changes; rerun
+  after the final fuzz-discovered fixes.
 
 ## Remaining work
 
 - Match Go JSON decoding failures for malformed database envelope and invalid
   IP fields; cover atomic file replacement and file permissions with tests.
-- Finish DHCPv4 option behavior, destination selection, raw Ethernet responses,
-  static lease HTTP routes, DHCPv6 handlers/config, and lookup/update
-  notifications.
+- Finish the DHCPv4 option parser and implicit option table, destination
+  selection, raw Ethernet responses, static lease HTTP routes, DHCPv6 protocol
+  coverage/config, and lookup/update notifications.
 - Port the Go test inventory and close every `Partial` entry in
   `rust/oracle/dhcp/GO-TEST-MAP.md` or record an evidence-backed exception.
 - Add the Rust side of frame and HTTP oracle comparisons; run differential
-  fuzzing for 600 seconds after handler changes.
+  fuzzing for 600 seconds after handler changes. The current Rust packet fuzz
+  test is `tests/database.rs::differential_legacy_packet_parsers_match_go`;
+  only 2- and 3-second smoke runs have been attempted. The latest one found
+  the `siaddr` mismatch above; run smoke and then 600 seconds after the fix is
+  verified.
 - Run DHCPv4 and DHCPv6 in an isolated namespace/veth, then capture evidence.
 - Namespace setup is currently blocked: `rootlesskit unshare -nm true` returns
   `[rootlesskit:parent] error: failed to start the child: fork/exec /proc/self/exe: operation not permitted`.
-- 600-second DHCP parser fuzz, workspace tests, and AArch64 check remain
+- Native namespace setup is also blocked: `unshare -Urnm true` returns
+  `unshare failed: Operation not permitted`.
+- 600-second DHCP differential fuzz, workspace tests, and AArch64 check remain
   pending.
 - Run fmt, clippy, crate and workspace tests, AArch64 check, and the remaining
   scope 6 integration gates before marking the crate complete.

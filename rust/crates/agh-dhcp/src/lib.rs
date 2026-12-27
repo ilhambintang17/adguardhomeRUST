@@ -4,6 +4,7 @@ mod config;
 mod database;
 mod lease_table;
 mod legacy_v4;
+mod legacy_v6;
 
 use std::fmt;
 use std::io;
@@ -14,6 +15,7 @@ use agh_json::Time;
 pub use config::{V4ServerConf, validate_legacy_v4};
 pub use database::LeaseDb;
 pub use legacy_v4::{LegacyV4Config, LegacyV4Server};
+pub use legacy_v6::{LegacyV6Config, LegacyV6Server};
 
 /// A lease persisted by AdGuard Home's legacy DHCP server.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,10 +1,14 @@
 use std::io::{BufRead as _, BufReader, BufWriter, Write as _};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
-use agh_dhcp::{Lease, LeaseDb, LegacyV4Config, LegacyV4Server, V4ServerConf, validate_legacy_v4};
+use agh_dhcp::{
+    Lease, LeaseDb, LegacyV4Config, LegacyV4Server, LegacyV6Config, LegacyV6Server, V4ServerConf,
+    validate_legacy_v4,
+};
 use agh_json::Time;
 use serde_json::{Value, json};
 
@@ -246,6 +250,7 @@ fn legacy_v4_discover_reply_matches_go_wire() -> Result<(), Box<dyn std::error::
         range_end: Ipv4Addr::new(192, 0, 2, 200),
         server_ip: Ipv4Addr::new(192, 0, 2, 2),
         lease_duration_seconds: 86_400,
+        options: Vec::new(),
     };
     let mut server = LegacyV4Server::new(config, Vec::new())?;
     let got = server
@@ -290,6 +295,7 @@ fn legacy_v4_selecting_request_reply_matches_go_wire() -> Result<(), Box<dyn std
         range_end: Ipv4Addr::new(192, 0, 2, 200),
         server_ip: Ipv4Addr::new(192, 0, 2, 2),
         lease_duration_seconds: 86_400,
+        options: Vec::new(),
     };
     let mut server = LegacyV4Server::new(config, Vec::new())?;
     let now = Time::from_unix_nanos(946_684_800_000_000_000);
@@ -337,6 +343,7 @@ fn legacy_v4_full_pool_nak_matches_go_wire() -> Result<(), Box<dyn std::error::E
         range_end: Ipv4Addr::new(192, 0, 2, 101),
         server_ip: Ipv4Addr::new(192, 0, 2, 2),
         lease_duration_seconds: 86_400,
+        options: Vec::new(),
     };
     let mut server = LegacyV4Server::new(config, Vec::new())?;
     let now = Time::from_unix_nanos(946_684_800_000_000_000);
@@ -488,6 +495,511 @@ fn legacy_v4_static_request_fqdn_matches_go_wire() -> Result<(), Box<dyn std::er
 }
 
 #[test]
+fn legacy_v4_unknown_decline_has_no_message_type_like_go() -> Result<(), Box<dyn std::error::Error>>
+{
+    let packet = v4_decline_packet([2, 0, 0, 0, 0, 9], Ipv4Addr::new(192, 0, 2, 109));
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "gateway_ip": "192.0.2.1",
+            "subnet_mask": "255.255.255.0",
+            "range_start": "192.0.2.100",
+            "range_end": "192.0.2.200"
+        },
+        "steps": [{"op": "v4", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no UDP reply"))?;
+
+    let config = legacy_v4_config(Ipv4Addr::new(192, 0, 2, 100), Ipv4Addr::new(192, 0, 2, 200));
+    let mut server = LegacyV4Server::new(config, Vec::new())?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCP reply"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v4_unknown_release_acks_like_go() -> Result<(), Box<dyn std::error::Error>> {
+    let packet = v4_release_packet([2, 0, 0, 0, 0, 9], Ipv4Addr::new(192, 0, 2, 109));
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "gateway_ip": "192.0.2.1",
+            "subnet_mask": "255.255.255.0",
+            "range_start": "192.0.2.100",
+            "range_end": "192.0.2.200"
+        },
+        "steps": [{"op": "v4", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no UDP reply"))?;
+
+    let config = legacy_v4_config(Ipv4Addr::new(192, 0, 2, 100), Ipv4Addr::new(192, 0, 2, 200));
+    let mut server = LegacyV4Server::new(config, Vec::new())?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCP ACK"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v4_parameter_request_list_matches_go_wire() -> Result<(), Box<dyn std::error::Error>> {
+    let packet = v4_discover_with_prl([2, 0, 0, 0, 0, 1], &[1, 3, 6, 22, 23]);
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "gateway_ip": "192.0.2.1",
+            "subnet_mask": "255.255.255.0",
+            "range_start": "192.0.2.100",
+            "range_end": "192.0.2.200"
+        },
+        "steps": [{"op": "v4", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no UDP reply"))?;
+
+    let config = legacy_v4_config(Ipv4Addr::new(192, 0, 2, 100), Ipv4Addr::new(192, 0, 2, 200));
+    let mut server = LegacyV4Server::new(config, Vec::new())?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCP OFFER"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v4_reply_clears_unused_bootp_fields_like_go()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut packet = v4_discover_packet([2, 0, 0, 0, 0, 1]);
+    packet[8..10].copy_from_slice(&[0x12, 0x34]);
+    packet[20..24].copy_from_slice(&[198, 51, 100, 7]);
+    packet[34..44].fill(0xa5);
+    packet[44..236].fill(0x5a);
+
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "gateway_ip": "192.0.2.1",
+            "subnet_mask": "255.255.255.0",
+            "range_start": "192.0.2.100",
+            "range_end": "192.0.2.200"
+        },
+        "steps": [{"op": "v4", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no DHCP OFFER"))?;
+
+    let config = legacy_v4_config(Ipv4Addr::new(192, 0, 2, 100), Ipv4Addr::new(192, 0, 2, 200));
+    let mut server = LegacyV4Server::new(config, Vec::new())?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCP OFFER"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v4_short_packet_is_parse_error_like_go() -> Result<(), Box<dyn std::error::Error>> {
+    let packet = vec![0; 100];
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "gateway_ip": "192.0.2.1",
+            "subnet_mask": "255.255.255.0",
+            "range_start": "192.0.2.100",
+            "range_end": "192.0.2.200"
+        },
+        "steps": [{"op": "v4", "packet": base64(&packet)}]
+    }))?;
+    assert_eq!(response[0]["outcome"], "parse_error");
+
+    let config = legacy_v4_config(Ipv4Addr::new(192, 0, 2, 100), Ipv4Addr::new(192, 0, 2, 200));
+    let mut server = LegacyV4Server::new(config, Vec::new())?;
+    assert!(server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))
+        .is_err());
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v4_explicit_options_match_go_wire() -> Result<(), Box<dyn std::error::Error>> {
+    let packet = v4_discover_with_prl([2, 0, 0, 0, 0, 1], &[1, 3]);
+    let options = [
+        "3 ip 192.0.2.9",
+        "1 del",
+        "42 hex 0102ff",
+        "44 text hello world",
+    ];
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "gateway_ip": "192.0.2.1",
+            "subnet_mask": "255.255.255.0",
+            "range_start": "192.0.2.100",
+            "range_end": "192.0.2.200",
+            "options": options
+        },
+        "steps": [{"op": "v4", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no UDP reply"))?;
+
+    let mut config = legacy_v4_config(Ipv4Addr::new(192, 0, 2, 100), Ipv4Addr::new(192, 0, 2, 200));
+    config.options = options.into_iter().map(str::to_owned).collect();
+    let mut server = LegacyV4Server::new(config, Vec::new())?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCP OFFER"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v4_composite_duration_option_matches_go_wire() -> Result<(), Box<dyn std::error::Error>> {
+    let packet = v4_discover_with_prl([2, 0, 0, 0, 0, 1], &[42]);
+    let options = ["42 dur 2h5s"];
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "gateway_ip": "192.0.2.1",
+            "subnet_mask": "255.255.255.0",
+            "range_start": "192.0.2.100",
+            "range_end": "192.0.2.200",
+            "options": options
+        },
+        "steps": [{"op": "v4", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no DHCP OFFER"))?;
+
+    let mut config = legacy_v4_config(Ipv4Addr::new(192, 0, 2, 100), Ipv4Addr::new(192, 0, 2, 200));
+    config.options = options.into_iter().map(str::to_owned).collect();
+    let mut server = LegacyV4Server::new(config, Vec::new())?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCP OFFER"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v6_solicit_reply_matches_go_wire() -> Result<(), Box<dyn std::error::Error>> {
+    let mac = [2, 0, 0, 0, 0, 1];
+    let packet = v6_solicit_packet(mac);
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "range_start_v6": "2001:db8::100",
+            "lease_duration": 86400
+        },
+        "steps": [{"op": "v6", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no UDP reply"))?;
+
+    let server_id = vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff];
+    let config = LegacyV6Config {
+        range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+        lease_duration_seconds: 86_400,
+        server_id,
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let mut server = LegacyV6Server::new(config, Vec::new())?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCPv6 ADVERTISE"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v6_solicit_with_valid_duid_llt_matches_go_wire() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mac = [2, 0, 0, 0, 0, 1];
+    let client_duid = [
+        0, 1, 0, 1, // DUID-LLT, Ethernet
+        0, 0, 0, 0, // time
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
+    ];
+    let mut packet = vec![1, 1, 2, 3];
+    packet.extend_from_slice(&[0, 1, 0, client_duid.len() as u8]);
+    packet.extend_from_slice(&client_duid);
+    packet.extend_from_slice(&[0, 3, 0, 12, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "range_start_v6": "2001:db8::100",
+            "lease_duration": 86400
+        },
+        "steps": [{"op": "v6", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no DHCPv6 reply"))?;
+
+    let config = LegacyV6Config {
+        range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+        lease_duration_seconds: 86_400,
+        server_id: vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff],
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let mut server = LegacyV6Server::new(config, Vec::new())?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCPv6 ADVERTISE"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v6_solicit_without_ia_uses_go_default_iaid()
+-> Result<(), Box<dyn std::error::Error>> {
+    let client_duid = [
+        0, 1, 0, 1, // DUID-LLT, Ethernet
+        0, 0, 0, 0, // time
+        2, 0, 0, 0, 0, 1,
+    ];
+    let mut packet = vec![1, 1, 2, 3];
+    packet.extend_from_slice(&[0, 1, 0, client_duid.len() as u8]);
+    packet.extend_from_slice(&client_duid);
+
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "range_start_v6": "2001:db8::100",
+            "lease_duration": 86400
+        },
+        "steps": [{"op": "v6", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no DHCPv6 ADVERTISE"))?;
+
+    let config = LegacyV6Config {
+        range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+        lease_duration_seconds: 86_400,
+        server_id: vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff],
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let mut server = LegacyV6Server::new(config, Vec::new())?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCPv6 ADVERTISE"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v6_request_with_dns_matches_go_wire() -> Result<(), Box<dyn std::error::Error>> {
+    let mac = [2, 0, 0, 0, 0, 1];
+    let solicit = v6_solicit_packet(mac);
+    let server_id = vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff];
+    let request = v6_request_packet(
+        mac,
+        &server_id,
+        Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+    );
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "range_start_v6": "2001:db8::100",
+            "lease_duration": 86400
+        },
+        "steps": [
+            {"op": "v6", "packet": base64(&solicit)},
+            {"op": "v6", "packet": base64(&request)}
+        ]
+    }))?;
+    let expected = response[1]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no UDP reply"))?;
+
+    let config = LegacyV6Config {
+        range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+        lease_duration_seconds: 86_400,
+        server_id,
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let mut server = LegacyV6Server::new(config, Vec::new())?;
+    let now = Time::from_unix_nanos(946_684_800_000_000_000);
+    assert!(server.handle_packet(&solicit, now)?.is_some());
+    let got = server
+        .handle_packet(&request, now)?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCPv6 REPLY"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v6_release_reply_matches_go_wire() -> Result<(), Box<dyn std::error::Error>> {
+    let mac = [2, 0, 0, 0, 0, 1];
+    let solicit = v6_solicit_packet(mac);
+    let server_id = vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff];
+    let mut release = v6_request_packet(
+        mac,
+        &server_id,
+        Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+    );
+    release[0] = 8;
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "range_start_v6": "2001:db8::100",
+            "lease_duration": 86400
+        },
+        "steps": [
+            {"op": "v6", "packet": base64(&solicit)},
+            {"op": "v6", "packet": base64(&release)}
+        ]
+    }))?;
+    let expected = response[1]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no UDP reply"))?;
+
+    let config = LegacyV6Config {
+        range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+        lease_duration_seconds: 86_400,
+        server_id,
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let mut server = LegacyV6Server::new(config, Vec::new())?;
+    let now = Time::from_unix_nanos(946_684_800_000_000_000);
+    assert!(server.handle_packet(&solicit, now)?.is_some());
+    let got = server
+        .handle_packet(&release, now)?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCPv6 REPLY"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v6_request_with_mismatched_ia_is_ignored_like_go()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mac = [2, 0, 0, 0, 0, 1];
+    let solicit = v6_solicit_packet(mac);
+    let server_id = vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff];
+    let request = v6_request_packet(
+        mac,
+        &server_id,
+        Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x101),
+    );
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "range_start_v6": "2001:db8::100",
+            "lease_duration": 86400
+        },
+        "steps": [
+            {"op": "v6", "packet": base64(&solicit)},
+            {"op": "v6", "packet": base64(&request)}
+        ]
+    }))?;
+    let expected = response[1]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no UDP reply"))?;
+
+    let config = LegacyV6Config {
+        range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+        lease_duration_seconds: 86_400,
+        server_id,
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let mut server = LegacyV6Server::new(config, Vec::new())?;
+    let now = Time::from_unix_nanos(946_684_800_000_000_000);
+    assert!(server.handle_packet(&solicit, now)?.is_some());
+    let got = server
+        .handle_packet(&request, now)?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCPv6 REPLY"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
 fn legacy_v4_release_with_wrong_ciaddr_preserves_lease_like_go()
 -> Result<(), Box<dyn std::error::Error>> {
     let mac = [2, 0, 0, 0, 0, 1];
@@ -539,6 +1051,160 @@ fn legacy_v4_release_with_wrong_ciaddr_preserves_lease_like_go()
     Ok(())
 }
 
+#[test]
+fn differential_legacy_packet_parsers_match_go() -> Result<(), Box<dyn std::error::Error>> {
+    let seconds = std::env::var("AGH_FUZZ_SECS").map_or(Ok(4), |value| value.parse())?;
+    let seed = std::env::var("AGH_FUZZ_SEED")
+        .map_or(Ok(0x6d2b_79f5_aa31_902d_u64), |value| value.parse())?;
+    let mut rng = seed.max(1);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(seconds);
+    let mut oracle = Oracle::start()?;
+    let mut cases = 0_u64;
+
+    while Instant::now() < deadline {
+        let ipv6 = cases % 2 == 1;
+        let mac = [2, 0, 0, 0, 0, cases as u8];
+        let packet = fuzz_packet(&mut rng, cases, ipv6, mac);
+        let (op, config) = if ipv6 {
+            (
+                "v6",
+                json!({
+                    "range_start_v6": "2001:db8::100",
+                    "lease_duration": 86400
+                }),
+            )
+        } else {
+            (
+                "v4",
+                json!({
+                    "gateway_ip": "192.0.2.1",
+                    "subnet_mask": "255.255.255.0",
+                    "range_start": "192.0.2.100",
+                    "range_end": "192.0.2.200"
+                }),
+            )
+        };
+        let response = oracle.call(json!({
+            "op": "legacy",
+            "config": config,
+            "steps": [{"op": op, "packet": base64(&packet)}]
+        }))?;
+        let step = &response[0];
+        let outcome = step["outcome"].as_str().unwrap_or_default();
+        let expected = step["writes"]
+            .as_array()
+            .and_then(|writes| writes.iter().find(|write| write["conn"] == "udp"))
+            .and_then(|write| write["payload"].as_str());
+        let now = Time::from_unix_nanos(946_684_800_000_000_000);
+        let actual = if ipv6 {
+            let server_id = vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff];
+            let config = LegacyV6Config {
+                range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+                lease_duration_seconds: 86_400,
+                server_id,
+                dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+            };
+            LegacyV6Server::new(config, Vec::new())?.handle_packet(&packet, now)
+        } else {
+            let config =
+                legacy_v4_config(Ipv4Addr::new(192, 0, 2, 100), Ipv4Addr::new(192, 0, 2, 200));
+            LegacyV4Server::new(config, Vec::new())?.handle_packet(&packet, now)
+        };
+
+        if outcome == "parse_error" {
+            assert!(
+                actual.is_err(),
+                "Go rejected packet but Rust accepted it: case={cases}, ipv6={ipv6}, packet={}",
+                base64(&packet)
+            );
+        } else {
+            let actual = actual?;
+            match (expected, actual) {
+                (Some(expected), Some(actual)) => assert_eq!(
+                    base64(&actual),
+                    expected,
+                    "reply mismatch: case={cases}, ipv6={ipv6}, packet={}",
+                    base64(&packet)
+                ),
+                (None, None) => {}
+                (expected, actual) => panic!(
+                    "outcome mismatch: case={cases}, ipv6={ipv6}, Go={outcome}, expected_payload={}, Rust_has_payload={}, packet={}",
+                    expected.is_some(),
+                    actual.is_some(),
+                    base64(&packet)
+                ),
+            }
+        }
+        cases += 1;
+    }
+
+    println!(
+        "DHCPv4/v6 parser differential fuzz: seed={seed}, {cases} packets, {:.3}s, zero differences",
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+fn fuzz_packet(rng: &mut u64, case: u64, ipv6: bool, mac: [u8; 6]) -> Vec<u8> {
+    let mode = fuzz_next(rng);
+    if mode % 5 == 0 {
+        let length = (fuzz_next(rng) % 512) as usize;
+        return fuzz_bytes(rng, length);
+    }
+
+    let mut packet = if ipv6 {
+        if mode % 3 == 0 {
+            v6_solicit_packet(mac)
+        } else {
+            v6_request_packet(
+                mac,
+                &[0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff],
+                Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+            )
+        }
+    } else {
+        let mut packet = v4_discover_with_prl(mac, &[1, 3, 6, 15, 22, 23, 51, 54]);
+        if let Some(message_type) = packet.get_mut(242) {
+            *message_type = [1, 3, 4, 7][(mode as usize / 3) % 4];
+        }
+        packet
+    };
+
+    let mutations = (fuzz_next(rng) % 7) as usize;
+    for _ in 0..mutations {
+        if packet.is_empty() {
+            break;
+        }
+        let index = (fuzz_next(rng) as usize) % packet.len();
+        packet[index] ^= fuzz_next(rng) as u8;
+    }
+    if fuzz_next(rng) % 4 == 0 {
+        let extra = (fuzz_next(rng) % 64) as usize;
+        packet.extend(fuzz_bytes(rng, extra));
+    }
+    if ipv6 && packet.len() >= 4 {
+        if mode % 4 == 0 {
+            packet[0] = [1, 3, 4, 5, 6, 7, 8, 9, 11][(case as usize / 2) % 9];
+        }
+    }
+
+    packet
+}
+
+fn fuzz_next(rng: &mut u64) -> u64 {
+    let mut value = *rng;
+    value ^= value << 13;
+    value ^= value >> 7;
+    value ^= value << 17;
+    *rng = value;
+    value
+}
+
+fn fuzz_bytes(rng: &mut u64, length: usize) -> Vec<u8> {
+    (0..length).map(|_| fuzz_next(rng) as u8).collect()
+}
+
 fn v4_discover_packet(mac: [u8; 6]) -> Vec<u8> {
     let mut packet = vec![0; 244];
     packet[0] = 1;
@@ -548,6 +1214,52 @@ fn v4_discover_packet(mac: [u8; 6]) -> Vec<u8> {
     packet[28..34].copy_from_slice(&mac);
     packet[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
     packet[240..244].copy_from_slice(&[53, 1, 1, 255]);
+    packet
+}
+
+fn v4_discover_with_prl(mac: [u8; 6], codes: &[u8]) -> Vec<u8> {
+    let mut packet = vec![0; 240];
+    packet[0] = 1;
+    packet[1] = 1;
+    packet[2] = 6;
+    packet[7] = 1;
+    packet[28..34].copy_from_slice(&mac);
+    packet[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
+    packet.extend_from_slice(&[53, 1, 1, 55, codes.len() as u8]);
+    packet.extend_from_slice(codes);
+    packet.push(255);
+
+    packet
+}
+
+fn v6_solicit_packet(mac: [u8; 6]) -> Vec<u8> {
+    let mut packet = vec![1, 1, 2, 3];
+    let client_duid = [
+        0, 1, 0, 0, 0, 0, 0, 1, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
+    ];
+    packet.extend_from_slice(&[0, 1, 0, client_duid.len() as u8]);
+    packet.extend_from_slice(&client_duid);
+    packet.extend_from_slice(&[0, 3, 0, 12, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    packet
+}
+
+fn v6_request_packet(mac: [u8; 6], server_id: &[u8], ip: Ipv6Addr) -> Vec<u8> {
+    let mut packet = vec![3, 1, 2, 3];
+    let client_duid = [
+        0, 1, 0, 0, 0, 0, 0, 1, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
+    ];
+    packet.extend_from_slice(&[0, 1, 0, client_duid.len() as u8]);
+    packet.extend_from_slice(&client_duid);
+    packet.extend_from_slice(&[0, 2, 0, server_id.len() as u8]);
+    packet.extend_from_slice(server_id);
+    packet.extend_from_slice(&[0, 6, 0, 2, 0, 23]);
+    let mut ia_na = vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    ia_na.extend_from_slice(&[0, 5, 0, 24]);
+    ia_na.extend_from_slice(&ip.octets());
+    ia_na.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0]);
+    packet.extend_from_slice(&[0, 3, 0, ia_na.len() as u8]);
+    packet.extend_from_slice(&ia_na);
+
     packet
 }
 
@@ -605,6 +1317,7 @@ fn legacy_v4_config(range_start: Ipv4Addr, range_end: Ipv4Addr) -> LegacyV4Confi
         range_end,
         server_ip: Ipv4Addr::new(192, 0, 2, 2),
         lease_duration_seconds: 86_400,
+        options: Vec::new(),
     }
 }
 

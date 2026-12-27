@@ -19,12 +19,14 @@ pub struct LegacyV4Config {
     pub range_end: Ipv4Addr,
     pub server_ip: Ipv4Addr,
     pub lease_duration_seconds: u32,
+    pub options: Vec<String>,
 }
 
 /// In-memory DHCPv4 handler for parity tests and the application adapter.
 pub struct LegacyV4Server {
     config: LegacyV4Config,
     leases: LeaseTable,
+    explicit_options: BTreeMap<u8, Option<Vec<u8>>>,
 }
 
 impl LegacyV4Server {
@@ -38,9 +40,16 @@ impl LegacyV4Server {
         };
         validate_legacy_v4(Some(&conf))?;
 
+        let explicit_options = config
+            .options
+            .iter()
+            .filter_map(|option| parse_legacy_option(option))
+            .collect();
+
         Ok(Self {
             leases: LeaseTable::new(config.range_start, config.range_end, leases),
             config,
+            explicit_options,
         })
     }
 
@@ -103,6 +112,14 @@ impl LegacyV4Server {
                 )));
             }
         };
+
+        if removed.is_none() {
+            let mut options = self.base_options(5);
+            options.remove(&53);
+            self.apply_options(request, &mut options);
+
+            return Ok(Some(request.reply(Ipv4Addr::UNSPECIFIED, options)));
+        }
 
         let yiaddr = if let Some(old) = removed {
             if let Some(ip) = self.leases.allocate_v4(mac.to_vec(), now) {
@@ -224,6 +241,8 @@ impl LegacyV4Server {
             options.insert(81, fqdn_option(&lease.hostname));
         }
 
+        self.apply_options(request, &mut options);
+
         Ok(Some(request.reply(yiaddr, options)))
     }
 
@@ -243,8 +262,49 @@ impl LegacyV4Server {
         {
             options.insert(61, client_id.to_vec());
         }
+        if reply_type != 6 {
+            self.apply_options(request, &mut options);
+        }
 
         request.reply(yiaddr, options)
+    }
+
+    fn apply_options(&self, request: &V4Request<'_>, options: &mut BTreeMap<u8, Vec<u8>>) {
+        for code in request.option(55).unwrap_or_default() {
+            if let Some(value) = self.implicit_option(*code) {
+                options.insert(*code, value);
+            }
+        }
+        for (&code, value) in &self.explicit_options {
+            if let Some(value) = value {
+                options.insert(code, value.clone());
+            } else {
+                options.remove(&code);
+            }
+        }
+    }
+
+    fn implicit_option(&self, code: u8) -> Option<Vec<u8>> {
+        match code {
+            1 => Some(self.config.subnet_mask.octets().to_vec()),
+            3 => Some(self.config.gateway_ip.octets().to_vec()),
+            6 => Some(self.config.server_ip.octets().to_vec()),
+            19 | 20 | 27 | 29 | 30 | 34 | 36 => Some(vec![0]),
+            22 => Some(576_u16.to_be_bytes().to_vec()),
+            23 => Some(vec![64]),
+            24 => Some(600_u32.to_be_bytes().to_vec()),
+            25 => Some(vec![
+                0, 68, 1, 40, 1, 252, 3, 238, 5, 212, 7, 210, 17, 0, 31, 230, 69, 250,
+            ]),
+            28 => Some(Ipv4Addr::BROADCAST.octets().to_vec()),
+            31 => Some(vec![1]),
+            32 => Some(Ipv4Addr::new(224, 0, 0, 2).octets().to_vec()),
+            35 => Some(60_u32.to_be_bytes().to_vec()),
+            37 => Some(60_u32.to_be_bytes().to_vec()),
+            38 => Some(7_200_u32.to_be_bytes().to_vec()),
+            39 => Some(vec![1]),
+            _ => None,
+        }
     }
 
     fn base_options(&self, reply_type: u8) -> BTreeMap<u8, Vec<u8>> {
@@ -274,6 +334,59 @@ impl LegacyV4Server {
 
         u32::from(address) & prefix_mask == u32::from(self.config.gateway_ip) & prefix_mask
     }
+}
+
+fn parse_legacy_option(text: &str) -> Option<(u8, Option<Vec<u8>>)> {
+    let mut parts = text.trim().splitn(3, ' ');
+    let code = parts.next()?.parse().ok()?;
+    let kind = parts.next()?;
+    if kind == "del" {
+        return Some((code, None));
+    }
+    let value = parts.next()?;
+    let data = match kind {
+        "bool" => Some(match value {
+            "1" | "t" | "T" | "TRUE" | "true" | "True" => vec![1],
+            "0" | "f" | "F" | "FALSE" | "false" | "False" => vec![0],
+            _ => return None,
+        }),
+        "hex" => Some(decode_hex(value)?),
+        "ip" => Some(value.parse::<Ipv4Addr>().ok()?.octets().to_vec()),
+        "ips" => {
+            let mut ips = Vec::new();
+            for ip in value.split(',') {
+                ips.extend_from_slice(&ip.parse::<Ipv4Addr>().ok()?.octets());
+            }
+            Some(ips)
+        }
+        "text" => Some(value.as_bytes().to_vec()),
+        "u8" => Some(vec![value.parse::<u8>().ok()?]),
+        "u16" => Some(value.parse::<u16>().ok()?.to_be_bytes().to_vec()),
+        "dur" => Some(parse_duration_seconds(value)?.to_be_bytes().to_vec()),
+        _ => None,
+    };
+
+    Some((code, data))
+}
+
+fn decode_hex(value: &str) -> Option<Vec<u8>> {
+    if !value.len().is_multiple_of(2) {
+        return None;
+    }
+    value
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|digits| {
+            let digits = std::str::from_utf8(digits).ok()?;
+            u8::from_str_radix(digits, 16).ok()
+        })
+        .collect()
+}
+
+fn parse_duration_seconds(value: &str) -> Option<u32> {
+    let duration = agh_base::duration::DayDuration::parse(value).ok()?.0;
+    let seconds = duration.nanoseconds().checked_div(1_000_000_000)?;
+    u32::try_from(seconds).ok()
 }
 
 fn lease_expiry(now: Time, seconds: u32) -> Time {
@@ -324,10 +437,14 @@ struct V4Request<'a> {
 impl<'a> V4Request<'a> {
     fn parse(packet: &'a [u8]) -> Result<Option<Self>> {
         if packet.len() < DHCP_HEADER_LEN + 4 {
-            return Ok(None);
+            return Err(Error::InvalidPacket(
+                "dhcpv4: truncated header or cookie".to_owned(),
+            ));
         }
         if packet[DHCP_HEADER_LEN..DHCP_HEADER_LEN + 4] != DHCP_COOKIE {
-            return Ok(None);
+            return Err(Error::InvalidPacket(
+                "dhcpv4: invalid magic cookie".to_owned(),
+            ));
         }
 
         let mut options = Vec::new();
@@ -390,8 +507,13 @@ impl<'a> V4Request<'a> {
     fn reply(&self, yiaddr: Ipv4Addr, options: BTreeMap<u8, Vec<u8>>) -> Vec<u8> {
         let mut reply = self.header.to_vec();
         reply[0] = 2;
+        reply[8..10].fill(0);
         reply[12..16].fill(0);
         reply[16..20].copy_from_slice(&yiaddr.octets());
+        reply[20..24].fill(0);
+        let chaddr_len = usize::from(self.hlen).min(16);
+        reply[28 + chaddr_len..44].fill(0);
+        reply[44..DHCP_HEADER_LEN].fill(0);
         reply.extend_from_slice(&DHCP_COOKIE);
         for (code, value) in options {
             let Ok(length) = u8::try_from(value.len()) else {
