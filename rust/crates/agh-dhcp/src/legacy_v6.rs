@@ -434,3 +434,89 @@ fn lease_expiry(now: Time, seconds: u32) -> Time {
 
     Time::from_unix_nanos(nanos)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn option(packet: &mut Vec<u8>, code: u16, value: &[u8]) {
+        packet.extend_from_slice(&code.to_be_bytes());
+        packet.extend_from_slice(&(value.len() as u16).to_be_bytes());
+        packet.extend_from_slice(value);
+    }
+
+    fn renew_packet(mac: [u8; 6], server_id: &[u8], ip: Ipv6Addr) -> Vec<u8> {
+        let mut packet = vec![DHCPV6_RENEW, 0, 0, 1];
+        let mut client_id = vec![0, 1, 0, 1, 0, 0, 0, 0];
+        client_id.extend_from_slice(&mac);
+        option(&mut packet, DHCPV6_CLIENT_ID, &client_id);
+        option(&mut packet, DHCPV6_SERVER_ID, server_id);
+
+        let mut ia_na = vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut ia_address = ip.octets().to_vec();
+        ia_address.extend_from_slice(&[0; 8]);
+        option(&mut ia_na, DHCPV6_IA_ADDRESS, &ia_address);
+        option(&mut packet, DHCPV6_IA_NA, &ia_na);
+
+        packet
+    }
+
+    #[test]
+    fn renewal_extends_dynamic_expiry_and_preserves_static_expiry() {
+        let now = Time::from_unix_nanos(946_684_800_000_000_000);
+        let server_id = vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff];
+        let dynamic_ip = Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100);
+        let static_ip = Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 5);
+        let config = LegacyV6Config {
+            range_start: dynamic_ip,
+            lease_duration_seconds: 86_400,
+            server_id: server_id.clone(),
+            dns_server: Ipv6Addr::LOCALHOST,
+        };
+        let mut server = LegacyV6Server::new(
+            config,
+            vec![
+                Lease {
+                    ip: IpAddr::V6(dynamic_ip),
+                    expiry: Time::from_unix_nanos(946_684_799_000_000_000),
+                    hostname: "dynamic".to_owned(),
+                    mac: vec![2, 0, 0, 0, 0, 1],
+                    is_static: false,
+                },
+                Lease {
+                    ip: IpAddr::V6(static_ip),
+                    expiry: Time::default(),
+                    hostname: "static".to_owned(),
+                    mac: vec![2, 0, 0, 0, 0, 2],
+                    is_static: true,
+                },
+            ],
+        )
+        .expect("valid DHCPv6 config");
+
+        assert!(
+            server
+                .handle_packet(
+                    &renew_packet([2, 0, 0, 0, 0, 1], &server_id, dynamic_ip),
+                    now
+                )
+                .expect("dynamic renewal parses")
+                .is_some()
+        );
+        assert!(
+            server
+                .handle_packet(
+                    &renew_packet([2, 0, 0, 0, 0, 2], &server_id, static_ip),
+                    now
+                )
+                .expect("static renewal parses")
+                .is_some()
+        );
+
+        assert_eq!(
+            server.leases[0].expiry,
+            Time::from_unix_nanos(946_771_200_000_000_000)
+        );
+        assert_eq!(server.leases[1].expiry, Time::default());
+    }
+}

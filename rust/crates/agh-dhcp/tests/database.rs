@@ -197,6 +197,53 @@ fn invalid_lease_rows_are_skipped_like_go() -> Result<(), Box<dyn std::error::Er
 }
 
 #[test]
+fn legacy_database_envelope_edges_match_go() -> Result<(), Box<dyn std::error::Error>> {
+    let path = temp_file();
+    let _ = std::fs::remove_file(&path);
+    let mut go = Oracle::start()?;
+
+    assert_eq!(go.call(json!({"op": "legacy_db"}))?, json!([]));
+    assert!(LeaseDb::load(&path)?.is_empty());
+
+    for raw in [
+        br#"{}"#.as_slice(),
+        br#"{"version":999}"#.as_slice(),
+        b"null".as_slice(),
+    ] {
+        std::fs::write(&path, raw)?;
+        assert_eq!(go.legacy_db(raw)?, json!([]));
+        assert!(LeaseDb::load(&path)?.is_empty());
+    }
+
+    let invalid_rows = br#"{"version":1,"leases":[{"expires":"","ip":"192.0.2.101","hostname":"valid-static","mac":"02:00:00:00:00:01","static":true},{"expires":"","ip":"192.0.2.102","hostname":"invalid-mac","mac":"not-a-mac","static":true},{"expires":"not-an-expiry","ip":"192.0.2.103","hostname":"invalid-expiry","mac":"02:00:00:00:00:03","static":false}]}"#;
+    std::fs::write(&path, invalid_rows)?;
+    let leases = LeaseDb::load(&path)?;
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].ip, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 101)));
+    assert_eq!(leases[0].hostname, "valid-static");
+    assert_eq!(leases[0].mac, [2, 0, 0, 0, 0, 1]);
+    assert!(leases[0].is_static);
+    assert_eq!(
+        go.legacy_db(invalid_rows)?,
+        json!([{"IP":"192.0.2.101","Expiry":"0001-01-01T00:00:00Z","Hostname":"valid-static","HWAddr":"AgAAAAAB","IsStatic":true}])
+    );
+
+    for raw in [b"[]".as_slice(), br#"{"version":"1"}"#.as_slice()] {
+        let response = go.call_envelope(json!({"op": "legacy_db", "file": base64(raw)}))?;
+        assert!(
+            response["err"]
+                .as_str()
+                .is_some_and(|error| error.contains("decoding db"))
+        );
+        std::fs::write(&path, raw)?;
+        assert!(LeaseDb::load(&path).is_err());
+    }
+
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
 fn missing_database_is_empty_and_uncommitted_dynamic_leases_are_not_written()
 -> Result<(), Box<dyn std::error::Error>> {
     let path = temp_file();
@@ -1172,6 +1219,121 @@ fn legacy_v6_release_reply_matches_go_wire() -> Result<(), Box<dyn std::error::E
     let got = server
         .handle_packet(&release, now)?
         .ok_or_else(|| std::io::Error::other("Rust server returned no DHCPv6 REPLY"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v6_renewal_and_server_id_policy_match_go() -> Result<(), Box<dyn std::error::Error>> {
+    let mac = [2, 0, 0, 0, 0, 1];
+    let server_id = vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff];
+    let wrong_server_id = vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0x7f];
+    let ip = Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100);
+    let static_ip = Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 5);
+    let mut go = Oracle::start()?;
+    let config = json!({
+        "range_start_v6": "2001:db8::100",
+        "lease_duration": 86400
+    });
+
+    for message_type in [3, 5, 6, 8, 9] {
+        let mut packet = v6_request_packet(mac, &wrong_server_id, ip);
+        packet[0] = message_type;
+        let response = go.call(json!({
+            "op": "legacy",
+            "config": config.clone(),
+            "steps": [{"op": "v6", "packet": base64(&packet)}]
+        }))?;
+        assert_eq!(response[0]["outcome"], "silent");
+
+        let rust_config = LegacyV6Config {
+            range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+            lease_duration_seconds: 86_400,
+            server_id: server_id.clone(),
+            dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+        };
+        let mut server = LegacyV6Server::new(rust_config, Vec::new())?;
+        assert!(
+            server
+                .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+                .is_none()
+        );
+    }
+
+    let mut renew = v6_request_packet(mac, &server_id, static_ip);
+    renew[0] = 5;
+    let file = br#"{"version":1,"leases":[{"expires":"","ip":"2001:db8::5","hostname":"static-v6","mac":"02:00:00:00:00:01","static":true}]}"#;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": config.clone(),
+        "file": base64(file),
+        "steps": [{"op": "v6", "packet": base64(&renew)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no write list"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no static renewal reply"))?;
+
+    let rust_config = LegacyV6Config {
+        range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+        lease_duration_seconds: 86_400,
+        server_id,
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let static_lease = Lease {
+        ip: IpAddr::V6(static_ip),
+        expiry: Time::default(),
+        hostname: "static-v6".to_owned(),
+        mac: mac.to_vec(),
+        is_static: true,
+    };
+    let mut server = LegacyV6Server::new(rust_config, vec![static_lease])?;
+    let got = server
+        .handle_packet(&renew, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no static renewal reply"))?;
+    assert_eq!(base64(&got), expected);
+
+    let mut dynamic_renew = v6_request_packet(mac, &server_id, ip);
+    dynamic_renew[0] = 5;
+    let dynamic_file = br#"{"version":1,"leases":[{"expires":"1999-12-31T00:00:00Z","ip":"2001:db8::100","hostname":"dynamic-v6","mac":"02:00:00:00:00:01","static":false}]}"#;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": config,
+        "file": base64(dynamic_file),
+        "steps": [{"op": "v6", "packet": base64(&dynamic_renew)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no write list"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no dynamic renewal reply"))?;
+
+    let rust_config = LegacyV6Config {
+        range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+        lease_duration_seconds: 86_400,
+        server_id: vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff],
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let dynamic_lease = Lease {
+        ip: IpAddr::V6(ip),
+        expiry: Time::from_unix_nanos(946_598_399_000_000_000),
+        hostname: "dynamic-v6".to_owned(),
+        mac: mac.to_vec(),
+        is_static: false,
+    };
+    let mut server = LegacyV6Server::new(rust_config, vec![dynamic_lease])?;
+    let got = server
+        .handle_packet(
+            &dynamic_renew,
+            Time::from_unix_nanos(946_684_800_000_000_000),
+        )?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no dynamic renewal reply"))?;
     assert_eq!(base64(&got), expected);
 
     Ok(())

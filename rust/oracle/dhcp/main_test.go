@@ -198,6 +198,31 @@ func TestJSONDatabaseLoadEdgeOracle(t *testing.T) {
 	}
 }
 
+func TestLegacyDatabaseEnvelopeTypeOracle(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		file    []byte
+		wantErr bool
+	}{
+		{name: "null_root", file: []byte("null")},
+		{name: "array_root", file: []byte("[]"), wantErr: true},
+		{name: "string_version", file: []byte(`{"version":"1"}`), wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := ask(t, request{Op: "legacy_db", File: tc.file})
+			if tc.wantErr {
+				require.Contains(t, res.Err, "decoding db:")
+				require.Empty(t, res.OK)
+
+				return
+			}
+
+			require.Empty(t, res.Err)
+			require.JSONEq(t, `[]`, string(res.OK))
+		})
+	}
+}
+
 func TestLegacyIPRangeConstructorErrorsOracle(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
