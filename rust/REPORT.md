@@ -111,7 +111,7 @@ exec unshare -Urnm "$@"
 - Fresh integrated baseline at root `dd9f4b08`: direct `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo test --workspace` failed only at `agh-sys::services_same_as_go` because RootlessKit could not write `uid_map` (`Operation not permitted`). Re-running the identical workspace suite with a temporary PATH adapter mapping `rootlesskit unshare -nm COMMAND` to native `unshare -Urnm COMMAND` passed **236 passed, 1 ignored**, without `AGH_SKIP_NAMESPACE_TESTS` or another skip. Adapter and temp directories were removed. `rtk proxy python3 rust/tools/features.py` remains **0/447**. This is an integration baseline only; it does not prove any unimplemented scope.
 - Latest Go-only prep commits: DHCP `prep-dhcp` `7c90edba` closes the exact Rapid Commit and INIT-REBOOT response-option assertion findings; final independent re-review after that commit is not recorded. Runtime `prep-runtime` `3e1f09c3` corrects map status for deterministic `TestServer_timeout` and skipped `TestServerRace`; its HANDOFF records Go package test/vet/gofmt PASS. Runtime exact nine-stage trace, HTTPS/SVCB hint behavior and parser fuzz remain open. No Rust parity is claimed for either branch.
 
-Urutan pekerjaan berikutnya dan pembagian tiga subagen ada di [PROMPT-LANJUT.md](PROMPT-LANJUT.md).
+Urutan pekerjaan berikutnya: `../../PROMPT-LANJUT.md`.
 
 ## 2026-12-27: merge `harness`
 

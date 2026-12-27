@@ -89,3 +89,8 @@ Akibat: perbaikan performa jalur panas DNS diuji langsung tanpa noise HTTP/logge
 Konteks: Go menulis log secara sinkron, jadi output macet menahan goroutine yang mencatat, bukan seluruh proses. Keputusan pengguna (lewat koordinator): tidak boleh ada baris hilang dan runtime tokio tidak boleh macet.
 Keputusan: bila antrean 1 MiB penuh, pemanggil menunggu. Di runtime multi-thread lewat `tokio::task::block_in_place`, paling banyak 384 sekaligus (di bawah 512 thread blocking pool, di atas 300 query serentak bawaan). Selebihnya, dan runtime current-thread, menambah antrean tanpa menunggu.
 Akibat: output macet menahan query yang mencatat, seperti Go, sementara timer dan task lain tetap jalan. Di luar batas itu memori antrean tumbuh selama output macet. `LocalSet` tidak boleh dipakai untuk kode yang mencatat log.
+
+## ADR-021: Sepuluh agen dengan antrean build
+Konteks: pengguna meminta 10 subagent sekaligus; RAM 12 GB dan disk sisa sekitar 20 GB tidak cukup untuk 10 build.
+Keputusan: 9 penulis (satu per scope) dan 1 reviewer. Semua cargo lewat `rust/tools/slot.sh`: maksimal 3 build, 3 folder target bersama. Scope yang bergantung pada crate yang belum ada mendefinisikan trait di crate sendiri dan disambungkan sesudah penyedianya di-merge.
+Akibat: urutan scope di `PROMPT.md` bagian 8 berlaku untuk merge, bukan untuk mulai menulis; ada kerja penyambungan tambahan.
