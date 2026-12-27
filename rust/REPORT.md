@@ -111,7 +111,7 @@ exec unshare -Urnm "$@"
 - Fresh integrated baseline at root `dd9f4b08`: direct `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo test --workspace` failed only at `agh-sys::services_same_as_go` because RootlessKit could not write `uid_map` (`Operation not permitted`). Re-running the identical workspace suite with a temporary PATH adapter mapping `rootlesskit unshare -nm COMMAND` to native `unshare -Urnm COMMAND` passed **236 passed, 1 ignored**, without `AGH_SKIP_NAMESPACE_TESTS` or another skip. Adapter and temp directories were removed. `rtk proxy python3 rust/tools/features.py` remains **0/447**. This is an integration baseline only; it does not prove any unimplemented scope.
 - Latest Go-only prep commits: DHCP `prep-dhcp` `7c90edba` closes the exact Rapid Commit and INIT-REBOOT response-option assertion findings; final independent re-review after that commit is not recorded. Runtime `prep-runtime` `3e1f09c3` corrects map status for deterministic `TestServer_timeout` and skipped `TestServerRace`; its HANDOFF records Go package test/vet/gofmt PASS. Runtime exact nine-stage trace, HTTPS/SVCB hint behavior and parser fuzz remain open. No Rust parity is claimed for either branch.
 
-Urutan pekerjaan berikutnya dan pembagian tiga subagen ada di [PROMPT-LANJUT.md](PROMPT-LANJUT.md).
+Urutan pekerjaan berikutnya: `../../PROMPT-LANJUT.md`.
 
 ## 2026-12-27: merge `harness`
 
@@ -151,3 +151,5 @@ Temuan: `goslice` dan `agh-slice` tidak menjawab aturan gaya hosts; `agh-go` men
 Perbaikan `39b9c25f`: `goslice` dan `agh-slice` menjawab aturan hosts dan blokir aturan jaringan seperti `agh-go` (SOA, salinan OPT, kompresi, HTTPS). Sesudah merge: gate 249 lulus, 1 ignored; fmt dan clippy bersih.
 Benchmark ulang penuh di `642c7b30`, perintah sama seperti putaran pertama, 5 putaran, median: `rust/bench/results/m1-642c7b30.{md,json}`. Rust lebih baik daripada `agh-go` dan `goslice` pada QPS, p50, p99, CPU/query di semua 24 skenario×daftar, dan pada RSS idle/sesudah blokir/sesudah beban: 0 kegagalan.
 Batasan: irisan tipis tanpa querylog, statistik, dan HTTP API, jadi angka ini bukan gate performa akhir. Belum ada di kedua irisan: refuse_any, filter balasan upstream, $dnsrewrite, /etc/hosts, DDR, canary, user_rules, mode blokir selain default.
+
+Review independen `39b9c25f`: tanpa P1, tak ada jalan pintas sepihak antara `goslice` dan `agh-slice`. Irisan belum meniru `agh-go` pada: `$client` (tanpa IP/tag klien), filter balasan upstream (CNAME dan IP), `$dnsrewrite`, `ANY` (NOTIMP), canary `use-application-dns.net`, `healthcheck.adguardhome.test`. Karena tidak memfilter balasan dan tanpa querylog/statistik, kemenangan M1 lawan `agh-go` pada query yang diteruskan sebagian berasal dari kerja yang lebih sedikit. Kasus-kasus itu wajib jadi uji Scope 10, dan gate performa diukur ulang pada binary lengkap.

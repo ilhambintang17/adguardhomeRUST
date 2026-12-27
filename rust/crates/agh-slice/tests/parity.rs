@@ -276,9 +276,13 @@ fn stub_reply(request: &Msg, udp: bool) -> Msg {
 }
 
 async fn stub() -> SocketAddr {
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()));
-    let udp = UdpSocket::bind(addr).await.unwrap();
-    let tcp = TcpListener::bind(addr).await.unwrap();
+    // Another process can take the port between choosing and binding it.
+    let (addr, udp, tcp) = loop {
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()));
+        if let (Ok(udp), Ok(tcp)) = (UdpSocket::bind(addr).await, TcpListener::bind(addr).await) {
+            break (addr, udp, tcp);
+        }
+    };
     tokio::spawn(async move {
         let mut buf = vec![0; 65535];
         loop {
