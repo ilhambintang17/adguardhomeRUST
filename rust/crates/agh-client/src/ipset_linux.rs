@@ -49,7 +49,7 @@ fn append_attribute(output: &mut Vec<u8>, kind: u16, data: &[u8], flags: u16) ->
     output.extend_from_slice(&length.to_ne_bytes());
     output.extend_from_slice(&(kind | flags).to_ne_bytes());
     output.extend_from_slice(data);
-    while output.len() % 4 != 0 {
+    while !output.len().is_multiple_of(4) {
         output.push(0);
     }
     Ok(())
@@ -183,11 +183,7 @@ fn decode_attributes(mut data: &[u8]) -> Result<Vec<Attribute>, Error> {
     Ok(attrs)
 }
 
-fn decode_message<'a>(
-    message: &'a [u8],
-    expected_command: u16,
-    sequence: u32,
-) -> Result<&'a [u8], Error> {
+fn decode_message(message: &[u8], expected_command: u16, sequence: u32) -> Result<&[u8], Error> {
     if message.len() < 20 {
         return Err(Error::msg("short netfilter message"));
     }
@@ -576,9 +572,9 @@ mod tests {
     use agh_base::Error;
 
     use super::{
-        IpSetConnection, LinuxIpSetBackend, NLA_F_NESTED, NLA_F_NET_BYTEORDER,
-        decode_attributes, decode_header_response, decode_list_response, encode_add_request,
-        encode_header_request, encode_list_request,
+        IpSetConnection, LinuxIpSetBackend, NLA_F_NESTED, NLA_F_NET_BYTEORDER, decode_attributes,
+        decode_header_response, decode_list_response, encode_add_request, encode_header_request,
+        encode_list_request,
     };
     use crate::ipset::{IpSetBackend, IpSetFamily, IpSetProperties};
 
@@ -620,12 +616,7 @@ mod tests {
     #[test]
     fn attribute_decoder_rejects_nested_network_order_flag_combination() -> Result<(), Error> {
         let child = attr(1, &[192, 0, 2, 1], false, true);
-        let invalid = attr(
-            7 | NLA_F_NESTED | NLA_F_NET_BYTEORDER,
-            &child,
-            false,
-            false,
-        );
+        let invalid = attr(7 | NLA_F_NESTED | NLA_F_NET_BYTEORDER, &child, false, false);
 
         assert!(
             decode_attributes(&invalid).is_err(),
