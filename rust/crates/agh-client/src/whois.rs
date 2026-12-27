@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    net::{TcpStream, ToSocketAddrs},
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -132,13 +132,12 @@ impl WhoisDialer for TcpWhoisDialer {
         timeout: Duration,
         max_read_size: usize,
     ) -> Result<Vec<u8>, Error> {
-        let address = server_addr
+        let addresses = server_addr
             .to_socket_addrs()
-            .map_err(|err| Error::msg(format!("resolving WHOIS server: {err}")))?
-            .next()
-            .ok_or_else(|| Error::msg("WHOIS server has no resolved address"))?;
-        let mut stream = TcpStream::connect_timeout(&address, timeout)
-            .map_err(|err| Error::msg(format!("connecting to WHOIS server: {err}")))?;
+            .map_err(|err| Error::msg(format!("resolving WHOIS server: {err}")))?;
+        let mut stream = connect_first(addresses, |address| {
+            TcpStream::connect_timeout(&address, timeout)
+        })?;
         stream
             .set_read_timeout(Some(timeout))
             .map_err(|err| Error::msg(format!("setting WHOIS read timeout: {err}")))?;
@@ -156,6 +155,25 @@ impl WhoisDialer for TcpWhoisDialer {
             .map_err(|err| Error::msg(format!("reading WHOIS response: {err}")))?;
         Ok(data)
     }
+}
+
+fn connect_first<T, E, I, F>(addresses: I, mut connect: F) -> Result<T, Error>
+where
+    E: std::error::Error + Send + Sync + 'static,
+    I: IntoIterator<Item = SocketAddr>,
+    F: FnMut(SocketAddr) -> Result<T, E>,
+{
+    let mut errors = Vec::new();
+    for address in addresses {
+        match connect(address) {
+            Ok(connection) => return Ok(connection),
+            Err(err) => errors.push(Error::new(err).context(address)),
+        }
+    }
+
+    Error::join(errors)
+        .map(|err| Err(err.context("connecting to WHOIS server")))
+        .unwrap_or_else(|| Err(Error::msg("WHOIS server has no resolved address")))
 }
 
 /// WHOIS resolver settings.
@@ -348,13 +366,35 @@ fn host_from_host_port(address: &str) -> &str {
 mod tests {
     use std::{
         collections::VecDeque,
+        net::SocketAddr,
         sync::{Arc, Mutex},
         time::{Duration, Instant},
     };
 
     use agh_base::{Error, netip::Addr};
 
-    use super::{Resolver, ResolverConfig, WhoisDialer, WhoisInfo, parse_response};
+    use super::{Resolver, ResolverConfig, WhoisDialer, WhoisInfo, connect_first, parse_response};
+
+    #[test]
+    fn tcp_dialer_tries_each_resolved_address_until_one_connects() -> Result<(), Error> {
+        let first = SocketAddr::from(([127, 0, 0, 1], 43));
+        let second = SocketAddr::from(([127, 0, 0, 1], 44));
+        let mut attempted = Vec::new();
+
+        let connected = connect_first([first, second], |address| {
+            attempted.push(address);
+            if address == first {
+                Err(std::io::Error::other("first address refused"))
+            } else {
+                Ok(address)
+            }
+        })?;
+
+        assert_eq!(connected, second);
+        assert_eq!(attempted, [first, second]);
+
+        Ok(())
+    }
 
     #[test]
     fn supported_fields_and_redirect_follow_go_key_rules() {

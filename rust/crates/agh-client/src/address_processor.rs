@@ -3,7 +3,7 @@
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Mutex, mpsc},
-    thread::{self, JoinHandle},
+    thread,
 };
 
 use agh_base::{
@@ -38,7 +38,7 @@ pub trait AddressUpdater: Send + Sync + 'static {
 pub trait AddressProcessor: Send + Sync {
     /// Queues an address for processing. Full queues drop the new address.
     fn process(&self, ip: Addr);
-    /// Closes the input queue and waits for queued work to finish.
+    /// Closes the input queue and returns while the worker drains queued work.
     fn close(&self) -> Result<(), Error>;
 }
 
@@ -101,7 +101,6 @@ impl Config {
 /// Running address processor with a bounded queue and one worker.
 pub struct DefaultAddrProc {
     sender: Mutex<Option<mpsc::SyncSender<Addr>>>,
-    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl DefaultAddrProc {
@@ -109,7 +108,7 @@ impl DefaultAddrProc {
     pub fn new(config: Config) -> Self {
         let initial_addresses = config.initial_addresses.clone();
         let (sender, receiver) = mpsc::sync_channel(config.queue_capacity);
-        let worker = thread::spawn(move || {
+        drop(thread::spawn(move || {
             let work = || {
                 while let Ok(ip) = receiver.recv() {
                     let (host, changed_host) =
@@ -130,10 +129,9 @@ impl DefaultAddrProc {
             } else {
                 work();
             }
-        });
+        }));
         let processor = Self {
             sender: Mutex::new(Some(sender)),
-            worker: Mutex::new(Some(worker)),
         };
 
         for ip in initial_addresses {
@@ -160,16 +158,6 @@ impl AddressProcessor for DefaultAddrProc {
         };
         if sender.take().is_none() {
             return Err(Error::msg(ERR_CLOSED));
-        }
-        drop(sender);
-
-        let Ok(mut worker) = self.worker.lock() else {
-            return Err(Error::msg("address processor worker lock poisoned"));
-        };
-        if let Some(worker) = worker.take() {
-            worker
-                .join()
-                .map_err(|_| Error::msg("address processor worker panicked"))?;
         }
 
         Ok(())
@@ -206,7 +194,11 @@ fn should_resolve(ip: &Addr, private_subnets: &[Prefix], use_private_rdns: bool)
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex, mpsc};
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        thread,
+        time::Duration,
+    };
 
     use agh_base::netip::Addr;
 
@@ -252,8 +244,24 @@ mod tests {
         }
     }
 
+    struct BlockingUpdater {
+        started: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+        finished: mpsc::Sender<()>,
+    }
+
+    impl AddressUpdater for BlockingUpdater {
+        fn update_address(&self, _ip: &Addr, _host: &str, _info: Option<&WhoisInfo>) {
+            let _ = self.started.send(());
+            if let Ok(release) = self.release.lock() {
+                let _ = release.recv();
+            }
+            let _ = self.finished.send(());
+        }
+    }
+
     #[test]
-    fn close_drains_initial_and_queued_addresses_and_rejects_second_close()
+    fn close_drains_queued_addresses_eventually_and_rejects_second_close()
     -> Result<(), agh_base::Error> {
         let (updates_tx, updates_rx) = mpsc::channel();
         let rdns_calls = Arc::new(Mutex::new(Vec::new()));
@@ -268,13 +276,18 @@ mod tests {
         processor.process(Addr::parse("192.0.2.2")?);
         processor.close()?;
 
-        let updates: Vec<_> = updates_rx.try_iter().collect();
-        assert_eq!(updates.len(), 2);
-        assert_eq!(updates[0].1, "host.example");
+        let first = updates_rx
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(|err| agh_base::Error::msg(format!("first address update: {err}")))?;
+        let second = updates_rx
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(|err| agh_base::Error::msg(format!("second address update: {err}")))?;
+        assert_eq!(first.1, "host.example");
         assert_eq!(
-            updates[0].2.as_ref().map(|info| info.orgname.as_str()),
+            first.2.as_ref().map(|info| info.orgname.as_str()),
             Some("Example Org")
         );
+        assert_eq!(second.1, "host.example");
         assert_eq!(
             rdns_calls
                 .lock()
@@ -282,6 +295,39 @@ mod tests {
                 .unwrap_or_default(),
             2
         );
+        assert!(processor.close().is_err());
+
+        Ok(())
+    }
+
+    #[test]
+    fn close_returns_while_worker_is_processing() -> Result<(), agh_base::Error> {
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let config = Config::new(Arc::new(BlockingUpdater {
+            started: started_tx,
+            release: Mutex::new(release_rx),
+            finished: finished_tx,
+        }));
+        let processor = Arc::new(DefaultAddrProc::new(config));
+        processor.process(Addr::parse("192.0.2.1")?);
+        started_rx
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(|err| agh_base::Error::msg(format!("address worker did not start: {err}")))?;
+
+        let (closed_tx, closed_rx) = mpsc::channel();
+        let closing_processor = Arc::clone(&processor);
+        thread::spawn(move || {
+            let _ = closed_tx.send(closing_processor.close());
+        });
+        let close_result = closed_rx.recv_timeout(Duration::from_secs(1));
+        let _ = release_tx.send(());
+        finished_rx
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(|err| agh_base::Error::msg(format!("address worker did not finish: {err}")))?;
+        close_result
+            .map_err(|err| agh_base::Error::msg(format!("Close waited for worker: {err}")))??;
         assert!(processor.close().is_err());
 
         Ok(())
@@ -301,9 +347,10 @@ mod tests {
         processor.process(Addr::parse("127.0.0.1")?);
         processor.close()?;
 
-        let updates: Vec<_> = updates_rx.try_iter().collect();
-        assert_eq!(updates.len(), 1);
-        assert!(updates[0].1.is_empty());
+        let update = updates_rx
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(|err| agh_base::Error::msg(format!("loopback update: {err}")))?;
+        assert!(update.1.is_empty());
         assert_eq!(
             rdns_calls
                 .lock()
@@ -312,7 +359,7 @@ mod tests {
             0
         );
         assert_eq!(
-            updates[0].2.as_ref().map(|info| info.orgname.as_str()),
+            update.2.as_ref().map(|info| info.orgname.as_str()),
             Some("Example Org")
         );
 
