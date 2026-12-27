@@ -778,6 +778,28 @@ fn client_id_of_https_prefers_the_path() {
     assert_eq!(get(None, None, "example.com"), ok(""));
 }
 
+/// `TestClientIDFromDNSContextHTTPS/clientid_slash`.
+#[test]
+fn client_id_transport_extracts_a_path_segment_before_trailing_slash() {
+    let transport = Transport::from_connection(
+        Some("example.com".into()),
+        "example.com".into(),
+        "/dns-query/cli/",
+    );
+    assert_eq!(transport.path_client_id.as_deref(), Some("cli"));
+    assert_eq!(
+        client_id(
+            &ServerName {
+                name: "example.com".into(),
+                strict: true,
+            },
+            Protocol::Https,
+            &transport,
+        ),
+        Ok("cli".into())
+    );
+}
+
 /// An upstream that never answers, and one that does.
 async fn with_fallback(records: Value, config: Config) -> World {
     let main = stub(json!([{"host": "a.example", "drop": true}])).await;

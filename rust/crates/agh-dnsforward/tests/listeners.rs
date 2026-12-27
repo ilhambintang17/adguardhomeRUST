@@ -169,6 +169,15 @@ async fn dot_exchange(address: SocketAddr, sni: &str) -> Result<Msg, TestError> 
 }
 
 async fn doh_exchange(address: SocketAddr, sni: &str, host: &str) -> Result<Msg, TestError> {
+    doh_exchange_path(address, sni, host, "/dns-query").await
+}
+
+async fn doh_exchange_path(
+    address: SocketAddr,
+    sni: &str,
+    host: &str,
+    path: &str,
+) -> Result<Msg, TestError> {
     let tcp = TcpStream::connect(address).await?;
     let name = TlsServerName::try_from(sni.to_owned())?;
     let mut stream = TlsConnector::from(Arc::new(client_tls(b"http/1.1")?))
@@ -176,8 +185,8 @@ async fn doh_exchange(address: SocketAddr, sni: &str, host: &str) -> Result<Msg,
         .await?;
     let wire = query()?.pack()?;
     let request = format!(
-        "POST /dns-query HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        wire.len()
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        wire.len(),
     );
     stream.write_all(request.as_bytes()).await?;
     stream.write_all(&wire).await?;
@@ -264,6 +273,23 @@ async fn doh_listener_uses_tls_sni_before_host_for_client_id() -> Result<(), Tes
     let response = doh_exchange(address, SERVER_NAME, BLOCKED_CLIENT).await?;
     assert_eq!(response.rcode, RCODE_SUCCESS);
     assert_eq!(response.answer.len(), 1);
+
+    listeners.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn doh_listener_uses_trailing_slash_path_client_id() -> Result<(), TestError> {
+    let w = world().await;
+    let listeners = listeners(&w, &[Protocol::Https]).await?;
+    let response = doh_exchange_path(
+        listeners.https[0],
+        SERVER_NAME,
+        SERVER_NAME,
+        "/dns-query/kid/",
+    )
+    .await?;
+    assert_eq!(response.rcode, RCODE_REFUSED);
 
     listeners.shutdown().await;
     Ok(())
