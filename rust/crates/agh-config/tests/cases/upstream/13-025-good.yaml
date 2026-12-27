@@ -1,0 +1,4 @@
+dhcp: {}
+dns:
+  local_domain_name: lan
+schema_version: 12

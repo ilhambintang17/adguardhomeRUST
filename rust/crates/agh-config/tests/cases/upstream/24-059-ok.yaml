@@ -1,0 +1,8 @@
+log_compress: true
+log_file: /test/path.log
+log_localtime: true
+log_max_age: 3
+log_max_backups: 1
+log_max_size: 2
+schema_version: 23
+verbose: true

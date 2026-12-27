@@ -2,7 +2,7 @@
 
 ## Status
 
-- This branch contains Go oracle and spec work only. No Rust config crate or Rust parity is claimed.
+- Rust parity is in `rust/crates/agh-config` (see its HANDOFF). Ops `load` and `yaml` (`load.go`) serve its differential tests; a panic of the production code is answered as `panic: ...`.
 - Every subcase of `migrations_internal_test.go` is an oracle case with byte-exact output or exact error text.
 - `ParseAddrPort` and `IgnoreEngine` upstream tables are complete. Hosts snapshots dump every record in storage order and list watched paths.
 - Session load-time pruning, bcrypt cost, TLS server name and mismatched pair, and home config load/rewrite are covered.
@@ -12,7 +12,7 @@
 
 - Interface enumeration (`TestInterfaceByIP`, `TestCollectAllIfacesAddrs`), Linux `TestHasStaticIP`, `home.configFilePath`, and the glob strings of `pathsToPatterns` need private seams.
 - Partial mutation left by a failed migration is not observable through `Migrate`.
-- No Rust parity, migration or `sessions.db` cross-read/write, or fuzz.
+- No `sessions.db` cross-read/write.
 
 ## Go verification
 

@@ -1,0 +1,3 @@
+dns:
+  edns_client_subnet: true
+schema_version: 16

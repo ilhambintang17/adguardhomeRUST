@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use agh_dnsmsg::{MAX_MSG_SIZE, Msg};
 use bytes::Bytes;
-use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
-use http::{HeaderValue, Method, Request as HttpRequest, Response, StatusCode};
+use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, HOST, SERVER, X_CONTENT_TYPE_OPTIONS};
+use http::{HeaderValue, Method, Request as HttpRequest, Response, StatusCode, Uri};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::server::conn::{http1, http2};
@@ -24,7 +24,7 @@ use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 
 use crate::server::ACCEPT_RETRY;
-use crate::{Protocol, Proxy, Request};
+use crate::{ConnectionInfo, Protocol, Proxy, Request};
 
 /// dnsproxy sets no limit on the handshake or on HTTP/1 headers; this one only
 /// drops clients that never finish them.
@@ -66,9 +66,11 @@ async fn connection(proxy: Arc<Proxy>, stream: TcpStream, peer: SocketAddr, tls:
         return;
     };
     let h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2");
+    let server_name: Arc<str> = stream.get_ref().1.server_name().unwrap_or_default().into();
     let service = service_fn(move |request| {
         let proxy = proxy.clone();
-        async move { Ok::<_, Infallible>(answer(&proxy, request, peer, local).await) }
+        let server_name = server_name.clone();
+        async move { Ok::<_, Infallible>(answer(&proxy, request, peer, local, &server_name).await) }
     });
     // A failed connection only concerns its client.
     if h2 {
@@ -165,8 +167,11 @@ async fn answer(
     request: HttpRequest<Incoming>,
     peer: SocketAddr,
     local: SocketAddr,
+    server_name: &str,
 ) -> Response<Full<Bytes>> {
     let head = request.method() == Method::HEAD;
+    let peer = proxy.doh_client_address(request.headers(), peer);
+    let info = connection_info(&request, server_name);
     let packet = match read_packet(request).await {
         Ok(packet) => packet,
         Err(status) if head => return head_error(status),
@@ -181,6 +186,7 @@ async fn answer(
             protocol: Protocol::Https,
             peer,
             local,
+            connection: info,
             custom_upstream: None,
         })
         .await;
@@ -199,36 +205,79 @@ async fn answer(
     reply
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static(DNS_MESSAGE));
+    if let Some(value) = server_header(proxy) {
+        reply.headers_mut().insert(SERVER, value);
+    }
     reply
+}
+
+/// The names of a DoH request. Go's `r.Host` is the authority of the URI and
+/// only then the `Host` header.
+pub(crate) fn connection_info<B>(request: &HttpRequest<B>, server_name: &str) -> ConnectionInfo {
+    let host = request.uri().authority().map_or_else(
+        || {
+            request
+                .headers()
+                .get(HOST)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+        },
+        http::uri::Authority::as_str,
+    );
+    ConnectionInfo {
+        tls_server_name: Some(server_name.into()),
+        http_host: host.into(),
+        http_path: request.uri().path().into(),
+    }
+}
+
+pub(crate) fn server_header(proxy: &Proxy) -> Option<HeaderValue> {
+    let name = &proxy.config.http_server_header;
+    (!name.is_empty())
+        .then(|| HeaderValue::from_str(name).ok())
+        .flatten()
 }
 
 /// The DNS message of a request, or the status that refuses it. Every path is
 /// served, because dnsproxy registers `/` besides `/dns-query`.
 async fn read_packet(request: HttpRequest<Incoming>) -> Result<Bytes, StatusCode> {
-    match *request.method() {
-        Method::GET => request
-            .uri()
+    let (parts, body) = request.into_parts();
+    let content_type = parts.headers.get(CONTENT_TYPE);
+    match parts.method {
+        Method::GET => decode_doh_packet(&parts.method, &parts.uri, content_type, Bytes::new()),
+        Method::POST => {
+            let packet = Limited::new(body, MAX_MSG_SIZE)
+                .collect()
+                .await
+                .map(http_body_util::Collected::to_bytes)
+                .map_err(|_| StatusCode::BAD_REQUEST)?;
+            decode_doh_packet(&parts.method, &parts.uri, content_type, packet)
+        }
+        method => decode_doh_packet(&method, &parts.uri, content_type, Bytes::new()),
+    }
+}
+
+/// Decodes the common HTTP/1, HTTP/2, and HTTP/3 DoH request forms.
+pub(crate) fn decode_doh_packet(
+    method: &Method,
+    uri: &Uri,
+    content_type: Option<&HeaderValue>,
+    body: Bytes,
+) -> Result<Bytes, StatusCode> {
+    match *method {
+        Method::GET => uri
             .query()
             .and_then(|query| query_value(query, b"dns"))
             .and_then(|value| decode_base64url(&value))
             .filter(|packet| !packet.is_empty())
             .map(Bytes::from)
             .ok_or(StatusCode::BAD_REQUEST),
-        Method::POST => {
-            if request
-                .headers()
-                .get(CONTENT_TYPE)
-                .map(HeaderValue::as_bytes)
-                != Some(DNS_MESSAGE.as_bytes())
-            {
-                return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
-            }
-            Limited::new(request.into_body(), MAX_MSG_SIZE)
-                .collect()
-                .await
-                .map(http_body_util::Collected::to_bytes)
-                .map_err(|_| StatusCode::BAD_REQUEST)
+        Method::POST if content_type.map(HeaderValue::as_bytes) == Some(DNS_MESSAGE.as_bytes()) => {
+            (body.len() <= MAX_MSG_SIZE)
+                .then_some(body)
+                .ok_or(StatusCode::BAD_REQUEST)
         }
+        Method::POST => Err(StatusCode::UNSUPPORTED_MEDIA_TYPE),
         _ => Err(StatusCode::METHOD_NOT_ALLOWED),
     }
 }
@@ -322,7 +371,10 @@ fn decode_base64url(text: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::decode_base64url;
+    use bytes::Bytes;
+    use http::Method;
+
+    use super::{decode_base64url, decode_doh_packet};
 
     #[test]
     fn base64url_without_padding() {
@@ -334,5 +386,22 @@ mod tests {
         for bad in ["Z", "Zg==", "Zm9vY", "a+b/", "%2D"] {
             assert_eq!(decode_base64url(bad.as_bytes()), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn doh_get_decoder_accepts_go_raw_url_query_at_h3_handler_boundary() {
+        // The H3 client sends GET on the wire after its GET_0RTT request has
+        // been rewritten by quic-go. This tests the shared request decoder,
+        // not QUIC early-data or listener behavior.
+        let uri =
+            http::Uri::from_static("/dns-query?dns=RlcBAAABAAAAAAAAA2dldAdleGFtcGxlBHRlc3QAAAEAAQ");
+        let wire = [
+            0x46, 0x57, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 3, b'g', b'e', b't', 7, b'e',
+            b'x', b'a', b'm', b'p', b'l', b'e', 4, b't', b'e', b's', b't', 0, 0, 1, 0, 1,
+        ];
+        assert_eq!(
+            decode_doh_packet(&Method::GET, &uri, None, Bytes::new()),
+            Ok(Bytes::copy_from_slice(&wire))
+        );
     }
 }

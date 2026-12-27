@@ -1,0 +1,37 @@
+auth_name: name
+auth_pass: pass
+bind_host: 0.0.0.0
+bind_port: 80
+dns:
+  bind_host: 0.0.0.0
+  blocked_response_ttl: 10
+  bootstrap_dns: 8.8.8.8:53
+  filtering_enabled: true
+  parental_enabled: true
+  parental_sensitivity: 13
+  port: 53
+  protection_enabled: true
+  querylog_enabled: true
+  ratelimit: 20
+  ratelimit_whitelist: []
+  refuse_any: true
+  safebrowsing_enabled: true
+  safesearch_enabled: true
+  upstream_dns:
+    - tls://1.1.1.1
+    - tls://1.0.0.1
+    - 8.8.8.8
+filters:
+  - enabled: false
+    id: 0
+    name: Latvian filter
+    uid: 00000000-0000-0000-0000-000000000000
+    url: https://filters.adtidy.org/android/filters/111_optimized.txt
+  - enabled: false
+    id: 0
+    name: Germany filter
+    uid: 00000000-0000-0000-0000-000000000000
+    url: https://easylist.to/easylistgermany/easylistgermany.txt
+language: en
+schema_version: 2
+user_rules: []

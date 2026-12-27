@@ -2,6 +2,7 @@ package clientoracle_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"testing"
@@ -63,6 +64,55 @@ func TestClientAddressProcessingOracle(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("address processor did not deliver rDNS and WHOIS update")
+	}
+}
+
+func TestClientAddressProcessorCloseDoesNotWaitForWorker(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{}, 1)
+	updated := make(chan struct{})
+	p := client.NewDefaultAddrProc(&client.DefaultAddrProcConfig{
+		BaseLogger:     slogutil.NewDiscardLogger(),
+		PrivateSubnets: netutil.SubnetSetFunc(netutil.IsLocallyServed),
+		AddressUpdater: &aghtest.AddressUpdater{OnUpdateAddress: func(
+			context.Context,
+			netip.Addr,
+			string,
+			*whois.Info,
+		) {
+			close(started)
+			<-release
+			close(updated)
+		}},
+	})
+	defer close(release)
+
+	p.Process(context.Background(), netip.MustParseAddr("192.0.2.1"))
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("address worker did not start")
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- p.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("closing address processor: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Close waited for the worker")
+	}
+	if err := p.Close(); !errors.Is(err, client.ErrClosed) {
+		t.Fatalf("second Close error = %v, want %v", err, client.ErrClosed)
+	}
+
+	release <- struct{}{}
+	select {
+	case <-updated:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not finish after release")
 	}
 }
 

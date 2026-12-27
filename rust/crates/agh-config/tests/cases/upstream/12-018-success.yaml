@@ -1,0 +1,3 @@
+dns:
+  querylog_interval: 1
+schema_version: 11

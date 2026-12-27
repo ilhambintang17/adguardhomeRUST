@@ -1,0 +1,4 @@
+bind_host: 1.2.3.4
+bind_port: 8081
+schema_version: 22
+web_session_ttl: 720
