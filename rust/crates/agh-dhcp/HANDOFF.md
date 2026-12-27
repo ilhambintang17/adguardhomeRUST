@@ -94,6 +94,11 @@ project completion criteria.
   predicts the current Rust `saturating_sub` emits zero for the expired case;
   verify the regression red before changing production code when the slot is
   allocated.
+- Go oracle subtest `release_frees_dynamic_ip` passes: after releasing the
+  active dynamic `192.0.2.120` lease, a DISCOVER by that MAC receives an OFFER
+  for `192.0.2.100`. Rust full-wire regression
+  `legacy_v4_release_frees_dynamic_ip_for_next_discover_like_go` is added but
+  awaits the Cargo slot. Production code has not been changed for this case.
 - Test-first commit `a562319` adds `legacy_database_envelope_edges_match_go`
   for legacy DB comparisons covering a missing file, `{}`, JSON `null`, unknown
   integer version, invalid rows, array root, and string `version`; the loader

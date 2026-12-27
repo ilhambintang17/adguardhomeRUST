@@ -753,6 +753,24 @@ func TestLegacyOracleBehaviors(t *testing.T) {
 		assert.Contains(t, *res[3].File, "192.0.2.10")
 	})
 
+	t.Run("release_frees_dynamic_ip", func(t *testing.T) {
+		res := runLegacy(t, lRequest{
+			Op:     "legacy",
+			Config: cases["v4_release"].Config,
+			File:   stored(storedLease("192.0.2.120", "dyn", 1, active)),
+			Steps: []lStep{
+				p4{typ: dhcpv4.MessageTypeRelease, n: 1, ciaddr: "192.0.2.120", server: "192.0.2.2"}.step(),
+				discover(1),
+			},
+		})
+		require.Len(t, res, 2)
+		typ, _ := yiaddr(t, res[0])
+		assert.Equal(t, dhcpv4.MessageTypeAck, typ)
+		typ, ip := yiaddr(t, res[1])
+		assert.Equal(t, dhcpv4.MessageTypeOffer, typ)
+		assert.Equal(t, netip.MustParseAddr("192.0.2.100"), ip)
+	})
+
 	t.Run("expired_lease_reclaimed", func(t *testing.T) {
 		res := runLegacy(t, cases["v4_exhaustion_and_reclaim"])
 		typ, _ := yiaddr(t, res[4])

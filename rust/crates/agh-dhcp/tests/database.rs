@@ -649,6 +649,67 @@ fn legacy_v4_unknown_release_acks_like_go() -> Result<(), Box<dyn std::error::Er
 }
 
 #[test]
+fn legacy_v4_release_frees_dynamic_ip_for_next_discover_like_go()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mac = [2, 0, 0, 0, 0, 1];
+    let ip = Ipv4Addr::new(192, 0, 2, 120);
+    let mut release = v4_release_packet(mac, ip);
+    release = insert_v4_option(release, 54, &[192, 0, 2, 2])?;
+    let discover = v4_discover_packet(mac);
+    let file = br#"{"version":1,"leases":[{"expires":"2030-01-01T00:00:00Z","ip":"192.0.2.120","hostname":"dyn","mac":"02:00:00:00:00:01","static":false}]}"#;
+
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "gateway_ip": "192.0.2.1",
+            "subnet_mask": "255.255.255.0",
+            "range_start": "192.0.2.100",
+            "range_end": "192.0.2.200"
+        },
+        "file": base64(file),
+        "steps": [
+            {"op": "v4", "packet": base64(&release)},
+            {"op": "v4", "packet": base64(&discover)}
+        ]
+    }))?;
+    let expected = response
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no step results"))?
+        .iter()
+        .map(|step| {
+            step["writes"]
+                .as_array()
+                .and_then(|writes| writes.iter().find(|write| write["conn"] == "udp"))
+                .and_then(|write| write["payload"].as_str())
+                .ok_or_else(|| std::io::Error::other("Go oracle returned no UDP reply"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(expected.len(), 2);
+
+    let config = legacy_v4_config(Ipv4Addr::new(192, 0, 2, 100), Ipv4Addr::new(192, 0, 2, 200));
+    let lease = test_lease(
+        ip,
+        "dyn",
+        mac.to_vec(),
+        Time::from_unix_nanos(1_893_456_000_000_000_000),
+        false,
+    );
+    let mut server = LegacyV4Server::new(config, vec![lease])?;
+    let now = Time::from_unix_nanos(946_684_800_000_000_000);
+    let release_reply = server
+        .handle_packet(&release, now)?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCPRELEASE reply"))?;
+    assert_eq!(base64(&release_reply), expected[0]);
+    let offer = server
+        .handle_packet(&discover, now)?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no rediscovery OFFER"))?;
+    assert_eq!(base64(&offer), expected[1]);
+
+    Ok(())
+}
+
+#[test]
 fn legacy_v4_parameter_request_list_matches_go_wire() -> Result<(), Box<dyn std::error::Error>> {
     let packet = v4_discover_with_prl([2, 0, 0, 0, 0, 1], &[1, 3, 6, 22, 23]);
     let mut go = Oracle::start()?;
