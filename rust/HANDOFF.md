@@ -53,27 +53,51 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
   inventory, app/first-run mux behavior, pure request shapes, and explicit
   side-effect boundaries.
 - Added `rust/oracle/home/GO-TEST-MAP.md` with exact Go test names and module
-  oracle boundaries. Added a profile-only live Go oracle: input cases in
-  `profile_cases.jsonl`, overlay test in `profile_overlay.go.overlay`, and runner
-  in `profile_oracle.go`. No source under `internal/`, Rust crate, or frontend
-  file was changed.
-- Exact rerun command from repo root, with a fresh writable Go cache and temp
-  directory:
+  oracle boundaries. The live Go overlay now covers profile and auth/session
+  requests: `profile_cases.jsonl` and `auth_cases.jsonl` feed
+  `profile_overlay.go.overlay`, driven by `profile_oracle.go`. The auth cases
+  use a bcrypt-backed dummy user and in-memory user/session fakes. No source
+  under `internal/`, Rust crate, or frontend file was changed.
+- Targeted rerun command from repo root, with a fresh writable Go cache and
+  temp directory:
   ```sh
   set -eu
-  tmpdir=$(mktemp -d /tmp/agh-home-profile-s1os-XXXXXX)
+  tmpdir=$(mktemp -d /tmp/agh-home-auth-s1os-XXXXXX)
   trap 'rm -rf "$tmpdir"' EXIT
   GOCACHE="$tmpdir/gocache" TMPDIR="$tmpdir" rtk go run ./rust/oracle/home/profile_oracle.go
   ```
-  It invokes only `TestHomeProfileOracle`, `TestWeb_HandleGetProfile`, and
-  `TestWeb_HandlePutProfile` with `go test -count=1 -v -overlay ...`; all
-  passed, including 12 live profile route cases. Raw Go headers/body and
-  recorded config updates are emitted as JSONL; there is no hand-authored body
-  golden. The actual temporary GOCACHE/TMPDIR was removed.
-- No Cargo, build, fuzz, benchmark, host interface operation, DHCP probe,
-  service command, updater request, or Rust comparison was run. Authenticated
-  profile identity, login/logout, install, mobileconfig, all other route
-  groups, and every Rust route result remain unverified.
-- Next: coordinator defines the shared Scope 12 harness/crate skeleton and
-  reviews the profile oracle before work moves to auth/session or other route
-  groups.
+  The overlay runs `TestHomeProfileOracle`, `TestHomeAuthOracle`,
+  `TestWeb_HandleGetProfile`, `TestWeb_HandlePutProfile`,
+  `TestAuthMiddlewareDefault`, `TestAuthMiddlewareDefault_public`,
+  `TestAuth_ServeHTTP_auth`, and `TestAuth_ServeHTTP_logout` with
+  `go test -count=1 -v -overlay ...`. `TestHomeProfileOracle` passed all 12
+  inputs; `TestHomeAuthOracle` passed all 9 inputs; both profile tests, both
+  middleware tests, and `TestAuth_ServeHTTP_logout` passed. The complete runner
+  exits 1 because `TestAuth_ServeHTTP_auth//control/status` asserts 200 but
+  receives 500 in all three auth modes (unauthenticated, Basic Auth, and
+  cookie). The profile, profile-update, and version subtests in that existing
+  test pass.
+- Confirmed the status failure is present without the overlay using a fresh
+  GOCACHE/TMPDIR:
+  ```sh
+  set -eu
+  tmpdir=$(mktemp -d /tmp/agh-home-auth-baseline-s1os-XXXXXX)
+  trap 'rm -rf "$tmpdir"' EXIT
+  GOCACHE="$tmpdir/gocache" TMPDIR="$tmpdir" rtk proxy go test -count=1 -v -run '^TestAuth_ServeHTTP_auth$' ./internal/home
+  ```
+  Result: exit 1 at `internal/home/authhttp_internal_test.go:581`, expected
+  200, actual 500 for `/control/status`; other route subtests pass. This is an
+  existing Go baseline failure, not a mismatch introduced by the overlay.
+- Oracle observations are printed from the live handlers; there are no output
+  goldens. The successful auth cookie is random and captured from the response
+  for the later requests. No socket bind, Cargo/Rust build/fuzz/benchmark, host
+  interface operation, DHCP probe, service command, updater request, or Rust
+  comparison was run.
+- Install, mobileconfig, persistent session storage/reopen, rate-limit
+  thresholds, GL.iNet auth, direct `handleLogout` no-cookie/invalid-token
+  branches, direct-mux `GET /control/login` method mismatch, all other route
+  groups, and every Rust route result remain unverified. The no-cookie and
+  malformed-cookie auth cases above stop at middleware and do not cover the
+  handler branches.
+- Next: coordinator reviews this Go-only checkpoint, then defines the shared
+  Scope 12 harness/crate skeleton and schedules the next route group.

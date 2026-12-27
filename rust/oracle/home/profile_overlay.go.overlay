@@ -195,6 +195,231 @@ func TestHomeProfileOracle(t *testing.T) {
 	require.NoError(t, scanner.Err())
 }
 
+type homeAuthOracleCase struct {
+	ID          string `json:"id"`
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	ContentType string `json:"content_type"`
+	Body        string `json:"body"`
+	BasicAuth   bool   `json:"basic_auth"`
+	CookieFrom  string `json:"cookie_from"`
+	CookieValue string `json:"cookie_value"`
+}
+
+type homeAuthOracleObservation struct {
+	ID             string      `json:"id"`
+	Method         string      `json:"method"`
+	Path           string      `json:"path"`
+	RequestBody    string      `json:"request_body"`
+	Status         int         `json:"status"`
+	Headers        http.Header `json:"headers"`
+	ResponseBody   string      `json:"response_body"`
+	SessionsBefore int         `json:"sessions_before"`
+	SessionsAfter  int         `json:"sessions_after"`
+}
+
+func TestHomeAuthOracle(t *testing.T) {
+	if os.Getenv("AGH_HOME_AUTH_ORACLE") != "1" {
+		t.Skip("run through rust/oracle/home/profile_oracle.go")
+	}
+
+	storeGlobals(t)
+	t.Setenv("ADGUARD_HOME_DEFAULT_WEB_PORT", "18080")
+
+	casesPath := os.Getenv("AGH_HOME_AUTH_CASES")
+	require.NotEmpty(t, casesPath)
+	casesFile, err := os.Open(casesPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, casesFile.Close()) })
+
+	handler, sessions := newHomeAuthOracleHandler(t)
+	cookieByCase := make(map[string]*http.Cookie)
+	wantStatus := map[string]int{
+		"login_success":           http.StatusOK,
+		"profile_with_session":    http.StatusOK,
+		"profile_with_basic_auth": http.StatusOK,
+		"login_bad_password":      http.StatusForbidden,
+		"login_malformed_json":    http.StatusBadRequest,
+		"logout_without_auth":     http.StatusUnauthorized,
+		"logout_malformed_cookie": http.StatusUnauthorized,
+		"logout_with_session":     http.StatusFound,
+		"profile_after_logout":    http.StatusUnauthorized,
+	}
+	wantSessions := map[string]int{
+		"login_success":           1,
+		"profile_with_session":    1,
+		"profile_with_basic_auth": 1,
+		"login_bad_password":      1,
+		"login_malformed_json":    1,
+		"logout_without_auth":     1,
+		"logout_malformed_cookie": 1,
+		"logout_with_session":     0,
+		"profile_after_logout":    0,
+	}
+
+	scanner := bufio.NewScanner(casesFile)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	caseCount := 0
+	for scanner.Scan() {
+		var oracleCase homeAuthOracleCase
+		require.NoError(t, json.Unmarshal(scanner.Bytes(), &oracleCase))
+		require.NotEmpty(t, oracleCase.ID)
+		caseCount++
+
+		var requestBody io.Reader
+		if oracleCase.Body != "" {
+			requestBody = strings.NewReader(oracleCase.Body)
+		}
+		req := httptest.NewRequest(oracleCase.Method, oracleCase.Path, requestBody)
+		if oracleCase.ContentType != "" {
+			req.Header.Set("Content-Type", oracleCase.ContentType)
+		}
+		if oracleCase.BasicAuth {
+			req.SetBasicAuth(homeAuthOracleUsername, homeAuthOraclePassword)
+		}
+		if oracleCase.CookieFrom != "" {
+			cookie, ok := cookieByCase[oracleCase.CookieFrom]
+			require.Truef(t, ok, "case %q refers to missing cookie case %q", oracleCase.ID, oracleCase.CookieFrom)
+			req.AddCookie(cookie)
+		} else if oracleCase.CookieValue != "" {
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: oracleCase.CookieValue})
+		}
+
+		sessionsBefore := len(sessions)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		want, ok := wantStatus[oracleCase.ID]
+		require.Truef(t, ok, "missing upstream status expectation for %q", oracleCase.ID)
+		require.Equalf(t, want, w.Code, "case %q", oracleCase.ID)
+		wantCount, ok := wantSessions[oracleCase.ID]
+		require.Truef(t, ok, "missing session-count expectation for %q", oracleCase.ID)
+		require.Equalf(t, wantCount, len(sessions), "active sessions after case %q", oracleCase.ID)
+
+		result := w.Result()
+		for _, cookie := range result.Cookies() {
+			if cookie.Name == sessionCookieName {
+				cookieByCase[oracleCase.ID] = cookie
+				if oracleCase.ID == "login_success" {
+					require.NotEmpty(t, cookie.Value)
+					require.Equal(t, "/", cookie.Path)
+					require.True(t, cookie.HttpOnly)
+					require.Equal(t, http.SameSiteLaxMode, cookie.SameSite)
+					require.True(t, cookie.Expires.After(time.Now()))
+				}
+				if oracleCase.ID == "logout_with_session" {
+					require.Empty(t, cookie.Value)
+					require.Equal(t, "/", cookie.Path)
+					require.True(t, cookie.HttpOnly)
+					require.Equal(t, http.SameSiteLaxMode, cookie.SameSite)
+					require.True(t, cookie.Expires.Before(time.Now()))
+				}
+			}
+		}
+		if oracleCase.ID == "login_success" || oracleCase.ID == "logout_with_session" {
+			_, ok = cookieByCase[oracleCase.ID]
+			require.Truef(t, ok, "case %q did not return a session cookie", oracleCase.ID)
+		}
+		if oracleCase.ID == "logout_with_session" {
+			require.Equal(t, "/login.html", result.Header.Get("Location"))
+		}
+
+		observation := homeAuthOracleObservation{
+			ID:             oracleCase.ID,
+			Method:         oracleCase.Method,
+			Path:           oracleCase.Path,
+			RequestBody:    oracleCase.Body,
+			Status:         w.Code,
+			Headers:        w.Header().Clone(),
+			ResponseBody:   w.Body.String(),
+			SessionsBefore: sessionsBefore,
+			SessionsAfter:  len(sessions),
+		}
+		line, marshalErr := json.Marshal(observation)
+		require.NoError(t, marshalErr)
+		fmt.Printf("AGH_HOME_AUTH_ORACLE\t%s\n", line)
+	}
+	require.NoError(t, scanner.Err())
+	require.Equal(t, 9, caseCount)
+}
+
+const (
+	homeAuthOracleUsername = "home-oracle-user"
+	homeAuthOraclePassword = "home-oracle-password"
+)
+
+func newHomeAuthOracleHandler(
+	t *testing.T,
+) (handler http.Handler, sessions map[aghuser.SessionToken]*aghuser.Session) {
+	t.Helper()
+
+	user := newTestUser(t, homeAuthOraclePassword, aghuser.Login(homeAuthOracleUsername))
+	user.ID = aghuser.NewUserID()
+	users := newTestUsersDB()
+	users.onAll = func(_ context.Context) (us []*aghuser.User, err error) {
+		return []*aghuser.User{user}, nil
+	}
+	users.onByLogin = func(_ context.Context, login aghuser.Login) (u *aghuser.User, err error) {
+		if login == user.Login {
+			return user, nil
+		}
+
+		return nil, nil
+	}
+
+	sessions = make(map[aghuser.SessionToken]*aghuser.Session)
+	storage := newTestSessionStorage()
+	storage.onNew = func(_ context.Context, u *aghuser.User) (s *aghuser.Session, err error) {
+		s = &aghuser.Session{
+			Expire:    time.Now().Add(time.Minute),
+			UserLogin: u.Login,
+			Token:     aghuser.NewSessionToken(),
+			UserID:    u.ID,
+		}
+		sessions[s.Token] = s
+
+		return s, nil
+	}
+	storage.onFindByToken = func(
+		_ context.Context,
+		token aghuser.SessionToken,
+	) (s *aghuser.Session, err error) {
+		return sessions[token], nil
+	}
+	storage.onDeleteByToken = func(_ context.Context, token aghuser.SessionToken) (err error) {
+		delete(sessions, token)
+
+		return nil
+	}
+	storage.onClose = func() (err error) { return nil }
+	t.Cleanup(func() { require.NoError(t, storage.Close()) })
+
+	auth := &auth{
+		logger:         testLogger,
+		rateLimiter:    emptyRateLimiter{},
+		trustedProxies: testTrustedProxies,
+		sessions:       storage,
+		users:          users,
+	}
+
+	mw := &webMw{}
+	mux := http.NewServeMux()
+	httpReg := aghhttp.NewDefaultRegistrar(mux, mw.wrap)
+	tlsManager, err := aghtls.NewDefaultManager(testutil.ContextWithTimeout(t, testTimeout), &aghtls.DefaultManagerConfig{
+		Logger: testLogger,
+	})
+	require.NoError(t, err)
+	web := newTestWeb(t, &webConfig{
+		auth:       auth,
+		baseLogger: testLogger,
+		httpReg:    httpReg,
+		mux:        mux,
+		tlsManager: tlsManager,
+	})
+	mw.set(web)
+
+	return auth.middleware().Wrap(mux), sessions
+}
+
 func newHomeProfileOracleHandler(
 	t *testing.T,
 	users []*aghuser.User,

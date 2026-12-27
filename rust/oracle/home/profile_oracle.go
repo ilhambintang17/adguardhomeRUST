@@ -1,5 +1,5 @@
-// Command profile_oracle runs the live Go home profile handlers through their
-// real ServeMux and middleware, without changing files under internal/.
+// Command profile_oracle runs the live Go home profile and auth handlers through
+// their real ServeMux and middleware, without changing files under internal/.
 package main
 
 import (
@@ -59,7 +59,7 @@ func run(ctx context.Context) (err error) {
 		"-overlay",
 		overlayPath,
 		"-run",
-		"^(TestHomeProfileOracle|TestWeb_HandleGetProfile|TestWeb_HandlePutProfile)$",
+		"^(TestHomeProfileOracle|TestHomeAuthOracle|TestWeb_HandleGetProfile|TestWeb_HandlePutProfile|TestAuthMiddlewareDefault|TestAuthMiddlewareDefault_public|TestAuth_ServeHTTP_auth|TestAuth_ServeHTTP_logout)$",
 		"./internal/home",
 	)
 	cmd.Dir = root
@@ -68,9 +68,11 @@ func run(ctx context.Context) (err error) {
 	cmd.Env = append(os.Environ(),
 		"AGH_HOME_PROFILE_ORACLE=1",
 		"AGH_HOME_PROFILE_CASES="+filepath.Join(root, "rust", "oracle", "home", "profile_cases.jsonl"),
+		"AGH_HOME_AUTH_ORACLE=1",
+		"AGH_HOME_AUTH_CASES="+filepath.Join(root, "rust", "oracle", "home", "auth_cases.jsonl"),
 	)
 	if err = cmd.Run(); err != nil {
-		return fmt.Errorf("run Go profile oracle: %w", err)
+		return fmt.Errorf("run Go home profile/auth oracle: %w", err)
 	}
 
 	return nil

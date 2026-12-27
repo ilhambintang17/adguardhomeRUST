@@ -1,7 +1,7 @@
 # Scope 12 Go test map: home routes and application
 
 This is a Go-source inventory for Scope 12. It is not proof of Rust parity.
-`rust/oracle/home/` now contains a profile-only live Go oracle. The
+`rust/oracle/home/` now contains live profile and auth/session Go oracles. The
 `agh-home` crate and all Rust route comparisons remain absent.
 
 `internal/home` installs routes on a shared mux. The module tests listed below
@@ -25,7 +25,7 @@ Status labels:
 
 | Routes | Existing Go tests | Existing Rust evidence | Gaps / boundaries |
 |---|---|---|---|
-| `POST /control/login`, `GET /control/logout` | `internal/home/authhttp_internal_test.go::TestAuth_ServeHTTP_firstRun`, `::TestAuth_ServeHTTP_auth`, `::TestAuth_ServeHTTP_logout`, `::TestAuthMiddlewareDefault`, `::TestAuthMiddlewareDefault_public`; `internal/home/authglinet_internal_test.go::TestAuthMiddlewareGLiNet`; `internal/home/auth_internal_test.go::TestAuth_UsersList`; `internal/home/authratelimiter_internal_test.go::TestAuthRateLimiter_Cleanup`, `::TestAuthRateLimiter_Check`, `::TestAuthRateLimiter_Inc`, `::TestAuthRateLimiter_Remove` | NO RUST HOME ORACLE | Auth tests exercise cookie/basic-auth, first-run redirects, public routes, logout, and rate limiting at handler/middleware boundaries. No home route differential for cookie attributes, complete status/header/body, session persistence/reopen, or combined mux policy. Use a temporary sessions DB and dummy credentials. |
+| `POST /control/login`, `GET /control/logout` | `internal/home/authhttp_internal_test.go::TestAuth_ServeHTTP_firstRun`, `::TestAuth_ServeHTTP_auth`, `::TestAuth_ServeHTTP_logout`, `::TestAuthMiddlewareDefault`, `::TestAuthMiddlewareDefault_public`; `internal/home/authglinet_internal_test.go::TestAuthMiddlewareGLiNet`; `internal/home/auth_internal_test.go::TestAuth_UsersList`; `internal/home/authratelimiter_internal_test.go::TestAuthRateLimiter_Cleanup`, `::TestAuthRateLimiter_Check`, `::TestAuthRateLimiter_Inc`, `::TestAuthRateLimiter_Remove` | **GO ORACLE PASS** for nine `auth_cases.jsonl` inputs; NO RUST HOME ORACLE | The live overlay covers login success, bad password, malformed JSON, Basic Auth, session cookie, logout, and use of a revoked cookie. It uses in-memory user/session fakes and records the actual cookie/header/body plus session counts. It does not reopen persistent sessions or exercise rate-limit thresholds. The direct-mux `GET /control/login` method mismatch has no exact Go route test and remains untested. The no-cookie and malformed-cookie logout inputs are intercepted by auth middleware (401), so `handleLogout`'s direct no-cookie redirect and invalid-token branch remain untested. `TestAuth_ServeHTTP_auth//control/status` fails at baseline (expected 200, actual 500); see evidence below. |
 | `GET /control/install/get_addresses`, `POST /control/install/check_config`, `POST /control/install/configure`, `/install.html` | `internal/home/authhttp_internal_test.go::TestAuth_ServeHTTP_firstRun` subtests `get_addresses`, `check_config`, `configure`; the root/install/mobileconfig rows in the same test assert first-run redirect behavior | NO RUST HOME ORACLE | The three endpoint cases mostly assert status for minimal requests; no successful configure/rollback matrix. `get_addresses` reads real interface inventory; check/configure can run `autofix`, set a static IP, bind DNS/web ports, start modules, create users, and write config. Keep those effects blocked. |
 | `GET /control/profile`, `PUT /control/profile/update` | `internal/home/profilehttp_internal_test.go::TestWeb_HandleGetProfile`, `::TestWeb_HandlePutProfile`; auth wrapper cases in `TestAuth_ServeHTTP_auth` and `TestAuth_ServeHTTP_logout` | **GO ORACLE PASS**, `profile_cases.jsonl` and `profile_overlay.go.overlay`; still NO RUST HOME ORACLE | The live oracle calls the installed-mode mux with `webMw` and auth middleware, records raw headers/body/config state, and writes the handler update through a recording `ConfigModifier` to a test-owned temp file. Userless GET, protected unauthenticated GET, successful PUT, no-op PUT, method/content-type/body/language/theme validation are included. It does not compare Rust. |
 | `/apple/doh.mobileconfig`, `/apple/dot.mobileconfig` | `internal/home/mobileconfig_internal_test.go::TestMobileConfigHandler_HandleMobileConfigDoH`, `::TestMobileConfigHandler_HandleMobileConfigDoT`; first-run redirect cases in `TestAuth_ServeHTTP_firstRun` | NO RUST HOME ORACLE | Existing tests target handler payloads; no application wrapper/mux comparison. Check generated UUID/payload identifiers before choosing deterministic comparison; do not normalize without source-backed justification. |
@@ -51,7 +51,7 @@ Cross-cutting Go tests: `internal/home/middlewares_internal_test.go::TestLimitRe
 | Stats: `GET /control/stats`, `POST /control/stats_reset`, `GET /control/stats/config`, `PUT /control/stats/config/update` | `internal/stats/http_internal_test.go::TestHandleStatsConfig`, `::TestStatsCtx_handleStats` | `rust/oracle/stats/GO-TEST-MAP.md` maps stats/reset to module oracle and marks config as **SCOPE 12** | MODULE PARTIAL. App route and auth not covered; test invalid `recent`, reset, and config bounds without sharing a live DB. |
 | DHCP: `GET /control/dhcp/status`, `/interfaces`; POST `set_config`, `find_active_dhcp`, `add_static_lease`, `remove_static_lease`, `update_static_lease`, `reset`, `reset_leases` | `internal/dhcpd/http_unix_internal_test.go::TestServer_handleDHCPStatus`, `::TestServer_HandleUpdateStaticLease`, `::TestServer_HandleUpdateStaticLease_validation`; Windows `internal/dhcpd/http_windows_internal_test.go::TestServer_notImplemented` | `rust/oracle/dhcp/GO-TEST-MAP.md` has HTTP static-lease route cases and status is partial; this is module-level | MODULE PARTIAL. No home mux/auth oracle. `interfaces` depends on real host inventory; `find_active_dhcp` probes; reset/config can change live service state. Do not exercise those host paths. |
 | TLS: `GET /control/tls/status`, `POST /control/tls/configure`, `POST /control/tls/validate` | `internal/home/web_internal_test.go::TestWebAPI_HandleTLSConfigure`, `::TestWebAPI_HandleTLSConfigure_busyPort`, `::TestWebAPI_HandleTLSStatus`, `::TestWebAPI_ValidateTLSSettings`, `::TestWebAPI_HandleTLSValidate` | No Scope 12 oracle | Tests cover handler/config validation, not app auth/wrappers. Use the existing test certificate fixtures and loopback high ports; no privileged or host listener. |
-| Status and version: `GET /control/status`, `/control/version.json` | `internal/home/authhttp_internal_test.go::TestAuth_ServeHTTP_firstRun` redirect rows; `::TestAuth_ServeHTTP_auth` status/version auth-status rows | No Scope 12 oracle | GO TEST PARTIAL: only route/authorization statuses in those cases; no fixed status/version payload oracle. Version response can call the updater/network unless disabled or stubbed. |
+| Status and version: `GET /control/status`, `/control/version.json` | `internal/home/authhttp_internal_test.go::TestAuth_ServeHTTP_firstRun` redirect rows; `::TestAuth_ServeHTTP_auth` status/version auth-status rows | No Scope 12 oracle | GO TEST PARTIAL: `TestAuth_ServeHTTP_auth` passes profile, profile-update, and version rows, but all three status row requests (unauthenticated, Basic Auth, cookie) return 500 instead of the asserted 200 in both overlay and no-overlay runs. No fixed status/version payload oracle. Version response can call the updater/network unless disabled or stubbed. |
 | Update: `POST /control/update` | `TestAuth_ServeHTTP_firstRun` only tests first-run redirect for the path. No direct update handler test found. | No Scope 12 oracle; ADR-007 specifies updater disabled in Rust | BLOCKED SIDE EFFECT. Do not send this request to the Go binary or invoke an updater. Rust must test the disabled endpoint with an internal fake/no-op boundary and record that Go response parity is not directly tested. |
 
 ## Group 4 — main, CLI, signals, log, frontend
@@ -102,16 +102,63 @@ The runner invokes only `TestHomeProfileOracle`,
 PASS; the two upstream tests and the 12-input oracle passed. The actual run used
 an isolated `/tmp/agh-home-profile-s1os-*` directory and removed it afterwards.
 
-Not covered by this oracle: a successful authenticated profile GET with a
-session/name, login/logout, first-run install, mobileconfig, and any Rust
-comparison. These remain open.
+Not covered by the profile cases: first-run install, mobileconfig, and any Rust
+comparison. Authenticated profile GET, login, and logout have separate Go cases
+below; no Rust route comparison exists yet.
+
+## Implemented Go oracle: auth and sessions
+
+The auth cases use the same temporary Go overlay and the installed-mode mux
+plus the real default auth middleware. `auth_cases.jsonl` contains requests
+only. The test uses a bcrypt-backed dummy user, an in-memory user DB, and an
+in-memory session store; it does not open a session database or bind a socket.
+The login token and cookie expiry are generated by Go and printed as observed
+  output, never stored as expected values. Cases that reuse a cookie take it from
+the actual preceding response.
+
+| Input case | Go status | Additional observed behavior |
+|---|---:|---|
+| `login_success` | 200 | `OK\n`; actual `agh_session` cookie has `Path=/`, HttpOnly, SameSite=Lax, future expiry; sessions 0→1. |
+| `profile_with_session`, `profile_with_basic_auth` | 200 | `/control/profile` returns the authenticated username; session count remains 1. |
+| `login_bad_password` | 403 | `invalid username or password\n`; session count unchanged. |
+| `login_malformed_json` | 400 | Actual JSON decode error body captured; session count unchanged. |
+| `logout_without_auth`, `logout_malformed_cookie` | 401 | Auth middleware rejects before `handleLogout`; session count unchanged. |
+| `logout_with_session` | 302 | `Location: /login.html`; actual cookie is cleared with an expired timestamp; session count 1→0. |
+| `profile_after_logout` | 401 | Reusing the original cookie does not restore the deleted session. |
+
+The custom `TestHomeAuthOracle` passed all nine inputs. In the targeted overlay
+run, `TestAuthMiddlewareDefault`, `TestAuthMiddlewareDefault_public`,
+`TestAuth_ServeHTTP_logout`, and both profile tests passed as well. The complete
+runner exits 1 only because `TestAuth_ServeHTTP_auth//control/status` has the
+same failure without the overlay: its three status requests expect 200 and get
+500, while the profile, profile-update, and version subtests pass. This is
+existing Go baseline evidence, not an auth-oracle mismatch.
+
+Not covered by these auth cases: persistent session storage/reopen, rate-limit
+thresholds and Retry-After, GL.iNet auth, first-run login/install setup,
+`handleLogout`'s direct no-cookie redirect or malformed-token response, and any
+Rust comparison. The two direct logout branches are bypassed because configured
+users make the auth middleware reject those requests first.
+
+Exact baseline diagnostic, run without the overlay in a fresh Go cache:
+
+```sh
+set -eu
+tmpdir=$(mktemp -d /tmp/agh-home-auth-baseline-s1os-XXXXXX)
+trap 'rm -rf "$tmpdir"' EXIT
+GOCACHE="$tmpdir/gocache" TMPDIR="$tmpdir" rtk proxy go test -count=1 -v -run '^TestAuth_ServeHTTP_auth$' ./internal/home
+```
+
+Result: exit 1, `TestAuth_ServeHTTP_auth//control/status` expected 200, actual
+500; the other three named route rows passed. The overlay runner command and
+its full result are recorded in `rust/HANDOFF.md`.
 
 ## Oracle-first queue
 
 1. Add a Go oracle only after the coordinator defines the app harness boundary.
    Prefer direct deterministic handlers and a constructed mux; do not start the
    full daemon or make host requests.
-2. Begin with auth/profile and route registration. Capture exact Go status,
+2. Continue auth/profile and route registration. Capture exact Go status,
    headers, body bytes, cookies, and state changes. Keep first-run and
    installed-mode requests distinct.
 3. Port module HTTP cases that are already live in the Go tests, while retaining

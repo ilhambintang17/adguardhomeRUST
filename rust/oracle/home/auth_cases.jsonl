@@ -1,0 +1,9 @@
+{"id":"login_success","method":"POST","path":"/control/login","content_type":"application/json","body":"{\"name\":\"home-oracle-user\",\"password\":\"home-oracle-password\"}"}
+{"id":"profile_with_session","method":"GET","path":"/control/profile","cookie_from":"login_success"}
+{"id":"profile_with_basic_auth","method":"GET","path":"/control/profile","basic_auth":true}
+{"id":"login_bad_password","method":"POST","path":"/control/login","content_type":"application/json","body":"{\"name\":\"home-oracle-user\",\"password\":\"wrong-password\"}"}
+{"id":"login_malformed_json","method":"POST","path":"/control/login","content_type":"application/json","body":"{\"name\":"}
+{"id":"logout_without_auth","method":"GET","path":"/control/logout"}
+{"id":"logout_malformed_cookie","method":"GET","path":"/control/logout","cookie_value":"not-hex"}
+{"id":"logout_with_session","method":"GET","path":"/control/logout","cookie_from":"login_success"}
+{"id":"profile_after_logout","method":"GET","path":"/control/profile","cookie_from":"login_success"}

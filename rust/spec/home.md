@@ -136,21 +136,32 @@ Start with deterministic handler semantics that can be exercised with in-memory
 requests and temporary files:
 
 - Login accepts the Go `loginJSON` fields (`name`, `password`); compare status,
-  redirect, and session-cookie attributes. Use only dummy test credentials.
+  redirect, and session-cookie attributes. Use only dummy test credentials. The
+  live Go auth oracle now covers successful login, bad password, malformed JSON,
+  Basic Auth, a reused session cookie, logout, and rejection after logout using
+  in-memory user/session fakes. It does not cover persistent session reopen or
+  rate-limit thresholds. The direct-mux `GET /control/login` method mismatch is
+  not covered by an exact Go route test and remains untested.
 - Profile update uses the Go `profileJSON` fields (`language`, `theme`); the Go
   test fixes method, content-type, empty-body, invalid-language, and invalid
   theme responses.
 - Querylog, stats, filtering, rewrite, clients, DNS config, and static DHCP
   handlers can be tested with fixed JSON bodies and temporary state. Preserve
   status, response bytes/JSON, headers, and the resulting state transition.
-- Existing tests use `httptest` directly in places. A future home oracle must
-  additionally exercise the shared mux and wrappers with the same request,
-  because direct handler tests do not cover app registration or auth policy.
-- A live Go-only profile oracle is now implemented in
-  `rust/oracle/home/profile_oracle.go`. Its input rows are in
-  `profile_cases.jsonl`; the overlay test records actual Go status, headers,
-  body, config state, and `ConfigModifier` calls after `ServeMux` routing. It
-  has no response golden and proves no Rust behavior.
+- Existing tests use `httptest` directly in places. The profile and auth
+  oracles exercise the shared mux and wrappers; remaining subsystem route
+  oracles must do the same because direct handler tests do not cover app
+  registration or auth policy.
+- Live Go-only profile and auth oracles are implemented in
+  `rust/oracle/home/profile_oracle.go`. Their input rows are in
+  `profile_cases.jsonl` and `auth_cases.jsonl`; overlay tests record actual Go
+  status, headers, body, and observable state after `ServeMux` routing. Profile
+  requests record config state and `ConfigModifier` calls. Auth requests record
+  session counts and actual dynamic cookie values. They have no response
+  goldens and prove no Rust behavior. The runner also includes existing auth
+  middleware/logout and profile tests; the existing
+  `TestAuth_ServeHTTP_auth//control/status` subtest fails in the no-overlay Go
+  baseline (expected 200, actual 500), while its other route subtests pass.
 - Keep times, session databases, filter inputs, and config files in test-owned
   temporary directories. If a response includes generated identifiers or
   timestamps, first identify the Go source of that value and make the input
@@ -173,9 +184,11 @@ oracle or app replay:
   embedded artifact and assert route/static responses.
 
 The profile oracle passed for userless GET, protected unauthenticated GET,
-valid and unchanged PUT, wrong-method and request-validation errors. It uses
-temporary sessions/config snapshot files. Authenticated profile identity, the
-rest of the route groups, and all Rust comparisons are still open; see
+valid and unchanged PUT, wrong-method and request-validation errors. The auth
+oracle passed nine request cases for login, session, Basic Auth, logout, and
+stale-cookie rejection with in-memory user/session state. The broader targeted
+runner remains nonzero only because the Go baseline status subtest returns 500.
+The rest of the route groups and all Rust comparisons are still open; see
 `rust/oracle/home/GO-TEST-MAP.md` for exact case IDs and status evidence.
 
 ## Smallest implementation order
