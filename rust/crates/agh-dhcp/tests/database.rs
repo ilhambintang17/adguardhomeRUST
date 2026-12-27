@@ -1112,7 +1112,12 @@ fn differential_legacy_packet_parsers_match_go() -> Result<(), Box<dyn std::erro
             LegacyV4Server::new(config, Vec::new())?.handle_packet(&packet, now)
         };
 
-        if outcome == "parse_error" {
+        if outcome == "panic" {
+            panic!(
+                "Go oracle panicked while parsing: case={cases}, ipv6={ipv6}, packet={}",
+                base64(&packet)
+            );
+        } else if outcome == "parse_error" {
             assert!(
                 actual.is_err(),
                 "Go rejected packet but Rust accepted it: case={cases}, ipv6={ipv6}, packet={}",
