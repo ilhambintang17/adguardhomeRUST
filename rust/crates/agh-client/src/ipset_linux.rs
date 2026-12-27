@@ -528,6 +528,7 @@ impl LinuxIpSetBackend {
         })
     }
 
+    #[cfg(test)]
     fn from_connections(ipv4: Box<dyn IpSetConnection>, ipv6: Box<dyn IpSetConnection>) -> Self {
         Self { ipv4, ipv6 }
     }
