@@ -1,5 +1,7 @@
 # Scope 8 Go test map: clients and address processing
 
+Rust consumer coverage is in agh-client/tests/oracle.rs::representable_golden_client_cases_match_public_api. It reads the same five cases and golden rows, checking storage operations, DHCP-MAC lookup, DHCP/ARP runtime source selection, and WHOIS redirects against the public crate API. It compares only persistent identity projections (name, uid, normalized ids), because the crate has no settings or upstream model. The six apply_filtering steps are explicitly skipped because filtering settings belong to another scope; this test does not establish filtering parity. Address processor worker behavior remains covered only by its separate focused tests.
+
 Fixed input cases are in `cases.jsonl`; `cases_test.go` asserts persistent add/update/find/remove/conflict behavior, subnet-only settings, client settings by DHCP MAC, DHCP/ARP runtime sources, and WHOIS parse/redirect with the dialed hosts, and compares all output with `golden.jsonl`. `address_processing_test.go` uses a local rDNS exchanger, `net.Pipe` WHOIS stub, and a mutable loopback-free ARP stub to verify address updates and ARP refresh.
 
 | Go test | Oracle case or status | What the evidence covers / remains open |

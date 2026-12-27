@@ -63,5 +63,20 @@ rows remain open.
 - Finish the complete upstream Go test map, 600-second differential fuzz,
   fmt/clippy/workspace/aarch64 checks, review, and merge.
 
+## Rust consumer for client oracle goldens (pending verification)
+
+Added tests/oracle.rs to read the existing rust/oracle/client/cases.jsonl and
+golden.jsonl without changing either file. It replays public agh-client
+identity/storage operations, DHCP-MAC lookup, DHCP/ARP runtime source
+selection, and the WHOIS redirect fixture against the recorded Go output.
+Client comparisons project only name, uid, and normalized ids, since the
+crate's public PersistentClient has no settings, blocked-service, or upstream
+fields. The six apply_filtering steps are explicitly excluded because
+filtering settings are owned by another scope.
+
+The test has not run yet because another agent holds the Cargo slot. Do not
+report it as PASS until the focused Cargo test completes. If it is red, retain
+the exact result and fix it only in a separately scoped production change.
+
 The crate remains incomplete. Do not mark Scope 8 complete from this
 checkpoint.
