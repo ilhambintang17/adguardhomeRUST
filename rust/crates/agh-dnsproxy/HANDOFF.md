@@ -2,9 +2,12 @@
 
 ## Current takeover state — 2026-12-27
 
-Branch `s3-dnsproxy`, worktree `.worktrees/s3-dnsproxy`, HEAD
-`8ee71dd1` (`wip: reuse DoT and DoH connections, handoff`). Worktree was clean
-at takeover. No merge or new commit has been made in this takeover yet.
+Branch `s3-dnsproxy`, worktree `.worktrees/s3-dnsproxy`. The latest scoped test
+commit is `a29af82` (`wip: add DoT and truncated DoQ cases`). It adds serial
+DoT reuse/restart, a stalled pooled DoT deadline, and truncated DoQ listener
+cases. They are not yet run because the Cargo slot is held by the DHCP agent.
+`rustfmt --edition 2024 --check` and `git diff --check` passed on the test
+changes; this does not establish compilation or behavior.
 
 Scope 5 source already contains DoT, DoH over H1/H2/H3, DoQ, and DNSCrypt
 upstreams; DNS stamps; ALPN handling; 0-RTT; QUIC connection reuse; DoT/DoH
@@ -32,10 +35,10 @@ Open work for this scope:
 - Rerun the current oracle suite and then run 600 seconds of differential fuzz
   after the last source change. Previous fuzz numbers are historical and do
   not satisfy this rerun.
-- Complete the rows and gaps in [GO-TEST-MAP.md](GO-TEST-MAP.md). In
-  particular, current Rust tests do not cover DoT concurrent exchange/pool
-  reconnect/pool deadline, truncated DoQ listener requests, bootstrap timeout,
-  or local-only encrypted bootstrap fallback.
+- Complete the rows and gaps in [GO-TEST-MAP.md](GO-TEST-MAP.md). The new DoT
+  pool reconnect/deadline and truncated DoQ tests are explicitly pending. The
+  map still records DoT concurrent exchange, bootstrap timeout, and local-only
+  encrypted bootstrap fallback as gaps.
 - Exact-name Go test audit now includes `upstream`, encrypted `proxy` listener,
   and `internal/bootstrap` `Test`/`Fuzz` declarations. There are no Go `Fuzz*`
   targets in those transport packages; the required 600-second campaign is
