@@ -28,6 +28,11 @@ evidence for them.
   on the current source.
 - `cargo clippy --manifest-path rust/Cargo.toml -p agh-client --all-targets
   -- -D warnings` — PASS on the current source.
+- After those PASS results, the identity test was expanded to all 15 upstream
+  `TestPersistent_EqualIDs` cases and storage tests were added for all four
+  clash kinds, link-local subnet lookup, and name-order iteration. These
+  additions have not been formatted or run yet; the counts above do not cover
+  them.
 - `go test ./...` in `rust/oracle/client` passed before the latest Rust-only
   module additions. No current full differential result, 600-second fuzz,
   workspace gate, aarch64 check, or independent review is available.

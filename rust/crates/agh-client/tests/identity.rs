@@ -26,31 +26,147 @@ fn set_ids_groups_sorts_and_normalizes_like_go() -> Result<(), agh_base::Error> 
 }
 
 #[test]
-fn equal_ids_ignores_order_but_compares_each_identifier_kind() -> Result<(), agh_base::Error> {
-    let mut left = PersistentClient::new("left", "uid-left");
-    left.set_ids([
-        "192.0.2.10",
-        "198.51.100.0/24",
-        "aa:bb:cc:dd:ee:10",
-        "kid-id",
-    ])?;
-    let mut same = PersistentClient::new("same", "uid-same");
-    same.set_ids([
-        "kid-id",
-        "aa:bb:cc:dd:ee:10",
-        "198.51.100.0/24",
-        "192.0.2.10",
-    ])?;
-    let mut different = PersistentClient::new("different", "uid-different");
-    different.set_ids([
-        "192.0.2.10",
-        "198.51.100.0/24",
-        "aa:bb:cc:dd:ee:11",
-        "kid-id",
-    ])?;
+fn persistent_equal_ids_matches_all_go_identifier_cases() -> Result<(), agh_base::Error> {
+    let cases: &[(&str, &[&str], &[&str], bool)] = &[
+        ("single_ip", &["1.1.1.1"], &["1.1.1.1"], true),
+        ("single_ip_not_equal", &["1.1.1.1"], &["2.2.2.2"], false),
+        (
+            "ips_not_equal",
+            &["1.1.1.1", "2.2.2.2"],
+            &["1.1.1.1", "0.0.0.0"],
+            false,
+        ),
+        (
+            "ips_mixed_equal",
+            &["1.1.1.1", "2.2.2.2"],
+            &["2.2.2.2", "1.1.1.1"],
+            true,
+        ),
+        ("single_subnet", &["1.1.1.1/11"], &["1.1.1.1/11"], true),
+        (
+            "subnets_not_equal",
+            &["1.1.1.1", "2.2.2.2", "1.1.1.1/11", "2.2.2.2/22"],
+            &["1.1.1.1", "2.2.2.2", "1.1.1.1/11", "0.0.0.0/0"],
+            false,
+        ),
+        (
+            "subnets_mixed_equal",
+            &["1.1.1.1", "2.2.2.2", "1.1.1.1/11", "2.2.2.2/22"],
+            &["2.2.2.2/22", "1.1.1.1/11", "2.2.2.2", "1.1.1.1"],
+            true,
+        ),
+        ("single_mac", &["11-11-11-11-11-11"], &["11-11-11-11-11-11"], true),
+        (
+            "single_mac_not_equal",
+            &["11-11-11-11-11-11"],
+            &["22-22-22-22-22-22"],
+            false,
+        ),
+        (
+            "macs_not_equal",
+            &[
+                "1.1.1.1",
+                "2.2.2.2",
+                "1.1.1.1/11",
+                "2.2.2.2/22",
+                "11-11-11-11-11-11",
+                "22-22-22-22-22-22",
+            ],
+            &[
+                "1.1.1.1",
+                "2.2.2.2",
+                "1.1.1.1/11",
+                "2.2.2.2/22",
+                "11-11-11-11-11-11",
+                "00-00-00-00-00-00",
+            ],
+            false,
+        ),
+        (
+            "macs_mixed_equal",
+            &[
+                "1.1.1.1",
+                "2.2.2.2",
+                "1.1.1.1/11",
+                "2.2.2.2/22",
+                "11-11-11-11-11-11",
+                "22-22-22-22-22-22",
+            ],
+            &[
+                "22-22-22-22-22-22",
+                "11-11-11-11-11-11",
+                "2.2.2.2/22",
+                "1.1.1.1/11",
+                "2.2.2.2",
+                "1.1.1.1",
+            ],
+            true,
+        ),
+        ("single_client_id", &["client1"], &["client1"], true),
+        (
+            "single_client_id_not_equal",
+            &["client1"],
+            &["client2"],
+            false,
+        ),
+        (
+            "client_ids_not_equal",
+            &[
+                "1.1.1.1",
+                "2.2.2.2",
+                "1.1.1.1/11",
+                "2.2.2.2/22",
+                "11-11-11-11-11-11",
+                "22-22-22-22-22-22",
+                "client1",
+                "client2",
+            ],
+            &[
+                "1.1.1.1",
+                "2.2.2.2",
+                "1.1.1.1/11",
+                "2.2.2.2/22",
+                "11-11-11-11-11-11",
+                "22-22-22-22-22-22",
+                "client1",
+                "client0",
+            ],
+            false,
+        ),
+        (
+            "client_ids_mixed_equal",
+            &[
+                "1.1.1.1",
+                "2.2.2.2",
+                "1.1.1.1/11",
+                "2.2.2.2/22",
+                "11-11-11-11-11-11",
+                "22-22-22-22-22-22",
+                "client1",
+                "client2",
+            ],
+            &[
+                "client2",
+                "client1",
+                "22-22-22-22-22-22",
+                "11-11-11-11-11-11",
+                "2.2.2.2/22",
+                "1.1.1.1/11",
+                "2.2.2.2",
+                "1.1.1.1",
+            ],
+            true,
+        ),
+    ];
 
-    assert!(left.equal_ids(&same));
-    assert!(!left.equal_ids(&different));
+    for (name, ids, previous_ids, want) in cases {
+        let mut current = PersistentClient::new("current", "uid-current");
+        current.set_ids(ids.iter().copied())?;
+        let mut previous = PersistentClient::new("previous", "uid-previous");
+        previous.set_ids(previous_ids.iter().copied())?;
+
+        assert_eq!(current.equal_ids(&previous), *want, "case: {name}");
+    }
 
     Ok(())
 }

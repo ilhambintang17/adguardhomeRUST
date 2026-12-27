@@ -149,3 +149,61 @@ fn subnet_conflicts_are_exact_and_cidr_lookup_is_exact() -> Result<(), Error> {
 
     Ok(())
 }
+
+#[test]
+fn index_clashes_cover_ip_subnet_mac_and_client_id() -> Result<(), Error> {
+    for (name, id) in [
+        ("ip", "1.1.1.1"),
+        ("subnet", "2.2.2.0/24"),
+        ("mac", "11:11:11:11:11:11"),
+        ("client_id", "client-id"),
+    ] {
+        let mut storage = Storage::default();
+        let mut existing = PersistentClient::new(format!("existing-{name}"), "uid-existing");
+        existing.set_ids([id])?;
+        storage.add(existing)?;
+
+        let mut duplicate = PersistentClient::new(format!("duplicate-{name}"), "uid-duplicate");
+        duplicate.set_ids([id])?;
+        assert!(storage.add(duplicate.clone()).is_err(), "{name} collision");
+
+        assert!(storage.remove_by_name(&format!("existing-{name}")));
+        assert!(storage.add(duplicate).is_ok(), "{name} after removal");
+    }
+
+    Ok(())
+}
+
+#[test]
+fn subnet_lookup_strips_zone_for_link_local_addresses() -> Result<(), Error> {
+    let mut storage = Storage::default();
+    let mut link_local = PersistentClient::new("link-local", "uid-link-local");
+    link_local.set_ids(["fe80::/16"])?;
+    storage.add(link_local)?;
+
+    let remote = Addr::parse("fe80::abcd:abcd:abcd:ab%eth0")?;
+    assert_eq!(
+        storage.find_by_ip(&remote).map(PersistentClient::name),
+        Some("link-local")
+    );
+
+    Ok(())
+}
+
+#[test]
+fn range_by_name_is_sorted_like_go_storage() -> Result<(), Error> {
+    let mut storage = Storage::default();
+    for (name, id) in [("zulu", "zulu-id"), ("alpha", "alpha-id"), ("mike", "mike-id")] {
+        let mut client = PersistentClient::new(name, format!("uid-{name}"));
+        client.set_ids([id])?;
+        storage.add(client)?;
+    }
+
+    let names: Vec<_> = storage
+        .range_by_name()
+        .map(PersistentClient::name)
+        .collect();
+    assert_eq!(names, ["alpha", "mike", "zulu"]);
+
+    Ok(())
+}
