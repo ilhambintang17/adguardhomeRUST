@@ -96,6 +96,9 @@ impl LegacyV6Server {
         response.push(response_type);
         response.extend_from_slice(&request.transaction_id);
         push_v6_option(&mut response, DHCPV6_CLIENT_ID, client_id)?;
+        if request.message_type == DHCPV6_SOLICIT && rapid_commit {
+            push_v6_option(&mut response, DHCPV6_RAPID_COMMIT, &[])?;
+        }
         push_v6_option(&mut response, DHCPV6_SERVER_ID, &self.config.server_id)?;
 
         if let Some(index) = lease

@@ -33,7 +33,7 @@ Case names refer to `legacy_test.go`; their full output is in
 | `TestIPRange_Offset` | Exception: internal offsets. Note the observable quirk: a static lease outside the range marks offset 0, so `RangeStart` is never offered (`v4_decline`, `v4_hostname_conflict`). |
 | `TestV6_AddRemove_static` | Partial: `v6_http_static_lifecycle` (add, update, remove, file contents). |
 | `TestV6_AddReplace` | Partial: HTTP replace path only. |
-| `TestV6GetLease` | Partial: Go-only `v6_solicit_request`, `v6_bound_transitions`; Rust wire parity for initial SOLICIT and matching REQUEST is covered by `legacy_v6_solicit_reply_matches_go_wire` and `legacy_v6_request_with_dns_matches_go_wire`; valid DUID-LLT extraction and the no-IA_NA `ADGH` fallback have dedicated regressions. Lease list/file assertions remain Go-only. |
+| `TestV6GetLease` | Partial: Go-only `v6_solicit_request`, `v6_bound_transitions`; Rust wire parity for initial SOLICIT and matching REQUEST is covered by `legacy_v6_solicit_reply_matches_go_wire` and `legacy_v6_request_with_dns_matches_go_wire`; valid DUID-LLT extraction, the no-IA_NA `ADGH` fallback, and Rapid Commit echo have dedicated regressions (Rapid Commit test is pending execution). Lease list/file assertions remain Go-only. |
 | `TestV6GetDynamicLease` | Partial: `v6_exhaustion_and_reclaim`; not the Go fixture. |
 | `TestIP6InRange` | Exception: private helper; no direct case. |
 | `TestV6_FindMACbyIP` | Partial: `lookup` step on one active v6 lease. |

@@ -32,8 +32,10 @@ project completion criteria.
   complete implicit option table remain partial.
 - Initial DHCPv6 packet handling supports SOLICIT/ADVERTISE, matching REQUEST
   and IA validation, DNS option requests, RELEASE replies, DUID-LLT/LL MAC
-  extraction, and Go's default IAID when SOLICIT has no IA_NA. The DHCPv6
-  protocol state machine and config/route integration remain partial.
+  extraction, and Go's default IAID when SOLICIT has no IA_NA. Rapid-commit
+  echo parity now has a direct Go-wire regression and source change, pending
+  execution. The DHCPv6 protocol state machine and config/route integration
+  remain partial.
 - DHCPv4 replies clear unused BOOTP fields like Go, and short datagrams return
   parse errors like the Go parser.
 - Cross-read tests compare Rust loading and storing against the Go
@@ -87,11 +89,16 @@ project completion criteria.
 - `legacy_v6_solicit_with_valid_duid_llt_matches_go_wire` — pass in the last
   complete crate run. `legacy_v6_solicit_without_ia_uses_go_default_iaid` —
   targeted pass after matching Go's `ADGH` fallback.
+- `legacy_v6_rapid_commit_echo_matches_go_wire` and the echo implementation
+  are newly added and not yet run.
 - The latest differential fuzz smoke (`AGH_FUZZ_SECS=3`, seed
   `2026122701`) found a DHCPv4 response mismatch at case 30: Go clears
   `siaddr` (BOOTP bytes 20..24), while Rust preserved it. A fixed Go-wire
-  regression and the zeroing change are now in the worktree, but neither has
-  been rerun yet because A1 currently owns the solo Cargo slot.
+  regression and the zeroing change are now committed, but neither has been
+  rerun yet because the solo Cargo slot is reserved for config fixture triage.
+  Static review also found that Go echoes Rapid Commit option 14 on a
+  rapid-commit SOLICIT; a Rust wire regression and matching source change are
+  now present, also awaiting a Cargo slot.
 - Earlier smoke findings already fixed: implicit DNS option 6; clearing
   `secs`, unused `chaddr`, `sname`, and `file`; short DHCPv4 datagrams as Go
   parse errors; and DHCPv6's `ADGH` default IAID.
@@ -112,8 +119,8 @@ project completion criteria.
   fuzzing for 600 seconds after handler changes. The current Rust packet fuzz
   test is `tests/database.rs::differential_legacy_packet_parsers_match_go`;
   only 2- and 3-second smoke runs have been attempted. The latest one found
-  the `siaddr` mismatch above; run smoke and then 600 seconds after the fix is
-  verified.
+  the `siaddr` mismatch above. Run the fixed tests, smoke, and then 600 seconds
+  after both the `siaddr` and Rapid Commit changes are verified.
 - Run DHCPv4 and DHCPv6 in an isolated namespace/veth, then capture evidence.
 - Namespace setup is currently blocked: `rootlesskit unshare -nm true` returns
   `[rootlesskit:parent] error: failed to start the child: fork/exec /proc/self/exe: operation not permitted`.
