@@ -11,7 +11,7 @@ chmod +x "$C/bin/rootlesskit"
 cd "$ROOT/rust" && CARGO_TARGET_DIR="$ROOT/rust/target/gate" RUSTUP_TOOLCHAIN=1.97 TMPDIR="$C/tmp" PATH="$C/bin:$PATH" cargo test --workspace > "$C/test.log" 2>&1
 e=$?
 echo "exit=$e"
-grep -E '^test result' "$C/test.log" | awk '{p+=$4; f+=$6; i+=$8} END {print "passed="p, "failed="f, "ignored="i, "suites="NR}'
-grep -E 'FAILED|panicked' "$C/test.log" | head
+grep -aE '^test result' "$C/test.log" | awk '{p+=$4; f+=$6; i+=$8} END {print "passed="p, "failed="f, "ignored="i, "suites="NR}'
+grep -aE 'FAILED|panicked' "$C/test.log" | head
 rm -rf "$C/tmp" "$C/bin"
 exit $e
