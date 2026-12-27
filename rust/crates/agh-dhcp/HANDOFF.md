@@ -30,7 +30,7 @@ behavior. The branch `prep-dhcp` is local and unmerged.
 - `tests/service.rs` option strings, hostname cases, and seeded random sequences
   compare against the live Go oracle. `GO-TEST-MAP.md` records remaining gaps.
 
-## Verification (2026-12-28; new fixes pending complete gates)
+## Verification (2026-12-28; veth pending)
 
 Cargo ran through `rust/tools/slot.sh` with `CARGO_BUILD_JOBS=2`, toolchain 1.97.
 The focused deadline test failed before the source change (5.00 s, 11 unrelated
@@ -49,15 +49,19 @@ The prior restricted run's
 `configuration_requests_match_go` error was environmental (Go netlink
 permission denied; Rust could not find the test interface).
 
-`cargo fmt --manifest-path rust/Cargo.toml -p agh-dhcp -- --check`,
-`cargo clippy --manifest-path rust/Cargo.toml -p agh-dhcp --all-targets -- -D
-warnings`, and `cargo check --manifest-path rust/Cargo.toml -p agh-dhcp --target
-aarch64-unknown-linux-gnu` all passed through `rust/tools/slot.sh`.
+- `cargo fmt --manifest-path rust/Cargo.toml -p agh-dhcp -- --check`: PASS.
+- `cargo clippy --manifest-path rust/Cargo.toml -p agh-dhcp --all-targets -- -D warnings`: PASS.
+- `cargo check --manifest-path rust/Cargo.toml -p agh-dhcp --target aarch64-unknown-linux-gnu`: PASS.
+  Each command ran through `rust/tools/slot.sh`.
 
-- Current source still needs post-fix formatting, clippy, aarch64, 600 s fuzz,
-  and veth/netns evidence. The older 601.52 s fuzz (9750 sequences, 336088
-  steps, 165127 writes, 0 Go panics, 0 differences), old 28-frame veth result,
-  and old lint/target checks predate these fixes and do not satisfy those gates.
+- `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601` with
+  `cargo test --manifest-path rust/Cargo.toml -p agh-dhcp --test service
+  random_sequences_match_go -- --exact` through `rust/tools/slot.sh`: PASS,
+  1/1, 601.36 s, no mismatch, panic, or oracle error. The harness does not
+  print sequence/step/write counters on success.
+- The current-source veth/netns test for DHCPv4, DHCPv6 and Router Advertisement
+  remains open. The old 28-frame-per-side result and old lint/target checks
+  predate these fixes and do not satisfy those gates.
 
 Database read, open and replace errors now carry the Go text (`reading db: open
 PATH: ...`, `writing db: ...`); `database_io_errors_match_go` failed before.
