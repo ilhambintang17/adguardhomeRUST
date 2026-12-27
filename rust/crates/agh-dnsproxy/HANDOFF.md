@@ -59,20 +59,32 @@ Open work for this scope:
   matching Go's `Exchange` ordering. The persistent `DotUpstream` keeps pooled
   sockets when resolver answers change; if a pooled exchange fails, reconnect
   dials with the target list resolved for that exchange. A timed out lookup
-  fails before the pool is consulted, as in Go. The fake-dialer unit test covers
-  changed answers, pool reuse, bounded lookup, and reconnect target selection.
-  The focused fake-dial unit test passes (1/1, 0.08 s), and the Go bootstrap
-  timeout oracle passes (1/1, 10.48 s). The first oracle attempt failed to
-  compile because two boxed error types were inferred inconsistently; explicit
-  trait-object coercions fixed that test-only issue. `cargo test -p agh-dnsproxy`
-  then ran 7 unit tests: 6 passed and `upstream_quic::tests::quic_upstreams_accept_resumed_0rtt`
-  failed with OS `Operation not permitted` while opening its QUIC socket. The
-  package is therefore not green; integration tests were not reached in that
-  command. Do not claim full transport validation.
+  fails before the pool is consulted, as in Go. Fake-dialer tests cover changed
+  answers, pool reuse, resolver and candidate error text, deadline-separated
+  TLS dialing, and reconnect target selection. Test-first RED was
+  `cargo test -p agh-dnsproxy --lib dot`: 3 of 4 tests failed on the previous
+  implementation and the existing pool lifecycle test passed. The RED showed a
+  bare resolver error, `no bootstrap addresses` instead of `no addresses`, and
+  a dial delayed 2x the Exchange deadline being canceled; the multi-candidate
+  assertion was not reached until the empty-result assertion was fixed. The
+  current focused run `cargo test -p agh-dnsproxy --lib dot_` passes all 4 DoT
+  unit tests in 0.13 s, and the Go bootstrap timeout oracle passes 1/1 in 10.39 s. The first
+  oracle attempt failed to compile because two boxed error types were inferred
+  inconsistently; explicit trait-object coercions fixed that test-only issue.
+  `cargo test -p agh-dnsproxy` runs 10 unit tests: 9 pass and
+  `upstream_quic::tests::quic_upstreams_accept_resumed_0rtt` fails with OS
+  `Operation not permitted` while opening its QUIC socket; integration tests
+  are not reached. Do not claim full transport validation.
 - DoH and DoQ owned-bootstrap lifecycle parity remains Partial. DoH needs lookup
   tied to HTTP-client/transport creation or reset, and DoQ to QUIC connection
   creation/reconnect. Do not route either transport through the DoT-only API or
   claim generic owned-resolver parity.
+- `cargo fmt --all -- --check` and
+  `cargo clippy -p agh-dnsproxy --all-targets -- -D warnings` pass. The AArch64
+  check is blocked because `aarch64-linux-gnu-gcc` is not installed. The
+  600-second `plain_proxy_go` campaign was attempted but failed in 0.60 s at
+  `tests/oracle.rs:261` when loopback bind returned `Operation not permitted`;
+  zero fuzz scripts ran. `rootlesskit` is not available in PATH.
 - The Go `bootstrap_timeout` oracle case uses a delayed in-process
   `upstream.Resolver` stub; `TestBootstrapTimeout` passed in 0.106 seconds when
   rerun by the coordinator. The Rust test expects constructor return before
@@ -132,17 +144,16 @@ Suggested order once the slot is free:
 1. `AGH_FUZZ_SECS=150` targeted `plain_proxy_go` reruns with `--nocapture`; if
    it fails, preserve the exact failing seed, script, and Rust/Go JSON.
 2. Run the borrowed eager compatibility test, the owned DoT bootstrap oracle,
-   and fake dial-lifecycle unit test, then run the focused suite. These commands
-   were run with `TMPDIR=/tmp/agh-dnsproxy-a3-dot-2dd339f9/tmp` and
-   `GOCACHE=/tmp/agh-dnsproxy-a3-dot-2dd339f9/go-cache`; the first oracle attempt
-   had a compile-only test type-inference failure, then passed after explicit
-   boxed-trait error coercions. The full crate command remains blocked by the
-   unrelated QUIC socket permission error above:
+   and fake dial-lifecycle unit tests, then run the package. The last run used
+   a unique temporary directory and Go cache under `/tmp`; the first oracle
+   attempt had a compile-only error-type inference failure, then passed after
+   explicit boxed-trait coercions. The current package run remains blocked by
+   the QUIC socket permission error above:
 
    ```bash
    RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --test oracle borrowed_bootstrap_constructor_remains_eager -- --exact
    RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --test oracle owned_dot_bootstrap_defers_to_exchange_and_matches_go -- --exact
-   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --lib upstream_tls::dot_bootstrap_tests::dot_bootstrap_refreshes_before_pool_and_reconnects_with_latest_address -- --exact
+   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --lib dot_
    RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy
    ```
 3. Run `AGH_FUZZ_SECS=600` on the full oracle suite after the final source
