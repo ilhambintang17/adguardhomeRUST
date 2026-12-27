@@ -4,7 +4,7 @@ Baca `DECISIONS.md`, `GLOSSARY.md`, `MAP.md`, dan HANDOFF crate/oracle-mu dulu. 
 
 ## Lingkungan
 - Kerja hanya di worktree yang diberikan. Commit lokal kecil dan sering. Jangan push atau pindah branch. Tanpa baris atribusi di commit.
-- Sampai 10 agen berjalan bersamaan. **Setiap** cargo lewat antrean: `sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo ...`. Binary ada di folder slot, bukan `rust/target/`. Jangan benchmark kecuali tugasmu menyuruh.
+- Beberapa agen berjalan bersamaan. **Setiap** cargo lewat antrean: `sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo ...`. Binary ada di folder slot, bukan `rust/target/`. Jangan benchmark kecuali tugasmu menyuruh.
 - Perintah shell diawali `rtk`. CodeGraph sebelum grep (`projectPath` = akar repo utama). Context7 sebelum memakai crate baru.
 - Library AdGuard: `$(go env GOMODCACHE)/github.com/!adguard!team/`.
 - `TMPDIR` unik di `rust/target` worktree-mu, bersihkan sesudahnya.

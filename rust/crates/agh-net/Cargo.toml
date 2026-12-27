@@ -1,0 +1,28 @@
+[package]
+name = "agh-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+agh-base.workspace = true
+agh-json.workspace = true
+agh-os.workspace = true
+agh-urlfilter = { path = "../agh-urlfilter" }
+ed25519-dalek.workspace = true
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+ml-dsa.workspace = true
+num-bigint.workspace = true
+sha2.workspace = true
+nix = { workspace = true, features = ["net"] }
+parking_lot.workspace = true
+socket2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync"] }
