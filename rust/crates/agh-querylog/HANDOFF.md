@@ -5,8 +5,8 @@ Status: **WIP / partial scope 9**. This crate currently covers bounded in-memory
 ## Evidence
 
 - Go oracle baseline passed before the current Rust edits:
-  `go test -count=1 ./rust/oracle/querylog ./rust/oracle/stats` (querylog 13.005 s; stats 3.270 s).
-- Before the latest static parity edits, `cargo test --manifest-path rust/Cargo.toml -p agh-querylog -p agh-stats` passed 4 querylog and 4 stats tests. The latest source changes have not been compiled or tested yet because the coordinator reserved the Cargo slot for a 600-second fuzz run.
+  `rtk proxy env TMPDIR=$PWD/rust/target/oracle-scope9-tmp GOCACHE=$PWD/rust/target/oracle-scope9-cache go test -count=1 ./rust/oracle/querylog ./rust/oracle/stats` (querylog 13.005 s; stats 3.270 s).
+- Before the latest static parity edits, `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-querylog -p agh-stats` passed 4 querylog and 4 stats tests. Current source has 5 querylog tests. The latest source changes have not been compiled or tested because the coordinator reserved the Cargo slot for another task.
 - Five querylog tests cover anonymization, ring retention, memory search, the Go default limit, and a narrow host/client ignore subset. They do not compare Rust results directly with `golden.jsonl`.
 
 ## Known parity gaps
