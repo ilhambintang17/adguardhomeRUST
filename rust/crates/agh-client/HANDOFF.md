@@ -4,8 +4,8 @@ Scope 8 is in progress in worktree `.worktrees/s1-base` (`s1-base`). The crate
 contains persistent client identifiers/storage, WHOIS, runtime source indexing,
 address processing, and an IP set manager core. Focused crate gates now cover
 the current address-processor close and WHOIS multi-address behavior. The crate
-is still incomplete because the Linux IP set adapter and several Go-test-map
-rows remain open.
+is still incomplete because the Linux IPSET adapter has not been tested against
+a real kernel and several Go-test-map rows remain open.
 
 ## Current implementation
 
@@ -25,8 +25,9 @@ rows remain open.
   `nix` netlink socket APIs, encodes list/header/add requests, decodes set
   properties, routes additions to IPv4/IPv6 sockets, and attempts both closes.
   The system factory also skips empty config and treats `EPROTONOSUPPORT` as
-  the optional-feature absence handled by Go. This is unverified because the
-  coordinator has reserved the Cargo slot.
+  the optional-feature absence handled by Go. The coordinator reran the full
+  package and its fake-wire tests successfully; a real kernel/IPSET namespace
+  test is still unverified.
 - Address processor close now returns after closing the input queue, matching
   Go's asynchronous worker shutdown. A local test verifies close returns while
   an updater is blocked and the worker drains queued work asynchronously.
@@ -62,10 +63,12 @@ rows remain open.
 - Add oracle-first cases for every still-partial row in
   `rust/oracle/client/GO-TEST-MAP.md`.
 - Run the kernel-free IPSET wire, list/header decoding, family-routing,
-  absent-family fallback, and joined-close tests. The real backend has not
-  been exercised against a kernel or in a privileged namespace; no such test
-  has run in this checkpoint.
-- Verify the non-Linux unsupported boundary and Go oracle coverage.
+  absent-family fallback, and joined-close tests. Coordinator reran them as
+  part of 23 unit, 5 manager IPSET, and the full package pass. The real backend
+  has not been exercised against a kernel or in a privileged namespace.
+- Verify the non-Linux unsupported boundary under a non-Linux target and add
+  tests for netlink ACK/error/sequence/multipart state and factory
+  `EPROTONOSUPPORT` injection.
 
 Decoder flag regression:
 
@@ -76,10 +79,13 @@ Decoder flag regression:
   rtk sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p
   agh-client ipset::ipset_linux::tests::attribute_decoder_rejects_nested_network_order_flag_combination
   -- --exact` (1 selected, 1 passed after the fix). This is a local result
-  awaiting coordinator rerun.
-- Full `agh-client` package tests, fmt, clippy `-D warnings`, and aarch64 have
-  not been rerun after the decoder change. Keep namespace/kernel validation
-  explicitly unverified until an authorized environment is available.
+  now independently rerun by the coordinator as part of the full package
+  test.
+- Coordinator ran the full package after the decoder and lint changes: 23 unit,
+  6 identity, 5 IPSET, 1 oracle, and 7 storage tests passed. `fmt --check`,
+  clippy `-D warnings`, and aarch64 check passed. The fake-wire adapter tests
+  do not establish real kernel behavior; namespace/kernel validation remains
+  unverified.
 - Complete the Go-facing differential path for the Rust client behavior,
   including runtime/address processing and persistent storage.
 - Finish the complete upstream Go test map, 600-second differential fuzz,
@@ -115,19 +121,20 @@ Local verification after that fix:
 - cargo check --manifest-path rust/Cargo.toml -p agh-client --target
   aarch64-unknown-linux-gnu — passed.
 
-These are local results awaiting coordinator rerun. No golden rows changed.
+These earlier local results were rerun by the coordinator below. No golden
+rows changed.
 
-Coordinator rerun on branch `s1-base`, commit `391f729d`: the focused oracle
-consumer selected exactly one test and passed. The full package command
-`cargo test --offline --manifest-path rust/Cargo.toml -p agh-client` passed
-15 unit, 6 identity, 3 IP set, 1 oracle, and 7 storage tests (0 doc tests).
-Coordinator also reran `cargo fmt --manifest-path rust/Cargo.toml -p
-agh-client -- --check`, `cargo clippy --offline --manifest-path rust/Cargo.toml
--p agh-client --all-targets -- -D warnings`, and
-`cargo check --offline --manifest-path rust/Cargo.toml -p agh-client --target
-aarch64-unknown-linux-gnu`; all passed. These checks still do not cover the
-missing real Linux netfilter adapter, full partial Go map, 600-second client
-differential fuzz, or workspace gate.
+Coordinator rerun on branch `s1-base` after the IPSET backend, decoder guard,
+lockfile, and lint cleanup: `cargo test --offline --manifest-path rust/Cargo.toml
+-p agh-client --all-targets` passed 23 unit, 6 identity, 5 IPSET, 1 oracle, and
+7 storage tests. `cargo fmt --manifest-path rust/Cargo.toml -p agh-client --
+--check`, `cargo clippy --offline --manifest-path rust/Cargo.toml -p agh-client
+--all-targets -- -D warnings`, and `cargo check --offline --manifest-path
+rust/Cargo.toml -p agh-client --target aarch64-unknown-linux-gnu` all passed.
+The coordinator first saw two formatting diffs and two clippy warnings from
+the new adapter; those were fixed and the final rerun was clean. Real kernel
+namespace behavior, the complete Go map, a client 600-second differential, and
+workspace integration remain unverified.
 
 The crate remains incomplete. Do not mark Scope 8 complete from this
 checkpoint.
