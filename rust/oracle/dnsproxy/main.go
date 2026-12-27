@@ -33,21 +33,23 @@ type query struct {
 }
 
 type script struct {
-	Queries        []query `json:"queries"`
-	Mode           string  `json:"mode"`
-	Address        string  `json:"address"`
-	CacheSize      uint64  `json:"cache_size"`
-	MinTTL         uint32  `json:"min_ttl"`
-	MaxTTL         uint32  `json:"max_ttl"`
-	RefuseAny      bool    `json:"refuse_any"`
-	DNS64          bool    `json:"dns64"`
-	UseTCPUpstream bool    `json:"use_tcp_upstream"`
-	RateLimit      uint    `json:"rate_limit"`
-	Allowlisted    bool    `json:"allowlisted"`
-	ECS            bool    `json:"ecs"`
-	DNSSEC         bool    `json:"dnssec"`
-	UpstreamCase   string  `json:"upstream_case"`
-	Concurrent     bool    `json:"concurrent"`
+	Queries        []query  `json:"queries"`
+	Mode           string   `json:"mode"`
+	Address        string   `json:"address"`
+	Bootstrap      []string `json:"bootstrap,omitempty"`
+	Wire           string   `json:"wire,omitempty"`
+	CacheSize      uint64   `json:"cache_size"`
+	MinTTL         uint32   `json:"min_ttl"`
+	MaxTTL         uint32   `json:"max_ttl"`
+	RefuseAny      bool     `json:"refuse_any"`
+	DNS64          bool     `json:"dns64"`
+	UseTCPUpstream bool     `json:"use_tcp_upstream"`
+	RateLimit      uint     `json:"rate_limit"`
+	Allowlisted    bool     `json:"allowlisted"`
+	ECS            bool     `json:"ecs"`
+	DNSSEC         bool     `json:"dnssec"`
+	UpstreamCase   string   `json:"upstream_case"`
+	Concurrent     bool     `json:"concurrent"`
 }
 
 type result struct {
@@ -265,6 +267,47 @@ func runScript(s script) (res result, err error) {
 			return res, parseErr
 		}
 		return result{Address: u.Address()}, nil
+	}
+	if s.Mode == "bootstrap" {
+		ips := make(upstream.StaticResolver, 0, len(s.Bootstrap))
+		for _, text := range s.Bootstrap {
+			ip, parseErr := netip.ParseAddr(text)
+			if parseErr != nil {
+				return res, fmt.Errorf("parsing bootstrap ip %q: %w", text, parseErr)
+			}
+			ips = append(ips, ip)
+		}
+
+		log := slog.New(slog.DiscardHandler)
+		u, parseErr := upstream.AddressToUpstream(s.Address, &upstream.Options{
+			Logger:    log,
+			Bootstrap: ips,
+			Timeout:   time.Second,
+		})
+		if parseErr != nil {
+			return res, parseErr
+		}
+		defer func() { err = errors.Join(err, u.Close()) }()
+
+		wire, decodeErr := hex.DecodeString(s.Wire)
+		if decodeErr != nil {
+			return res, fmt.Errorf("decoding bootstrap query: %w", decodeErr)
+		}
+		request := new(dns.Msg)
+		if unpackErr := request.Unpack(wire); unpackErr != nil {
+			return res, fmt.Errorf("unpacking bootstrap query: %w", unpackErr)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		response, exchangeErr := u.Exchange(ctx, request)
+		if exchangeErr != nil {
+			return res, exchangeErr
+		}
+		responseWire, packErr := response.Pack()
+		if packErr != nil {
+			return res, fmt.Errorf("packing bootstrap response: %w", packErr)
+		}
+		return result{Replies: []string{hex.EncodeToString(responseWire)}}, nil
 	}
 
 	mainBehavior := upstreamBehavior{octet: 1}

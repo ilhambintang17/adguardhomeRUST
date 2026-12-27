@@ -1,6 +1,8 @@
 //! Address and DNS stamp selection for encrypted upstream transports.
 
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::time::Duration;
 
 use agh_dnscrypt::{Stamp, StampProtocol, Transport as DnsCryptTransport};
@@ -16,6 +18,54 @@ use crate::{
 struct AddressedUpstream {
     address: String,
     inner: Box<dyn Upstream>,
+}
+
+/// A bootstrap lookup result for a host name.
+pub type BootstrapFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Vec<IpAddr>, Error>> + Send + 'a>>;
+
+/// Resolves upstream names without using the resolver configured on the host.
+pub trait BootstrapResolver: Send + Sync {
+    /// Returns all IP addresses for `host` in resolver preference order.
+    fn resolve<'a>(&'a self, host: &'a str) -> BootstrapFuture<'a>;
+}
+
+struct SystemBootstrapResolver;
+
+impl BootstrapResolver for SystemBootstrapResolver {
+    fn resolve<'a>(&'a self, host: &'a str) -> BootstrapFuture<'a> {
+        Box::pin(async move {
+            let addresses = lookup_host((host, 0))
+                .await
+                .map_err(|error| Error::new(error.to_string()))?;
+            Ok(addresses.map(|address| address.ip()).collect())
+        })
+    }
+}
+
+struct FallbackUpstream {
+    candidates: Vec<Box<dyn Upstream>>,
+}
+
+impl Upstream for FallbackUpstream {
+    fn address(&self) -> &str {
+        self.candidates
+            .first()
+            .map_or("", |candidate| candidate.address())
+    }
+
+    fn exchange<'a>(&'a self, request: &'a agh_dnsmsg::Msg) -> crate::Exchange<'a> {
+        Box::pin(async move {
+            let mut last_error = None;
+            for candidate in &self.candidates {
+                match candidate.exchange(request).await {
+                    Ok(response) => return Ok(response),
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            Err(last_error.unwrap_or_else(|| Error::new("no bootstrap addresses")))
+        })
+    }
 }
 
 impl Upstream for AddressedUpstream {
@@ -72,24 +122,31 @@ impl Upstream for DohRaceUpstream {
         Box::pin(async move {
             let http = self.http.exchange(request);
             let http3 = self.http3.exchange(request);
-            tokio::pin!(http, http3);
-            tokio::select! {
-                result = &mut http3 => match result {
-                    Ok(response) => Ok(response),
-                    Err(http3_error) => match http.await {
-                        Ok(response) => Ok(response),
-                        Err(http_error) => Err(Error::new(format!("DoH HTTP/3 failed: {http3_error}; HTTP fallback failed: {http_error}"))),
-                    },
-                },
-                result = &mut http => match result {
-                    Ok(response) => Ok(response),
-                    Err(http_error) => match http3.await {
-                        Ok(response) => Ok(response),
-                        Err(http3_error) => Err(Error::new(format!("DoH HTTP fallback failed: {http_error}; HTTP/3 failed: {http3_error}"))),
-                    },
-                },
-            }
+            race_http_exchanges(http, http3).await
         })
+    }
+}
+
+async fn race_http_exchanges(
+    http: crate::Exchange<'_>,
+    http3: crate::Exchange<'_>,
+) -> Result<agh_dnsmsg::Msg, Error> {
+    tokio::pin!(http, http3);
+    tokio::select! {
+        result = &mut http3 => match result {
+            Ok(response) => Ok(response),
+            Err(http3_error) => match http.await {
+                Ok(response) => Ok(response),
+                Err(http_error) => Err(Error::new(format!("DoH HTTP/3 failed: {http3_error}; HTTP fallback failed: {http_error}"))),
+            },
+        },
+        result = &mut http => match result {
+            Ok(response) => Ok(response),
+            Err(http_error) => match http3.await {
+                Ok(response) => Ok(response),
+                Err(http3_error) => Err(Error::new(format!("DoH HTTP fallback failed: {http_error}; HTTP/3 failed: {http3_error}"))),
+            },
+        },
     }
 }
 
@@ -105,6 +162,46 @@ pub async fn upstream_from_stamp(
     dnscrypt_udp_size: usize,
     deadline: Duration,
 ) -> Result<Box<dyn Upstream>, Error> {
+    upstream_from_stamp_inner(
+        text,
+        tls,
+        dnscrypt_transport,
+        dnscrypt_udp_size,
+        deadline,
+        None,
+    )
+    .await
+}
+
+/// Builds an upstream from an `sdns://` stamp using a caller-provided resolver
+/// for provider names when the stamp has no bootstrap address.
+pub async fn upstream_from_stamp_with_bootstrap(
+    text: &str,
+    tls: ClientConfig,
+    dnscrypt_transport: DnsCryptTransport,
+    dnscrypt_udp_size: usize,
+    deadline: Duration,
+    bootstrap: &dyn BootstrapResolver,
+) -> Result<Box<dyn Upstream>, Error> {
+    upstream_from_stamp_inner(
+        text,
+        tls,
+        dnscrypt_transport,
+        dnscrypt_udp_size,
+        deadline,
+        Some(bootstrap),
+    )
+    .await
+}
+
+async fn upstream_from_stamp_inner(
+    text: &str,
+    tls: ClientConfig,
+    dnscrypt_transport: DnsCryptTransport,
+    dnscrypt_udp_size: usize,
+    deadline: Duration,
+    bootstrap: Option<&dyn BootstrapResolver>,
+) -> Result<Box<dyn Upstream>, Error> {
     let stamp = Stamp::decode(text).map_err(|error| Error::new(error.to_string()))?;
     match stamp.protocol {
         StampProtocol::DnsCrypt => Ok(Box::new(
@@ -112,11 +209,11 @@ pub async fn upstream_from_stamp(
                 .await?,
         )),
         StampProtocol::Plain => {
-            let target = resolve_plain_stamp_address(&stamp).await?;
+            let target = resolve_plain_stamp_address(&stamp)?;
             Ok(Box::new(PlainUpstream::udp(target, deadline)))
         }
         StampProtocol::Dot => {
-            let target = resolve_stamp_address(&stamp, 853).await?;
+            let target = resolve_stamp_address(&stamp, 853, bootstrap).await?;
             let server_name = provider_name(&stamp)?;
             Ok(Box::new(DotUpstream::new(
                 target,
@@ -126,7 +223,7 @@ pub async fn upstream_from_stamp(
             )))
         }
         StampProtocol::Doh => {
-            let target = resolve_stamp_address(&stamp, 443).await?;
+            let target = resolve_stamp_address(&stamp, 443, bootstrap).await?;
             let server_name = provider_name(&stamp)?;
             let path = std::str::from_utf8(&stamp.path)
                 .map_err(|error| Error::new(format!("invalid stamp path: {error}")))?;
@@ -140,7 +237,7 @@ pub async fn upstream_from_stamp(
             )))
         }
         StampProtocol::Doq => {
-            let target = resolve_stamp_address(&stamp, 853).await?;
+            let target = resolve_stamp_address(&stamp, 853, bootstrap).await?;
             let server_name = provider_name(&stamp)?;
             Ok(Box::new(DoqUpstream::new(
                 target,
@@ -152,7 +249,7 @@ pub async fn upstream_from_stamp(
     }
 }
 
-async fn resolve_plain_stamp_address(stamp: &Stamp) -> Result<SocketAddr, Error> {
+fn resolve_plain_stamp_address(stamp: &Stamp) -> Result<SocketAddr, Error> {
     let address = std::str::from_utf8(&stamp.address)
         .map_err(|error| Error::new(format!("invalid stamp address: {error}")))?;
     let authority = address
@@ -160,11 +257,10 @@ async fn resolve_plain_stamp_address(stamp: &Stamp) -> Result<SocketAddr, Error>
         .map_err(|error| Error::new(format!("invalid stamp address {address:?}: {error}")))?;
     let port = port_for_authority(address, 53)?;
     let host = authority.host().trim_matches(['[', ']']);
-    lookup_host((host, port))
-        .await
-        .map_err(|error| Error::new(format!("resolving stamp address {address:?}: {error}")))?
-        .next()
-        .ok_or_else(|| Error::new(format!("resolving stamp address {address:?}: no addresses")))
+    let ip = host
+        .parse::<IpAddr>()
+        .map_err(|_| Error::new(format!("invalid server stamp address {address}")))?;
+    Ok(SocketAddr::new(ip, port))
 }
 
 /// Builds an upstream from a DNS address or a DNS stamp.
@@ -181,13 +277,58 @@ pub async fn upstream_from_address(
     dnscrypt_udp_size: usize,
     deadline: Duration,
 ) -> Result<Box<dyn Upstream>, Error> {
+    upstream_from_address_inner(
+        address,
+        tls,
+        doh_version,
+        dnscrypt_transport,
+        dnscrypt_udp_size,
+        deadline,
+        None,
+    )
+    .await
+}
+
+/// Builds an upstream using `bootstrap` to resolve domain names. IP literals
+/// bypass the resolver, and all returned addresses are tried in resolver order.
+pub async fn upstream_from_address_with_bootstrap(
+    address: &str,
+    tls: ClientConfig,
+    doh_version: DohVersion,
+    dnscrypt_transport: DnsCryptTransport,
+    dnscrypt_udp_size: usize,
+    deadline: Duration,
+    bootstrap: &dyn BootstrapResolver,
+) -> Result<Box<dyn Upstream>, Error> {
+    upstream_from_address_inner(
+        address,
+        tls,
+        doh_version,
+        dnscrypt_transport,
+        dnscrypt_udp_size,
+        deadline,
+        Some(bootstrap),
+    )
+    .await
+}
+
+async fn upstream_from_address_inner(
+    address: &str,
+    tls: ClientConfig,
+    doh_version: DohVersion,
+    dnscrypt_transport: DnsCryptTransport,
+    dnscrypt_udp_size: usize,
+    deadline: Duration,
+    bootstrap: Option<&dyn BootstrapResolver>,
+) -> Result<Box<dyn Upstream>, Error> {
     if address.starts_with("sdns://") {
-        return upstream_from_stamp(
+        return upstream_from_stamp_inner(
             address,
             tls,
             dnscrypt_transport,
             dnscrypt_udp_size,
             deadline,
+            bootstrap,
         )
         .await;
     }
@@ -209,61 +350,68 @@ pub async fn upstream_from_address(
         .parse::<http::uri::Authority>()
         .map_err(|error| Error::new(format!("invalid upstream address: {error}")))?;
     let host = authority.host().trim_matches(['[', ']']);
+    let explicit_port = authority_port(authority_text).map(parse_port).transpose()?;
+    validate_upstream_host(host)?;
     let default_port = match scheme {
         "udp" | "tcp" => 53,
         "tls" | "quic" => 853,
         "https" | "h3" => 443,
         other => return Err(Error::new(format!("unsupported url scheme: {other}"))),
     };
-    let port = port_for_authority(authority_text, default_port)?;
-    let target = lookup_host((host, port))
-        .await
-        .map_err(|error| Error::new(format!("resolving upstream {host}: {error}")))?
-        .next()
-        .ok_or_else(|| Error::new(format!("resolving upstream {host}: no addresses")))?;
+    let port = explicit_port.unwrap_or(default_port);
+    let targets = resolve_upstream_targets(host, port, bootstrap).await?;
     let display_host = match host.parse::<IpAddr>() {
         Ok(IpAddr::V6(_)) => format!("[{host}]"),
         _ => host.to_owned(),
     };
     let display_authority = format!("{display_host}:{port}");
-    let (inner, normalized) = match scheme {
-        "udp" => (
-            Box::new(PlainUpstream::udp(target, deadline)) as Box<dyn Upstream>,
-            display_authority,
-        ),
-        "tcp" => (
-            Box::new(PlainUpstream::tcp(target, deadline)) as Box<dyn Upstream>,
-            format!("tcp://{display_authority}"),
-        ),
-        "tls" => (
-            Box::new(DotUpstream::new(target, host, tls, deadline)) as Box<dyn Upstream>,
-            format!("tls://{display_authority}"),
-        ),
-        "https" => (
-            if doh_version == DohVersion::RaceHttp3 {
-                Box::new(DohRaceUpstream::new(target, host, &path, tls, deadline)?)
-                    as Box<dyn Upstream>
-            } else {
-                Box::new(DohUpstream::new(
-                    target,
-                    host,
-                    &path,
-                    tls,
-                    doh_version,
-                    deadline,
-                )) as Box<dyn Upstream>
-            },
-            format!("https://{display_authority}{path}"),
-        ),
-        "h3" => (
-            Box::new(Doh3Upstream::new(target, host, &path, tls, deadline)?) as Box<dyn Upstream>,
-            format!("https://{display_authority}{path}"),
-        ),
-        "quic" => (
-            Box::new(DoqUpstream::new(target, host, tls, deadline)?) as Box<dyn Upstream>,
-            format!("quic://{display_authority}"),
-        ),
+    let normalized = match scheme {
+        "udp" => display_authority,
+        "tcp" => format!("tcp://{display_authority}"),
+        "tls" => format!("tls://{display_authority}"),
+        "https" | "h3" => format!("https://{display_authority}{path}"),
+        "quic" => format!("quic://{display_authority}"),
         _ => return Err(Error::new("unreachable upstream scheme")),
+    };
+    let mut candidates = Vec::with_capacity(targets.len());
+    for target in targets {
+        let candidate = match scheme {
+            "udp" => Box::new(PlainUpstream::udp(target, deadline)) as Box<dyn Upstream>,
+            "tcp" => Box::new(PlainUpstream::tcp(target, deadline)),
+            "tls" => Box::new(DotUpstream::new(target, host, tls.clone(), deadline)),
+            "https" if doh_version == DohVersion::RaceHttp3 => Box::new(DohRaceUpstream::new(
+                target,
+                host,
+                &path,
+                tls.clone(),
+                deadline,
+            )?),
+            "https" => Box::new(DohUpstream::new(
+                target,
+                host,
+                &path,
+                tls.clone(),
+                doh_version,
+                deadline,
+            )),
+            "h3" => Box::new(Doh3Upstream::new(
+                target,
+                host,
+                &path,
+                tls.clone(),
+                deadline,
+            )?),
+            "quic" => Box::new(DoqUpstream::new(target, host, tls.clone(), deadline)?),
+            _ => return Err(Error::new("unreachable upstream scheme")),
+        };
+        candidates.push(candidate);
+    }
+    let inner = if candidates.len() == 1 {
+        candidates
+            .pop()
+            .ok_or_else(|| Error::new("no bootstrap addresses"))?
+    } else {
+        Box::new(FallbackUpstream { candidates }) as Box<dyn Upstream>
     };
     Ok(Box::new(AddressedUpstream {
         address: normalized,
@@ -277,7 +425,11 @@ fn provider_name(stamp: &Stamp) -> Result<String, Error> {
         .map_err(|error| Error::new(format!("invalid stamp provider name: {error}")))
 }
 
-async fn resolve_stamp_address(stamp: &Stamp, default_port: u16) -> Result<SocketAddr, Error> {
+async fn resolve_stamp_address(
+    stamp: &Stamp,
+    default_port: u16,
+    bootstrap: Option<&dyn BootstrapResolver>,
+) -> Result<SocketAddr, Error> {
     let provider = provider_name(stamp)?;
     if !stamp.address.is_empty() {
         let address = std::str::from_utf8(&stamp.address)
@@ -299,19 +451,59 @@ async fn resolve_stamp_address(stamp: &Stamp, default_port: u16) -> Result<Socke
         return Ok(SocketAddr::new(ip, default_port));
     }
 
-    lookup_host((provider.as_str(), default_port))
+    resolve_ip_addresses(&provider, bootstrap)
         .await
         .map_err(|error| Error::new(format!("resolving stamp address {provider:?}: {error}")))?
+        .into_iter()
         .next()
         .ok_or_else(|| {
             Error::new(format!(
                 "resolving stamp address {provider:?}: no addresses"
             ))
         })
+        .map(|ip| SocketAddr::new(ip, default_port))
 }
 
-fn port_for_authority(authority: &str, default_port: u16) -> Result<u16, Error> {
-    let port_text = if authority.starts_with('[') {
+fn validate_upstream_host(host: &str) -> Result<(), Error> {
+    if host.parse::<IpAddr>().is_ok() {
+        return Ok(());
+    }
+    agh_base::netutil::validate_domain_name(host)
+        .map_err(|error| Error::new(format!("invalid address {host}: {error}")))
+}
+
+async fn resolve_upstream_targets(
+    host: &str,
+    port: u16,
+    bootstrap: Option<&dyn BootstrapResolver>,
+) -> Result<Vec<SocketAddr>, Error> {
+    let ips = resolve_ip_addresses(host, bootstrap)
+        .await
+        .map_err(|error| Error::new(format!("resolving upstream {host}: {error}")))?;
+    if ips.is_empty() {
+        return Err(Error::new(format!(
+            "resolving upstream {host}: no addresses"
+        )));
+    }
+    Ok(ips
+        .into_iter()
+        .map(|ip| SocketAddr::new(ip, port))
+        .collect())
+}
+
+async fn resolve_ip_addresses(
+    host: &str,
+    bootstrap: Option<&dyn BootstrapResolver>,
+) -> Result<Vec<IpAddr>, Error> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(vec![ip]);
+    }
+    let system = SystemBootstrapResolver;
+    bootstrap.unwrap_or(&system).resolve(host).await
+}
+
+fn authority_port(authority: &str) -> Option<&str> {
+    if authority.starts_with('[') {
         authority
             .split_once(']')
             .and_then(|(_, rest)| rest.strip_prefix(':'))
@@ -319,8 +511,11 @@ fn port_for_authority(authority: &str, default_port: u16) -> Result<u16, Error> 
         authority.rsplit_once(':').map(|(_, port)| port)
     } else {
         None
-    };
-    match port_text {
+    }
+}
+
+fn port_for_authority(authority: &str, default_port: u16) -> Result<u16, Error> {
+    match authority_port(authority) {
         Some(port) => parse_port(port),
         None => Ok(default_port),
     }
@@ -343,4 +538,39 @@ fn parse_port(port: &str) -> Result<u16, Error> {
         return Err(parse_error("value out of range"));
     }
     Ok(value as u16)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::pending;
+
+    use agh_dnsmsg::Msg;
+
+    use super::race_http_exchanges;
+    use crate::{Error, Exchange};
+
+    fn response_after(id: u16, wait: bool) -> Exchange<'static> {
+        Box::pin(async move {
+            if wait {
+                pending::<()>().await;
+            }
+            let response = Msg {
+                id,
+                ..Msg::default()
+            };
+            Ok(response)
+        })
+    }
+
+    #[tokio::test]
+    async fn doh_race_returns_the_lower_latency_protocol_response() -> Result<(), Error> {
+        let response =
+            race_http_exchanges(response_after(2, true), response_after(3, false)).await?;
+        assert_eq!(response.id, 3, "HTTP/3 completed first");
+
+        let response =
+            race_http_exchanges(response_after(2, false), response_after(3, true)).await?;
+        assert_eq!(response.id, 2, "HTTP/2 completed first");
+        Ok(())
+    }
 }

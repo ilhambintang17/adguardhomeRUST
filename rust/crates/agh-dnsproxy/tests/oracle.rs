@@ -1,8 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
+use std::error::Error;
 use std::fmt::Write as _;
 use std::io::{BufRead as _, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -16,8 +17,9 @@ use agh_dnsmsg::{
     TYPE_CNAME, TYPE_PTR, TYPE_SOA,
 };
 use agh_dnsproxy::{
-    Config, DohVersion, ListenerConfig, PlainUpstream, Proxy, RateLimitConfig, Routes, Upstream,
-    UpstreamMode, upstream_from_address,
+    BootstrapFuture, BootstrapResolver, Config, DohVersion, ListenerConfig, PlainUpstream, Proxy,
+    RateLimitConfig, Routes, Upstream, UpstreamMode, upstream_from_address,
+    upstream_from_address_with_bootstrap,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -905,7 +907,23 @@ async fn upstream_address_parser_matches_go() {
         .unwrap_or_else(|error| panic!("Rust rejected {address}: {error}"));
         assert_eq!(rust_upstream.address(), go_address, "address {address}");
     }
-    for address in ["other://127.0.0.1", "quic://127.0.0.1:70000", "127.0.0.1:"] {
+    let invalid_addresses = [
+        "other://127.0.0.1",
+        "quic://127.0.0.1:70000",
+        "127.0.0.1:",
+        "12345.1.1.1:1234567",
+        ":1234567",
+        ":53",
+        "!!!",
+        "123",
+        "tcp://12345.1.1.1:1234567",
+        "tcp://:1234567",
+        "tcp://host:",
+        "tcp://:53",
+        "tcp://!!!",
+        "tcp://123",
+    ];
+    for address in invalid_addresses {
         let go_error = go_address_field(&mut oracle_input, &mut oracle_output, address, "err");
         let rust_error = upstream_from_address(
             address,
@@ -920,4 +938,92 @@ async fn upstream_address_parser_matches_go() {
         .unwrap_or_else(|| panic!("Rust accepted invalid address {address}"));
         assert_eq!(rust_error.to_string(), go_error, "address {address}");
     }
+}
+
+struct FixedBootstrap(Vec<IpAddr>);
+
+impl BootstrapResolver for FixedBootstrap {
+    fn resolve<'a>(&'a self, _host: &'a str) -> BootstrapFuture<'a> {
+        let addresses = self.0.clone();
+        Box::pin(async move { Ok(addresses) })
+    }
+}
+
+#[tokio::test]
+async fn custom_bootstrap_for_domain_upstream_matches_go()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let oracle = Oracle::build();
+    let mut oracle = OracleChild(oracle.spawn());
+    let mut oracle_input = oracle.0.stdin.take().ok_or("Go oracle stdin missing")?;
+    let mut oracle_output =
+        std::io::BufReader::new(oracle.0.stdout.take().ok_or("Go oracle stdout missing")?);
+    let server = std::net::UdpSocket::bind("127.0.0.1:0")?;
+    let address = format!(
+        "udp://no-system-dns.invalid:{}",
+        server.local_addr()?.port()
+    );
+    let server_task = std::thread::spawn(move || {
+        let mut buf = [0; 4096];
+        for _ in 0..2 {
+            let (length, peer) = server.recv_from(&mut buf)?;
+            let request = Msg::unpack(&buf[..length])?;
+            let mut response = Msg::default();
+            response.set_reply(&request);
+            response.answer.push(Record::new(
+                request.question[0].name.clone(),
+                TYPE_A,
+                60,
+                RData::A(Some(Ipv4Addr::new(192, 0, 2, 44))),
+            ));
+            server.send_to(&response.pack()?, peer)?;
+        }
+        Ok::<_, Box<dyn Error + Send + Sync>>(())
+    });
+
+    let request = question(0x5201, b"bootstrap.example.test.", TYPE_A, 0);
+    let wire = request.pack()?;
+    writeln!(
+        oracle_input,
+        "{{\"mode\":\"bootstrap\",\"address\":\"{address}\",\"bootstrap\":[\"127.0.0.1\"],\"wire\":\"{}\"}}",
+        hex(&wire)
+    )?;
+    let mut oracle_line = String::new();
+    oracle_output.read_line(&mut oracle_line)?;
+    let marker = "\"replies\":[\"";
+    let start = oracle_line
+        .find(marker)
+        .ok_or_else(|| format!("Go bootstrap oracle returned {oracle_line}"))?
+        + marker.len();
+    let end = oracle_line[start..]
+        .find('"')
+        .ok_or("Go bootstrap response was not terminated")?
+        + start;
+    let go_reply = &oracle_line[start..end];
+
+    let bootstrap = FixedBootstrap(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+    let upstream = upstream_from_address_with_bootstrap(
+        &address,
+        rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth(),
+        DohVersion::Auto,
+        DnsCryptTransport::Udp,
+        512,
+        Duration::from_secs(1),
+        &bootstrap,
+    )
+    .await?;
+    let rust_reply = upstream.exchange(&request).await?.pack()?;
+    assert_eq!(
+        hex(&rust_reply),
+        go_reply,
+        "custom bootstrap response differs"
+    );
+    server_task
+        .join()
+        .map_err(|_| std::io::Error::other("bootstrap DNS stub panicked"))??;
+    Ok(())
 }

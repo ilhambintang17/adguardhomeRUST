@@ -37,7 +37,10 @@ pub use ratelimit::RateLimitConfig;
 pub use route::Routes;
 pub use server::{ListenerConfig, Listeners};
 pub use upstream::{DnsCryptUpstream, Error, Exchange, PlainUpstream, Upstream};
-pub use upstream_config::{DohRaceUpstream, upstream_from_address, upstream_from_stamp};
+pub use upstream_config::{
+    BootstrapFuture, BootstrapResolver, DohRaceUpstream, upstream_from_address,
+    upstream_from_address_with_bootstrap, upstream_from_stamp, upstream_from_stamp_with_bootstrap,
+};
 pub use upstream_quic::{Doh3Upstream, DoqUpstream};
 pub use upstream_tls::{DohUpstream, DohVersion, DotUpstream};
 
