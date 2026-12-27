@@ -1,0 +1,6 @@
+clients:
+  persistent:
+    - blocked_services:
+        - ok
+      name: localhost
+schema_version: 21

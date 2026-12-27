@@ -1,0 +1,4 @@
+dns:
+  upstream_dns:
+    - 42
+schema_version: 9

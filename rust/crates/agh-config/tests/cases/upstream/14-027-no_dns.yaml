@@ -1,0 +1,6 @@
+clients:
+  - ids:
+      - id1
+    name: agh-client
+    use_global_settings: true
+schema_version: 13

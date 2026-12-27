@@ -1,0 +1,9 @@
+querylog:
+  ignored:
+    - .
+    - example.com
+schema_version: 26
+statistics:
+  ignored:
+    - .
+    - example.org

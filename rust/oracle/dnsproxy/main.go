@@ -11,6 +11,8 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"strings"
@@ -33,20 +35,29 @@ type query struct {
 }
 
 type script struct {
-	Queries        []query `json:"queries"`
-	Mode           string  `json:"mode"`
-	CacheSize      uint64  `json:"cache_size"`
-	MinTTL         uint32  `json:"min_ttl"`
-	MaxTTL         uint32  `json:"max_ttl"`
-	RefuseAny      bool    `json:"refuse_any"`
-	DNS64          bool    `json:"dns64"`
-	UseTCPUpstream bool    `json:"use_tcp_upstream"`
-	RateLimit      uint    `json:"rate_limit"`
-	Allowlisted    bool    `json:"allowlisted"`
-	ECS            bool    `json:"ecs"`
-	DNSSEC         bool    `json:"dnssec"`
-	UpstreamCase   string  `json:"upstream_case"`
-	Concurrent     bool    `json:"concurrent"`
+	Queries        []query  `json:"queries"`
+	Mode           string   `json:"mode"`
+	Address        string   `json:"address"`
+	Bootstrap      []string `json:"bootstrap,omitempty"`
+	TimeoutMillis  int      `json:"timeout_millis,omitempty"`
+	Wire           string   `json:"wire,omitempty"`
+	CacheSize      uint64   `json:"cache_size"`
+	MinTTL         uint32   `json:"min_ttl"`
+	MaxTTL         uint32   `json:"max_ttl"`
+	RefuseAny      bool     `json:"refuse_any"`
+	DNS64          bool     `json:"dns64"`
+	UseTCPUpstream bool     `json:"use_tcp_upstream"`
+	RateLimit      uint     `json:"rate_limit"`
+	Allowlisted    bool     `json:"allowlisted"`
+	ECS            bool     `json:"ecs"`
+	DNSSEC         bool     `json:"dnssec"`
+	UpstreamCase   string   `json:"upstream_case"`
+	Concurrent     bool     `json:"concurrent"`
+	// Messages selects a message constructor that marks its answers.
+	Messages bool        `json:"messages"`
+	Remote   string      `json:"remote,omitempty"`
+	Headers  [][2]string `json:"headers,omitempty"`
+	Trusted  []string    `json:"trusted,omitempty"`
 }
 
 type result struct {
@@ -55,6 +66,193 @@ type result struct {
 	TCP      uint64   `json:"tcp"`
 	OtherUDP uint64   `json:"other_udp"`
 	OtherTCP uint64   `json:"other_tcp"`
+	Address  string   `json:"address,omitempty"`
+	Stats    []string `json:"stats,omitempty"`
+}
+
+// marked is the default constructor with the AA bit set, to show where the
+// proxy uses it.
+type marked struct{ dnsmsg }
+
+type dnsmsg = proxy.MessageConstructor
+
+func mark(resp *dns.Msg) *dns.Msg {
+	resp.Authoritative = true
+	return resp
+}
+
+func plain(req *dns.Msg, code int) *dns.Msg {
+	resp := new(dns.Msg).SetRcode(req, code)
+	resp.RecursionAvailable = true
+	return mark(resp)
+}
+
+func (marked) NewMsgNXDOMAIN(req *dns.Msg) *dns.Msg { return plain(req, dns.RcodeNameError) }
+func (marked) NewMsgSERVFAIL(req *dns.Msg) *dns.Msg { return plain(req, dns.RcodeServerFailure) }
+func (marked) NewMsgFORMERR(req *dns.Msg) *dns.Msg  { return plain(req, dns.RcodeFormatError) }
+func (marked) NewMsgNOTIMPLEMENTED(req *dns.Msg) *dns.Msg {
+	return plain(req, dns.RcodeNotImplemented)
+}
+
+// recorder notes the query statistics of each request by its ID.
+type recorder struct {
+	mu    sync.Mutex
+	main  string
+	lines map[uint16]string
+}
+
+func (r *recorder) wrap(next proxy.Handler) proxy.Handler {
+	return proxy.HandlerFunc(func(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext) error {
+		err := next.ServeDNS(ctx, p, d)
+		qs := d.QueryStatistics()
+		if qs == nil {
+			return err
+		}
+		tag := func(addr string) string {
+			if strings.Contains(addr, r.main) {
+				return "main"
+			}
+			return "other"
+		}
+		list := func(stats []*proxy.UpstreamStatistics) (s string) {
+			for _, u := range stats {
+				s += fmt.Sprintf("%s,%t,%t;", tag(u.Address), u.Error != nil, u.IsCached)
+			}
+			return s
+		}
+		used := "-"
+		if d.Upstream != nil {
+			used = tag(d.Upstream.Address())
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.lines[d.Req.Id] = "m=" + list(qs.Main()) + " f=" + list(qs.Fallback()) + " u=" + used
+		return err
+	})
+}
+
+// realIP returns the client address dnsproxy gives a DoH request.
+func realIP(s script) (res result, err error) {
+	trusted := netutil.SliceSubnetSet{}
+	for _, text := range s.Trusted {
+		prefix, parseErr := netip.ParsePrefix(text)
+		if parseErr != nil {
+			return res, parseErr
+		}
+		trusted = append(trusted, prefix)
+	}
+	log := slog.New(slog.DiscardHandler)
+	u, err := upstream.AddressToUpstream("127.0.0.1:9", &upstream.Options{Logger: log})
+	if err != nil {
+		return res, err
+	}
+	p, err := proxy.New(&proxy.Config{
+		Logger:         log,
+		UpstreamConfig: &proxy.UpstreamConfig{Upstreams: []upstream.Upstream{u}},
+		TrustedProxies: trusted,
+		HTTPConfig:     &proxy.HTTPConfig{InsecureEnabled: true},
+		RequestHandler: proxy.HandlerFunc(func(_ context.Context, _ *proxy.Proxy, d *proxy.DNSContext) error {
+			res.Address = d.Addr.String()
+			return proxy.ErrDrop
+		}),
+	})
+	if err != nil {
+		return res, err
+	}
+	// A query for example.test. A, as unpadded base64url.
+	const query = "AAABAAABAAAAAAAAB2V4YW1wbGUEdGVzdAAAAQAB"
+	req := httptest.NewRequest(http.MethodGet, "/dns-query?dns="+query, nil)
+	req.RemoteAddr = s.Remote
+	for _, h := range s.Headers {
+		req.Header.Add(h[0], h[1])
+	}
+	p.ServeHTTP(httptest.NewRecorder(), req)
+	return res, nil
+}
+
+type delayedBootstrapResolver struct {
+	delay   time.Duration
+	address netip.Addr
+}
+
+func (r delayedBootstrapResolver) LookupNetIP(
+	ctx context.Context,
+	_ string,
+	_ string,
+) ([]netip.Addr, error) {
+	timer := time.NewTimer(r.delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return []netip.Addr{r.address}, nil
+	}
+}
+
+// bootstrapTimeout checks that upstream exchanges bound a delayed bootstrap
+// resolver stub.  It uses no external or host DNS.
+func bootstrapTimeout(timeoutMillis int) (res result, err error) {
+	timeout := time.Duration(timeoutMillis) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 100 * time.Millisecond
+	}
+
+	logger := slog.New(slog.DiscardHandler)
+	u, err := upstream.AddressToUpstream("tls://bootstrap-timeout.invalid", &upstream.Options{
+		Logger: logger,
+		Bootstrap: delayedBootstrapResolver{
+			delay:   2 * timeout,
+			address: netip.MustParseAddr("127.0.0.1"),
+		},
+		Timeout: timeout,
+	})
+	if err != nil {
+		return res, err
+	}
+	defer func() { err = errors.Join(err, u.Close()) }()
+
+	const count = 10
+	res.Replies = make([]string, count)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for i := range count {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			request := new(dns.Msg).SetQuestion(
+				dns.Fqdn(fmt.Sprintf("timeout-%d.example.test", index)),
+				dns.TypeA,
+			)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*timeout)
+			defer cancel()
+			started := time.Now()
+			_, exchangeErr := u.Exchange(ctx, request)
+			elapsed := time.Since(started)
+			if exchangeErr == nil {
+				mu.Lock()
+				firstErr = errors.Join(firstErr, fmt.Errorf("bootstrap exchange %d unexpectedly succeeded", index))
+				mu.Unlock()
+				return
+			}
+			if elapsed > 3*timeout {
+				mu.Lock()
+				firstErr = errors.Join(firstErr, fmt.Errorf(
+					"bootstrap exchange %d took %s for a %s timeout",
+					index,
+					elapsed,
+					timeout,
+				))
+				mu.Unlock()
+				return
+			}
+			res.Replies[index] = "timeout"
+		}(i)
+	}
+	wg.Wait()
+
+	return res, firstErr
 }
 
 type upstreamBehavior struct {
@@ -255,7 +453,104 @@ func exchange(ctx context.Context, addr string, q query) (reply string, err erro
 	return hex.EncodeToString(response[:n]), nil
 }
 
+// exchangeUpstream sends one query through an encrypted upstream to a stub on
+// loopback, so that the error texts can be compared.
+func exchangeUpstream(s script) (res result, err error) {
+	opts := &upstream.Options{
+		Logger:             slog.New(slog.DiscardHandler),
+		Bootstrap:          upstream.StaticResolver{netip.MustParseAddr("127.0.0.1")},
+		InsecureSkipVerify: true,
+		Timeout:            2 * time.Second,
+	}
+	if strings.HasPrefix(s.Address, "https://") {
+		opts.HTTPVersions = []upstream.HTTPVersion{upstream.HTTPVersion2, upstream.HTTPVersion11}
+	}
+	u, err := upstream.AddressToUpstream(s.Address, opts)
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = u.Close() }()
+
+	wire, err := hex.DecodeString(s.Wire)
+	if err != nil {
+		return res, err
+	}
+	request := new(dns.Msg)
+	if err = request.Unpack(wire); err != nil {
+		return res, err
+	}
+	response, err := u.Exchange(context.Background(), request)
+	if err != nil {
+		return res, err
+	}
+	packed, err := response.Pack()
+	if err != nil {
+		return res, err
+	}
+
+	return result{Replies: []string{hex.EncodeToString(packed)}}, nil
+}
+
 func runScript(s script) (res result, err error) {
+	if s.Mode == "realip" {
+		return realIP(s)
+	}
+	if s.Mode == "bootstrap_timeout" {
+		return bootstrapTimeout(s.TimeoutMillis)
+	}
+	if s.Mode == "exchange" {
+		return exchangeUpstream(s)
+	}
+	if s.Mode == "address" {
+		log := slog.New(slog.DiscardHandler)
+		u, parseErr := upstream.AddressToUpstream(s.Address, &upstream.Options{Logger: log})
+		if parseErr != nil {
+			return res, parseErr
+		}
+		return result{Address: u.Address()}, nil
+	}
+	if s.Mode == "bootstrap" {
+		ips := make(upstream.StaticResolver, 0, len(s.Bootstrap))
+		for _, text := range s.Bootstrap {
+			ip, parseErr := netip.ParseAddr(text)
+			if parseErr != nil {
+				return res, fmt.Errorf("parsing bootstrap ip %q: %w", text, parseErr)
+			}
+			ips = append(ips, ip)
+		}
+
+		log := slog.New(slog.DiscardHandler)
+		u, parseErr := upstream.AddressToUpstream(s.Address, &upstream.Options{
+			Logger:    log,
+			Bootstrap: ips,
+			Timeout:   time.Second,
+		})
+		if parseErr != nil {
+			return res, parseErr
+		}
+		defer func() { err = errors.Join(err, u.Close()) }()
+
+		wire, decodeErr := hex.DecodeString(s.Wire)
+		if decodeErr != nil {
+			return res, fmt.Errorf("decoding bootstrap query: %w", decodeErr)
+		}
+		request := new(dns.Msg)
+		if unpackErr := request.Unpack(wire); unpackErr != nil {
+			return res, fmt.Errorf("unpacking bootstrap query: %w", unpackErr)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		response, exchangeErr := u.Exchange(ctx, request)
+		if exchangeErr != nil {
+			return res, exchangeErr
+		}
+		responseWire, packErr := response.Pack()
+		if packErr != nil {
+			return res, fmt.Errorf("packing bootstrap response: %w", packErr)
+		}
+		return result{Replies: []string{hex.EncodeToString(responseWire)}}, nil
+	}
+
 	mainBehavior := upstreamBehavior{octet: 1}
 	otherBehavior := upstreamBehavior{octet: 2}
 	switch s.UpstreamCase {
@@ -266,6 +561,8 @@ func runScript(s script) (res result, err error) {
 		otherBehavior.delay = 30 * time.Millisecond
 	case "fallback":
 		mainBehavior.fail = true
+	case "fallback-fail":
+		mainBehavior.fail, otherBehavior.fail = true, true
 	}
 	addr, udpCount, tcpCount, stop, err := startUpstream(mainBehavior)
 	if err != nil {
@@ -274,7 +571,7 @@ func runScript(s script) (res result, err error) {
 	defer stop()
 
 	log := slog.New(slog.DiscardHandler)
-	if s.UseTCPUpstream || s.UpstreamCase == "fallback" {
+	if s.UseTCPUpstream || mainBehavior.fail {
 		addr = "tcp://" + addr
 	}
 	u, err := upstream.AddressToUpstream(addr, &upstream.Options{Timeout: 300 * time.Millisecond, Logger: log})
@@ -304,13 +601,16 @@ func runScript(s script) (res result, err error) {
 	}
 	var otherUDP, otherTCP *atomic.Uint64
 	switch s.UpstreamCase {
-	case "parallel", "fastest", "fallback", "routes", "dns64-ptr":
+	case "parallel", "fastest", "fallback", "fallback-fail", "routes", "dns64-ptr":
 		otherAddr, udpCounter, tcpCounter, stopOther, startErr := startUpstream(otherBehavior)
 		if startErr != nil {
 			return res, startErr
 		}
 		defer stopOther()
 		otherUDP, otherTCP = udpCounter, tcpCounter
+		if otherBehavior.fail {
+			otherAddr = "tcp://" + otherAddr
+		}
 		otherUpstream, uErr := upstream.AddressToUpstream(otherAddr, &upstream.Options{
 			Timeout: 300 * time.Millisecond,
 			Logger:  log,
@@ -325,7 +625,7 @@ func runScript(s script) (res result, err error) {
 		case "fastest":
 			conf.UpstreamMode = proxy.UpstreamModeFastestAddr
 			conf.UpstreamConfig.Upstreams = append(conf.UpstreamConfig.Upstreams, otherUpstream)
-		case "fallback":
+		case "fallback", "fallback-fail":
 			conf.Fallbacks = &proxy.UpstreamConfig{Upstreams: []upstream.Upstream{otherUpstream}}
 		case "routes":
 			conf.UpstreamConfig, err = proxy.ParseUpstreamsConfig(
@@ -346,13 +646,19 @@ func runScript(s script) (res result, err error) {
 	case "pending":
 		conf.PendingRequests = &proxy.PendingRequestsConfig{Enabled: true}
 	}
+	if s.Messages {
+		conf.MessageConstructor = marked{}
+	}
+	rec := &recorder{main: strings.TrimPrefix(addr, "tcp://"), lines: map[uint16]string{}}
+	var handler proxy.Handler = proxy.DefaultHandler{}
 	if s.RateLimit > 0 {
 		config := &ratelimit.Config{Logger: log, Ratelimit: s.RateLimit, SubnetLenIPv4: 24, SubnetLenIPv6: 56}
 		if s.Allowlisted {
 			config.AllowlistAddrs = netutil.SliceSubnetSet{netip.MustParsePrefix("127.0.0.1/32")}
 		}
-		conf.RequestHandler = ratelimit.NewMiddleware(config).Wrap(proxy.DefaultHandler{})
+		handler = ratelimit.NewMiddleware(config).Wrap(handler)
 	}
+	conf.RequestHandler = rec.wrap(handler)
 	if s.DNS64 {
 		conf.DNS64Prefs = []netip.Prefix{netip.MustParsePrefix("64:ff9b::/96")}
 	}
@@ -410,6 +716,14 @@ func runScript(s script) (res result, err error) {
 	if otherUDP != nil {
 		res.OtherUDP = otherUDP.Load()
 		res.OtherTCP = otherTCP.Load()
+	}
+	if !s.Concurrent {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		for _, q := range s.Queries {
+			wire, _ := hex.DecodeString(q.Wire)
+			res.Stats = append(res.Stats, rec.lines[uint16(wire[0])<<8|uint16(wire[1])])
+		}
 	}
 	res.UDP = udpCount.Load()
 	res.TCP = tcpCount.Load()
