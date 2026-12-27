@@ -12,7 +12,12 @@ Go source: `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`,
 | `hosts_test.go` | `tests/filtering.rs::hosts_files` |
 | `dnsrewrite_test.go` | `tests/filtering.rs::dns_rewrite_rules` |
 | `rewrites_internal_test.go` | `tests/filtering.rs::rewrites_table`, `rewrite_levels`, `rewrite_exceptions`, `rewrite_trailing_dot` |
-| `filter_internal_test.go` | `tests/updates.rs::add_refresh_and_remove`, `names_from_titles` |
+| `filter_internal_test.go::TestDNSFilter_Update`, `TestFilterYAML_EnsureName` | `tests/updates.rs::add_refresh_and_remove`, `names_from_titles`, `set_url` |
+| `http_internal_test.go::TestDNSFilter_handleFilteringSetURL` (`success`, `non-existing`, `existing`) | `tests/updates.rs::set_url` |
+| `http_internal_test.go::TestDNSFilter_handleFilteringSetURL/bad_rules` | No exact Rust `set_url` case yet. `tests/rulelist.rs::parser_errors` checks the HTML parser error, but does not assert set-URL rollback or API error behavior. |
+| `rulelist/filter_test.go::TestFilter_Refresh` | `tests/rulelist.rs::filter_refresh` |
+| `rulelist/engine_test.go::TestEngine_Refresh` | `tests/rulelist.rs::engine_refresh` |
+| `rulelist/storage_test.go::TestStorage_Refresh` | `tests/rulelist.rs::storage_refresh_and_close` |
 | `idgenerator_internal_test.go`, `path_unix_internal_test.go` | unit tests in `src/lists.rs` (Go's panics on invalid input are not ported) |
 | `path_windows_internal_test.go` | not applicable (Linux only) |
 | `hashprefix/*_test.go` | unit tests in `src/hashprefix.rs` (cache hit counters are not checked) |
@@ -37,9 +42,10 @@ Go source: `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`,
 randomized tests. `cases.jsonl`, `golden.jsonl`, `cases_test.go` and
 `refresh_test.go` here are the earlier fixed cases.
 
-The Rust `cancelled_set_url_keeps_previous_list` regression has no direct Go
-future-cancellation twin: Go's set-URL handler performs the update synchronously
-and restores the prior visible fields when the update returns an error. The
-existing Go filter-update/set-URL cases remain the parity oracle for ordinary
-success and failure; the Rust-only case checks that dropping its async future
-also leaves the prior list visible.
+Concurrency coverage: Go's `TestDNSFilter_handleFilteringSetURL` and the three
+rule-list refresh tests are sequential. There is no Go test for cancellation,
+overlapping set-URL/refresh file replacement, or an older engine build finishing
+after a newer one. Rust `cancelled_set_url_keeps_previous_list` covers dropped
+future behavior; a direct Rust overlap test and a deterministic stale-build
+publication test are still outstanding. The Rust cancellation behavior has no
+direct Go future-cancellation twin because Go performs the update synchronously.

@@ -200,6 +200,9 @@ pub struct DnsFilter {
     pub(crate) conf: RwLock<Conf>,
     pub(crate) lists: RwLock<Lists>,
     pub(crate) engines: ArcSwap<Engines>,
+    /// Orders engine build requests and publication so an older build cannot
+    /// replace a newer snapshot.
+    pub(crate) build_generation: Mutex<u64>,
     /// Whether filtering is on, which is set when the lists are enabled.
     pub(crate) enabled: AtomicBool,
     pub(crate) next_id: AtomicU64,
@@ -222,6 +225,7 @@ pub struct DnsFilter {
 
 /// The sources of the engines.
 pub(crate) struct PendingLists {
+    pub(crate) generation: u64,
     pub(crate) block: Vec<ListSource>,
     pub(crate) allow: Vec<ListSource>,
 }
@@ -306,6 +310,7 @@ impl DnsFilter {
                 user_rules: conf.user_rules,
             }),
             engines: ArcSwap::default(),
+            build_generation: Mutex::new(0),
             enabled: AtomicBool::new(false),
             next_id: AtomicU64::new(now),
             storage: None,
@@ -363,8 +368,37 @@ impl DnsFilter {
         self.next_id.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
     }
 
+    /// Returns the next engine build generation.
+    pub(crate) fn next_engine_generation(&self) -> u64 {
+        let mut generation = self.build_generation.lock();
+        *generation = generation.wrapping_add(1);
+
+        *generation
+    }
+
+    /// Publishes `engines` if no newer build was requested.
+    pub(crate) fn install_engines(&self, generation: u64, engines: Engines) -> bool {
+        let current = self.build_generation.lock();
+        if *current != generation {
+            return false;
+        }
+
+        self.engines.store(Arc::new(engines));
+
+        true
+    }
+
     /// Builds the engines from the sources.  Missing files are skipped.
     pub(crate) fn init_filtering(&self, pending: PendingLists) -> Result<(), agh_base::Error> {
+        let generation = pending.generation;
+        let engines = Self::build_engines(pending)?;
+        self.install_engines(generation, engines);
+
+        Ok(())
+    }
+
+    /// Builds the engines from a snapshot without accessing `self`.
+    pub(crate) fn build_engines(pending: PendingLists) -> Result<Engines, agh_base::Error> {
         let build = |sources: Vec<ListSource>| -> Result<DnsEngine, agh_base::Error> {
             let mut lists = Vec::with_capacity(sources.len());
             for source in sources {
@@ -390,13 +424,10 @@ impl DnsFilter {
                 .map_err(|err| agh_base::Error::msg(format!("creating rule storage: {err}")))
         };
 
-        let engines = Engines {
+        Ok(Engines {
             block: Some(build(pending.block)?),
             allow: Some(build(pending.allow)?),
-        };
-        self.engines.store(Arc::new(engines));
-
-        Ok(())
+        })
     }
 
     /// The global settings of a request.  The protection flag is set by the

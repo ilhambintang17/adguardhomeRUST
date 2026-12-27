@@ -1,9 +1,37 @@
 # agh-filtering handoff
 
-Status: scope 7 ported; review findings remain open. Go source:
-`internal/filtering` with `hashprefix`, `rewrite`, `rulelist`, `safesearch`.
-Two review regressions are committed as `140a4ec` and `0dda045`; they are
-not yet formatted or compiled because the shared Cargo slot is occupied.
+Status: scope 7 ported; production fixes are in an uncommitted WIP and need
+Cargo verification. Go source: `internal/filtering` with `hashprefix`,
+`rewrite`, `rulelist`, `safesearch`. Regression commits `140a4ec` and `0dda045`
+add cancellation and Yandex-cache coverage. Before the production fix,
+`yandex_result_is_cached` passed and `cancelled_set_url_keeps_previous_list`
+failed as intended: the canceled operation exposed URL `/pending`, name `new`,
+and rules count 0 instead of the original URL/name/count 1. The current fix has
+not been compiled or rerun because the shared Cargo slot is occupied.
+
+Current WIP in `src/dnsfilter.rs` and `src/lists.rs` stages `set_url` state
+until the download finishes, holds `refresh_lock` across that operation, and
+uses engine generations to reject stale builds at publication. Error rollback
+keeps Go's visible old fields and its checksum-reset behavior. `GO-TEST-MAP.md`
+records that Go has no cancellation, overlapping refresh, or stale-build test;
+the exact Go HTML `bad_rules` case still lacks a Rust set-URL/API rollback test.
+
+## Next commands (after Cargo slot release)
+
+Run from `rust/`, with the worktree-unique temporary paths below:
+
+```sh
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering cancelled_set_url_keeps_previous_list -- --exact
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering safesearch::tests::yandex_result_is_cached -- --exact
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering
+```
+
+Preserve the first regression failure output if any. Then run `cargo fmt`,
+`cargo clippy -p agh-filtering --all-targets -- -D warnings`,
+`cargo test --workspace`, and
+`cargo check --workspace --target aarch64-unknown-linux-gnu` through the same
+slot wrapper and environment. Fuzz 600 seconds after the source changes and
+review; no post-fix fuzz has run yet.
 
 ## Review findings to close
 
@@ -18,12 +46,15 @@ not yet formatted or compiled because the shared Cargo slot is occupied.
 - `refresh_lists` calls synchronous engine construction from the async refresh
   path. Move the file reads and engine build off the Tokio worker after adding
   a regression test for executor responsiveness.
-- Engine publication needs ordering: synchronous builds and `run_pending` can
-  both store snapshots, so an older build must not replace a newer request.
-- `set_url` changes the visible list before awaiting its download and does not
-  serialize that file replacement with refresh. Dropping the future can leave
-  the new URL and unloaded count behind. Stage changes until success and test
-  cancellation and overlap with refresh.
+- Engine publication ordering has an unverified implementation: generation
+  tickets are assigned with the list snapshot, and publication rejects stale
+  tickets. Add and run a deterministic stale-build regression.
+- `set_url` now has an unverified staged-state implementation and holds the
+  refresh lock while updating the candidate and publishing it. Rerun the
+  cancellation test, then add/run a set-URL versus refresh overlap regression.
+- `refresh_lists` still builds engines synchronously on the Tokio task. Add an
+  executor-responsiveness regression before moving file reads and engine build
+  to `spawn_blocking`.
 - The future `agh-dnsforward` adapter is not present in this worktree. Confirm
   its input type and protection-resume API when that crate is integrated.
 

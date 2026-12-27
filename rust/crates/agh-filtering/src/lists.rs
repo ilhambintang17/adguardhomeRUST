@@ -373,8 +373,15 @@ impl DnsFilter {
             .filter(|f| f.enabled)
             .map(file)
             .collect();
+        // Assign the generation while the list snapshot is still protected.
+        // A later list mutation therefore always receives a newer generation.
+        let generation = self.next_engine_generation();
 
-        PendingLists { block, allow }
+        PendingLists {
+            generation,
+            block,
+            allow,
+        }
     }
 
     /// `EnableFilters`: builds the engines, or leaves that to the updates loop
@@ -751,23 +758,28 @@ impl DnsFilter {
             .map_err(|err| bad(format!("invalid url: {err}")))?;
 
         let _guard = self.edit_lock.lock().await;
+        // Refresh writes the list file before publishing its metadata.  Hold
+        // the same lock while staging, downloading, and publishing this edit so
+        // both operations cannot replace the same list file concurrently.
+        let _refresh_guard = self.refresh_lock.lock().await;
         let url_taken = old_url != url && self.exists(url);
 
         let (old, mut flt, mut restart) = {
-            let mut lists = self.lists.write();
+            let lists = self.lists.read();
             let flts = if whitelist {
-                &mut lists.whitelist
+                &lists.whitelist
             } else {
-                &mut lists.filters
+                &lists.filters
             };
-            let Some(flt) = flts.iter_mut().find(|f| f.url == old_url) else {
+            let Some(current) = flts.iter().find(|f| f.url == old_url) else {
                 return Err(bad("url doesn't exist"));
             };
             if url_taken {
                 return Err(bad("url already exists"));
             }
 
-            let old = flt.clone();
+            let old = current.clone();
+            let mut flt = old.clone();
             let mut restart = false;
             flt.name = name.to_owned();
             if flt.url != url {
@@ -784,37 +796,41 @@ impl DnsFilter {
                 flt.unload();
             }
 
-            (old, flt.clone(), restart)
+            (old, flt, restart)
         };
 
-        if flt.enabled {
-            if !restart {
-                return Ok(());
+        if flt.enabled && restart {
+            let res = self.update(&mut flt).await;
+            if let Some(err) = res.error {
+                // Go rolls back the visible properties but deliberately keeps
+                // the candidate checksum (zero after a URL change).
+                let mut rolled_back = old;
+                rolled_back.checksum = flt.checksum;
+                let mut lists = self.lists.write();
+                let flts = if whitelist {
+                    &mut lists.whitelist
+                } else {
+                    &mut lists.filters
+                };
+                if let Some(current) = flts.iter_mut().find(|f| f.id == flt.id) {
+                    *current = rolled_back;
+                }
+
+                return Err(bad(err.to_string()));
             }
 
-            let res = self.update(&mut flt).await;
             restart = res.changed;
+        }
 
+        {
             let mut lists = self.lists.write();
             let flts = if whitelist {
                 &mut lists.whitelist
             } else {
                 &mut lists.filters
             };
-            if let Some(f) = flts.iter_mut().find(|f| f.id == flt.id && f.url == flt.url) {
-                if res.error.is_some() {
-                    // The checksum stays unloaded, as in Go.
-                    f.url = old.url;
-                    f.name = old.name;
-                    f.enabled = old.enabled;
-                    f.last_updated = old.last_updated;
-                    f.rules_count = old.rules_count;
-                } else {
-                    *f = flt;
-                }
-            }
-            if let Some(err) = res.error {
-                return Err(bad(err.to_string()));
+            if let Some(current) = flts.iter_mut().find(|f| f.id == flt.id) {
+                *current = flt;
             }
         }
 
