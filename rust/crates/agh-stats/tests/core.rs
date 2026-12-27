@@ -328,3 +328,39 @@ fn reads_stats_db_fixture_written_by_go() {
     drop(stats);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn reads_checked_in_stats_db_fixture_written_by_rust() {
+    const RUST_STATS_DB: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../oracle/stats/testdata/rust-stats.db"
+    ));
+    let path = std::env::temp_dir().join(format!(
+        "agh-stats-rust-fixture-{}-{}.db",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    std::fs::write(&path, RUST_STATS_DB).unwrap_or_else(|error| panic!("{error}"));
+    let config = StatsConfig {
+        enabled: true,
+        limit_hours: 24,
+        ignored_domains: Vec::new(),
+        ignored_client_ids: Vec::new(),
+    };
+    let mut stats = Stats::open(&path, config, 500_000).unwrap_or_else(|error| panic!("{error}"));
+    let result = stats.snapshot(None);
+    assert_eq!(result.num_dns_queries, 1);
+    assert_eq!(result.num_blocked_filtering, 1);
+    assert_eq!(
+        result.top_blocked_domains,
+        [("rust-written.example".to_owned(), 1)]
+    );
+    assert_eq!(result.top_clients, [("192.0.2.88".to_owned(), 1)]);
+    assert_eq!(result.avg_processing_time, 16_000.0 * 1e-6);
+
+    stats.close().unwrap_or_else(|error| panic!("{error}"));
+    drop(stats);
+    let _ = std::fs::remove_file(path);
+}
