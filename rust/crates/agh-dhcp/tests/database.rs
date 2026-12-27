@@ -762,7 +762,7 @@ fn legacy_v4_hostname_dots_and_hyphens_match_go_wire() -> Result<(), Box<dyn std
         v4_selecting_request_packet(mac, Ipv4Addr::new(192, 0, 2, 100)),
         12,
         b"MY--Printer.Example",
-    );
+    )?;
     let mut go = Oracle::start()?;
     let response = go.call(json!({
         "op": "legacy",
@@ -1871,17 +1871,21 @@ fn v4_selecting_request_packet(mac: [u8; 6], requested: Ipv4Addr) -> Vec<u8> {
     packet
 }
 
-fn insert_v4_option(mut packet: Vec<u8>, code: u8, value: &[u8]) -> Vec<u8> {
+fn insert_v4_option(
+    mut packet: Vec<u8>,
+    code: u8,
+    value: &[u8],
+) -> Result<Vec<u8>, std::io::Error> {
     let end = packet[240..]
         .iter()
         .position(|byte| *byte == 255)
         .map(|offset| offset + 240)
-        .expect("DHCP option list has an end marker");
+        .ok_or_else(|| std::io::Error::other("DHCP option list has no end marker"))?;
     let mut option = Vec::with_capacity(value.len() + 2);
     option.extend_from_slice(&[code, value.len() as u8]);
     option.extend_from_slice(value);
     packet.splice(end..end, option);
-    packet
+    Ok(packet)
 }
 
 fn v4_decline_packet(mac: [u8; 6], requested: Ipv4Addr) -> Vec<u8> {

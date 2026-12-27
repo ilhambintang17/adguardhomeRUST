@@ -53,7 +53,8 @@ project completion criteria.
   implicit DHCPv4 options, plus IP-list, text, hex, bool, u8, u16, duration,
   IP, and deletion outputs. With worktree-local `GOCACHE` and `TMPDIR`,
   `rtk go test -count=1 ./rust/oracle/dhcp -run '^TestLegacyOracleBehaviors$'`
-  — PASS, 9 subtests.
+  — PASS, 14 subtests, including repeated option priority, hostname
+  dot/hyphen normalization, and configured dynamic-lease options.
 - Rust live-Go wire regressions
   `legacy_v4_all_implicit_options_match_go_wire` and
   `legacy_v4_explicit_options_match_go_wire` — PASS, one test each, using
@@ -62,21 +63,22 @@ project completion criteria.
   <test> -- --exact`. The explicit-options test now uses the same valid option
   types and values as the legacy Go fixture. These tests did not expose a Rust
   mismatch; no red-before-fix result is claimed.
-- New repeated-option priority regressions (Go and Rust) and
-  `legacy_v4_static_discover_offer_matches_go_wire` are added but not run yet.
-  `legacy_v4_dynamic_discover_options_match_go_wire` was also added to cover
-  configured FQDN and relay-agent option payloads. The next test turn must run
-  the Go oracle first, then these exact Rust cases.
-- Static comparison found a hostname normalization mismatch: Go preserves dots
-  and treats hyphens as separators (`MY--Printer.Example` becomes
-  `my-printer.example`), while `legacy_v4.rs::normalize_hostname` currently
-  drops dots and preserves repeated hyphens. The live-Go regression
-  `legacy_v4_hostname_dots_and_hyphens_match_go_wire` is added but unrun; once
-  the slot opens, run it red before fixing the Rust normalizer.
-- The complete `agh-dhcp` suite, clippy, fmt, and aarch64 check recorded below
-  passed before these latest test/oracle-only additions and must be rerun after
-  the current patch set. The required 600-second fuzz and workspace test have
-  not run.
+- The new repeated-option priority, static-offer, dynamic-option, and hostname
+  regressions all pass in the current full `agh-dhcp` run. The Go oracle was run
+  first. `legacy_v4_hostname_dots_and_hyphens_match_go_wire` failed before the
+  fix: Rust emitted `my--printer-example`, while Go emitted
+  `my-printer.example`. `normalize_hostname` now preserves dots and treats
+  hyphens as separators; the complete wire regression passes.
+- With `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2` and commands routed through
+  `sh rust/tools/slot.sh cargo`, the current `cargo test -p agh-dhcp` passes
+  3 unit and 37 integration tests. `cargo fmt --all -- --check`,
+  `cargo clippy -p agh-dhcp --all-targets -- -D warnings`, and
+  `cargo check -p agh-dhcp --target aarch64-unknown-linux-gnu` all pass after
+  the latest source/test changes. Clippy first found `expect_used` in the new
+  packet test helper; the helper now returns an error instead of panicking.
+- The required 600-second differential fuzz and workspace test have not run.
+  Do not claim Scope 6 complete; namespace/veth is still blocked as recorded
+  below.
 - Test-first commit `a562319` adds `legacy_database_envelope_edges_match_go`
   for legacy DB comparisons covering a missing file, `{}`, JSON `null`, unknown
   integer version, invalid rows, array root, and string `version`; the loader
@@ -224,10 +226,9 @@ project completion criteria.
 
 ## Current slot state
 
-- The targeted DHCP Cargo slot was released after the two tests above passed;
-  no Cargo process is running for this worktree. The coordinator assigned the
-  next exclusive build/benchmark turn to A1; do not start Cargo until the slot
-  is released. Workspace tests and the 600-second fuzz remain for a later slot.
+- The latest exclusive DHCP Cargo checkpoint is complete and the slot is
+  released. No Cargo process is running for this worktree. The 600-second fuzz
+  and any later workspace run need a separately assigned slot.
 - Namespace/veth remains blocked by the recorded `unshare -Urnm true` failure
   (`Operation not permitted`); no DHCPv4/v6 namespace proof is available.
 

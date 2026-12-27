@@ -404,7 +404,7 @@ fn normalize_hostname(bytes: &[u8]) -> String {
     let mut parts = Vec::new();
     let mut part = String::new();
     for ch in input.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '-' {
+        if ch.is_ascii_alphanumeric() || ch == '.' {
             part.push(ch);
         } else if !part.is_empty() {
             parts.push(std::mem::take(&mut part));
