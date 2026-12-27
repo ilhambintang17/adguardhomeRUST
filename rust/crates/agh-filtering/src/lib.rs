@@ -84,8 +84,9 @@ pub struct Result {
 pub struct DnsRewriteResult {
     /// DNS response code.
     pub rcode: u16,
-    /// Text-form record values grouped by DNS record type.
-    pub response: std::collections::BTreeMap<u16, Vec<String>>,
+    /// Text-form record values grouped by DNS record type.  `None` preserves a
+    /// Go nil record slice in an `/etc/hosts` family-mismatch response.
+    pub response: std::collections::BTreeMap<u16, Option<Vec<String>>>,
 }
 
 /// A filtering rule list.
@@ -106,6 +107,12 @@ pub struct LegacyRewrite {
     pub answer: String,
     /// Whether this rewrite is active.
     pub enabled: bool,
+}
+
+struct LegacyRewriteCandidate<'a> {
+    rewrite: &'a LegacyRewrite,
+    rr_type: u16,
+    ip: Option<IpAddr>,
 }
 
 /// A blocked service and its filtering rules.
@@ -264,6 +271,7 @@ impl SafeSearch for RulesSafeSearch {
             .dns_rewrite
             .as_ref()
             .and_then(|rewrite| rewrite.response.get(&rr_type))
+            .and_then(Option::as_ref)
             .cloned()
             .unwrap_or_default();
         let rules = if matches!(rr_type, 1 | 28) {
@@ -272,6 +280,7 @@ impl SafeSearch for RulesSafeSearch {
                 .into_iter()
                 .zip(&ip_list)
                 .map(|(mut rule, ip)| {
+                    rule.text.clear();
                     rule.ip = Some(ip.clone());
                     rule
                 })
@@ -282,7 +291,7 @@ impl SafeSearch for RulesSafeSearch {
 
         Ok(Some(SafeSearchResult {
             canon_name: result.canon_name,
-            ip_list,
+            ip_list: Vec::new(),
             rules,
         }))
     }
@@ -379,13 +388,13 @@ impl FilterEngine {
         // The runtime caller already performs hostname canonicalization. Keep
         // this API deterministic when called directly as well.
         let hostname = host.to_ascii_lowercase();
-        if settings.filtering_enabled
-            && let Some(result) = self.match_legacy_rewrite(&hostname, rr_type)
-        {
-            return Ok(result);
-        }
-        if let Some(result) = self.match_hosts(&hostname, rr_type) {
-            return Ok(result);
+        if settings.filtering_enabled {
+            if let Some(result) = self.match_legacy_rewrite(&hostname, rr_type) {
+                return Ok(result);
+            }
+            if let Some(result) = self.match_hosts(&hostname, rr_type) {
+                return Ok(result);
+            }
         }
 
         let mut client_tags: Vec<_> = settings.client_tags.iter().map(Vec::as_slice).collect();
@@ -497,39 +506,66 @@ impl FilterEngine {
     }
 
     fn match_legacy_rewrite(&self, host: &str, rr_type: u16) -> Option<Result> {
-        for rewrite in self.rewrites.iter().filter(|rewrite| rewrite.enabled) {
-            if !domain_matches(&rewrite.domain, host) {
-                continue;
-            }
+        let (matched, mut rewrites) = legacy_rewrites_for_host(&self.rewrites, host, rr_type);
+        if !matched {
+            return None;
+        }
 
-            if rewrite.answer == "A" || rewrite.answer == "AAAA" {
-                continue;
-            }
-
-            let result = match rewrite.answer.parse::<IpAddr>() {
-                Ok(IpAddr::V4(ip)) if rr_type == 1 => Result {
-                    reason: Reason::Rewritten,
-                    ip_list: vec![ip.to_string()],
-                    ..Result::default()
-                },
-                Ok(IpAddr::V6(ip)) if rr_type == 28 => Result {
-                    reason: Reason::Rewritten,
-                    ip_list: vec![ip.to_string()],
-                    ..Result::default()
-                },
-                Ok(_) => continue,
-                Err(_) if rr_type == 5 => Result {
-                    reason: Reason::Rewritten,
-                    canon_name: Some(rewrite.answer.clone()),
-                    ..Result::default()
-                },
-                Err(_) => continue,
-            };
-
+        let mut result = Result {
+            reason: Reason::Rewritten,
+            ..Result::default()
+        };
+        if rewrites.is_empty() {
             return Some(result);
         }
 
-        None
+        let original_host = host.to_owned();
+        let mut current_host = original_host.clone();
+        let mut seen_cnames = std::collections::HashSet::new();
+        while let Some(rewrite) = rewrites.first().filter(|rewrite| rewrite.rr_type == 5) {
+            let answer = &rewrite.rewrite.answer;
+            let pattern = rewrite
+                .rewrite
+                .domain
+                .trim_end_matches('.')
+                .to_ascii_lowercase();
+            if original_host == *answer || pattern == *answer {
+                return None;
+            }
+            if pattern.starts_with("*.") && current_host == *answer {
+                result.canon_name = Some(current_host);
+                break;
+            }
+
+            current_host.clone_from(answer);
+            result.canon_name = Some(current_host.clone());
+            if !seen_cnames.insert(current_host.clone()) {
+                return Some(result);
+            }
+
+            let (next_matched, next_rewrites) =
+                legacy_rewrites_for_host(&self.rewrites, &current_host, rr_type);
+            if !next_matched {
+                break;
+            }
+            rewrites = next_rewrites;
+            if rewrites.is_empty() {
+                break;
+            }
+        }
+
+        for rewrite in rewrites {
+            if rewrite.rr_type != rr_type || !matches!(rr_type, 1 | 28) {
+                continue;
+            }
+            let Some(ip) = rewrite.ip else {
+                // The configured A/AAAA sentinel permits an upstream lookup.
+                return None;
+            };
+            result.ip_list.push(ip.to_string());
+        }
+
+        Some(result)
     }
 
     fn match_hosts(&self, host: &str, rr_type: u16) -> Option<Result> {
@@ -583,7 +619,9 @@ impl FilterEngine {
             rules,
             dns_rewrite: Some(DnsRewriteResult {
                 rcode: 0,
-                response: [(rr_type, answers)].into_iter().collect(),
+                response: [(rr_type, (!answers.is_empty()).then_some(answers))]
+                    .into_iter()
+                    .collect(),
             }),
             ..Result::default()
         })
@@ -625,7 +663,7 @@ fn reverse_address(host: &str) -> Option<IpAddr> {
 }
 
 fn domain_matches(pattern: &str, host: &str) -> bool {
-    let pattern = pattern.to_ascii_lowercase();
+    let pattern = pattern.trim_end_matches('.').to_ascii_lowercase();
     let Some(suffix) = pattern.strip_prefix("*.") else {
         return pattern == host;
     };
@@ -633,6 +671,73 @@ fn domain_matches(pattern: &str, host: &str) -> bool {
     host.len() > suffix.len()
         && host.ends_with(suffix)
         && host.as_bytes()[host.len() - suffix.len() - 1] == b'.'
+}
+
+fn legacy_rewrites_for_host<'a>(
+    rewrites: &'a [LegacyRewrite],
+    host: &str,
+    rr_type: u16,
+) -> (bool, Vec<LegacyRewriteCandidate<'a>>) {
+    let mut matched = false;
+    let mut candidates = Vec::new();
+    for rewrite in rewrites.iter().filter(|rewrite| rewrite.enabled) {
+        if !domain_matches(&rewrite.domain, host) {
+            continue;
+        }
+        matched = true;
+
+        let (rewrite_type, ip) = match rewrite.answer.as_str() {
+            "A" => (1, None),
+            "AAAA" => (28, None),
+            _ => match rewrite.answer.parse::<IpAddr>() {
+                Ok(ip @ IpAddr::V4(_)) => (1, Some(ip)),
+                Ok(ip @ IpAddr::V6(_)) => (28, Some(ip)),
+                Err(_) => (5, None),
+            },
+        };
+        let matches_qtype = rewrite_type == 5
+            || (matches!(rr_type, 1 | 28) && (rewrite_type == rr_type || ip.is_none()));
+        if matches_qtype {
+            candidates.push(LegacyRewriteCandidate {
+                rewrite,
+                rr_type: rewrite_type,
+                ip,
+            });
+        }
+    }
+
+    candidates.sort_by(|a, b| {
+        if a.rr_type == 5 && b.rr_type != 5 {
+            return std::cmp::Ordering::Less;
+        }
+        if b.rr_type == 5 && a.rr_type != 5 {
+            return std::cmp::Ordering::Greater;
+        }
+
+        let a_wildcard = a.rewrite.domain.trim_end_matches('.').starts_with("*.");
+        let b_wildcard = b.rewrite.domain.trim_end_matches('.').starts_with("*.");
+        match (a_wildcard, b_wildcard) {
+            (false, true) => std::cmp::Ordering::Less,
+            (true, false) => std::cmp::Ordering::Greater,
+            _ => b
+                .rewrite
+                .domain
+                .trim_end_matches('.')
+                .len()
+                .cmp(&a.rewrite.domain.trim_end_matches('.').len()),
+        }
+    });
+    if let Some(wildcard_index) = candidates.iter().position(|candidate| {
+        candidate
+            .rewrite
+            .domain
+            .trim_end_matches('.')
+            .starts_with("*.")
+    }) {
+        candidates.truncate(wildcard_index.max(1));
+    }
+
+    (matched, candidates)
 }
 
 fn process_dns_rewrites(matched: &agh_urlfilter::DnsResult<'_>, host: &str) -> Option<Result> {
@@ -694,7 +799,8 @@ fn process_dns_rewrites(matched: &agh_urlfilter::DnsResult<'_>, host: &str) -> O
         rewrite_result
             .response
             .entry(rewrite.rr_type)
-            .or_default()
+            .or_insert_with(|| Some(Vec::new()))
+            .get_or_insert_with(Vec::new)
             .push(value);
         result.rules.push(result_rule);
     }
@@ -789,6 +895,26 @@ mod tests {
                 canon_name: Some(canon_name.clone()),
                 ip_list: Vec::new(),
                 rules: Vec::new(),
+            }))
+        }
+    }
+
+    struct FixedCustomSafeSearch;
+
+    impl SafeSearch for FixedCustomSafeSearch {
+        fn check(
+            &self,
+            _host: &str,
+            _rr_type: u16,
+        ) -> std::result::Result<Option<SafeSearchResult>, String> {
+            Ok(Some(SafeSearchResult {
+                canon_name: None,
+                ip_list: vec!["192.0.2.1".into()],
+                rules: vec![ResultRule {
+                    text: "custom safe search".into(),
+                    filter_list_id: -5,
+                    ip: Some("192.0.2.1".into()),
+                }],
             }))
         }
     }
@@ -1024,7 +1150,7 @@ mod tests {
 
         assert_eq!(result.reason, Reason::RewrittenRule);
         let rewrite = result.dns_rewrite.unwrap();
-        assert_eq!(rewrite.response[&1], ["192.0.2.77"]);
+        assert_eq!(rewrite.response[&1].as_ref().unwrap(), &["192.0.2.77"]);
     }
 
     #[test]
@@ -1174,8 +1300,10 @@ mod tests {
         assert_eq!(result.rules[0].filter_list_id, -1);
         assert_eq!(result.rules[0].text, "192.0.2.33 etc-host.example");
         assert_eq!(
-            result.dns_rewrite.as_ref().unwrap().response[&1],
-            ["192.0.2.33"]
+            result.dns_rewrite.as_ref().unwrap().response[&1]
+                .as_ref()
+                .unwrap(),
+            &["192.0.2.33"]
         );
     }
 
@@ -1205,35 +1333,54 @@ mod tests {
                     host: "v4.host.with-dup".into(),
                 },
             ]);
-        let settings = Settings::default();
+        let settings = Settings {
+            filtering_enabled: true,
+            ..Settings::default()
+        };
 
         let v4 = engine.check_host("v4.host.example", 1, &settings).unwrap();
-        assert_eq!(v4.dns_rewrite.as_ref().unwrap().response[&1], ["1.2.3.4"]);
+        assert_eq!(
+            v4.dns_rewrite.as_ref().unwrap().response[&1]
+                .as_ref()
+                .unwrap(),
+            &["1.2.3.4"]
+        );
 
         let v4_mismatch = engine.check_host("v4.host.example", 28, &settings).unwrap();
         assert_eq!(v4_mismatch.rules.len(), 1);
-        assert!(v4_mismatch.dns_rewrite.as_ref().unwrap().response[&28].is_empty());
+        assert!(v4_mismatch.dns_rewrite.as_ref().unwrap().response[&28].is_none());
 
         let v6 = engine.check_host("v6.host.example", 28, &settings).unwrap();
-        assert_eq!(v6.dns_rewrite.as_ref().unwrap().response[&28], ["::1"]);
+        assert_eq!(
+            v6.dns_rewrite.as_ref().unwrap().response[&28]
+                .as_ref()
+                .unwrap(),
+            &["::1"]
+        );
         let v6_mismatch = engine.check_host("v6.host.example", 1, &settings).unwrap();
         assert_eq!(v6_mismatch.rules.len(), 1);
-        assert!(v6_mismatch.dns_rewrite.as_ref().unwrap().response[&1].is_empty());
+        assert!(v6_mismatch.dns_rewrite.as_ref().unwrap().response[&1].is_none());
 
         let mapped = engine
             .check_host("mapped.host.example", 28, &settings)
             .unwrap();
         assert_eq!(
-            mapped.dns_rewrite.as_ref().unwrap().response[&28],
-            ["::ffff:1.2.3.4"]
+            mapped.dns_rewrite.as_ref().unwrap().response[&28]
+                .as_ref()
+                .unwrap()
+                .as_slice(),
+            &["::ffff:1.2.3.4".to_owned()]
         );
 
         let ptr = engine
             .check_host("4.3.2.1.in-addr.arpa", 12, &settings)
             .unwrap();
         assert_eq!(
-            ptr.dns_rewrite.as_ref().unwrap().response[&12],
-            ["v4.host.example"]
+            ptr.dns_rewrite.as_ref().unwrap().response[&12]
+                .as_ref()
+                .unwrap()
+                .as_slice(),
+            &["v4.host.example".to_owned()]
         );
 
         let mapped_ptr = "4.0.3.0.2.0.1.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa";
@@ -1243,15 +1390,21 @@ mod tests {
         );
         let ptr_mapped = engine.check_host(mapped_ptr, 12, &settings).unwrap();
         assert_eq!(
-            ptr_mapped.dns_rewrite.as_ref().unwrap().response[&12],
-            ["mapped.host.example"]
+            ptr_mapped.dns_rewrite.as_ref().unwrap().response[&12]
+                .as_ref()
+                .unwrap()
+                .as_slice(),
+            &["mapped.host.example".to_owned()]
         );
 
         let duplicate = engine.check_host("v4.host.with-dup", 1, &settings).unwrap();
         assert_eq!(duplicate.rules.len(), 1);
         assert_eq!(
-            duplicate.dns_rewrite.as_ref().unwrap().response[&1],
-            ["4.3.2.1"]
+            duplicate.dns_rewrite.as_ref().unwrap().response[&1]
+                .as_ref()
+                .unwrap()
+                .as_slice(),
+            &["4.3.2.1".to_owned()]
         );
 
         for (host, rr_type) in [
@@ -1298,6 +1451,27 @@ mod tests {
     }
 
     #[test]
+    fn custom_safe_search_result_preserves_ip_list() {
+        let engine = FilterEngine::new(Vec::new(), Vec::new())
+            .unwrap()
+            .with_safe_search(Some(Arc::new(FixedCustomSafeSearch)));
+        let result = engine
+            .check_host(
+                "custom-search.example",
+                1,
+                &Settings {
+                    protection_enabled: true,
+                    safe_search_enabled: true,
+                    ..Settings::default()
+                },
+            )
+            .unwrap();
+
+        assert_eq!(result.reason, Reason::FilteredSafeSearch);
+        assert_eq!(result.ip_list, ["192.0.2.1"]);
+    }
+
+    #[test]
     fn built_in_safe_search_rules_match_go_providers() {
         let safe_search = RulesSafeSearch::new(SafeSearchConfig {
             enabled: true,
@@ -1319,7 +1493,7 @@ mod tests {
         assert!(google.rules.is_empty());
 
         let yandex = safe_search.check("YANDEX.ru", 1).unwrap().unwrap();
-        assert_eq!(yandex.ip_list, ["213.180.193.56"]);
+        assert!(yandex.ip_list.is_empty());
         assert_eq!(yandex.rules.len(), 1);
         assert_eq!(yandex.rules[0].filter_list_id, -5);
         assert_eq!(yandex.rules[0].ip.as_deref(), Some("213.180.193.56"));

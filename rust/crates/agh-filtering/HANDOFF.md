@@ -20,11 +20,23 @@ Status: WIP. This crate currently ports the first runtime `CheckHost` slice.
 
 ## Evidence
 
-- `cargo test --manifest-path rust/Cargo.toml -p agh-filtering` — PASS, 15 unit
-  tests and one integration test. The integration test compares all 13 fixed
-  `rust/oracle/filtering` cases with their Go goldens.
+- `cargo test --manifest-path rust/Cargo.toml -p agh-filtering -- --test-threads=1` —
+  PASS, 16 unit and 3 integration tests. Tests compare all 13 fixed cases with
+  Go goldens and a live Go runtime, plus fixed regressions for rewrite ordering,
+  CNAME chains, trailing-dot domains, Safe Search result fields, hash-checker
+  case/public-suffix behavior, and `/etc/hosts` aliases.
+- `AGH_FUZZ_SECS=10 AGH_FUZZ_SEED=2026122601 cargo test --manifest-path
+  rust/Cargo.toml -p agh-filtering --test oracle differential_filtering_fuzz
+  -- --nocapture` — PASS, 4,762 generated cases, 0 differences, 10.01 seconds;
+  the generator includes multi-rule legacy rewrite priority and CNAME chains.
+- `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test --manifest-path
+  rust/Cargo.toml -p agh-filtering --test oracle differential_filtering_fuzz
+  -- --nocapture` — PASS, 260,364 generated cases, 0 differences, 600.01
+  seconds. The source was frozen for the campaign.
 - `cargo fmt --manifest-path rust/Cargo.toml --all -- --check` — PASS.
 - `cargo clippy --manifest-path rust/Cargo.toml -p agh-filtering --all-targets -- -D warnings` — PASS.
+- `cargo test --manifest-path rust/Cargo.toml -p agh-filtering -- --test-threads=1` —
+  PASS, 16 unit and 3 integration tests, after the clippy fix.
 - `cargo check --manifest-path rust/Cargo.toml -p agh-filtering --target aarch64-unknown-linux-gnu` — PASS.
 
 Cargo test, clippy, and the aarch64 check were run through
@@ -37,14 +49,19 @@ Cargo test, clippy, and the aarch64 check were run through
   changes. The current test covers an always-paused full-week schedule.
 - Port the built-in service catalog and per-client/global service settings.
 - Port Safe Browsing and parental hash-prefix protocol/cache behavior; current
-  `Checker` is a testable boundary only.
+  `Checker` is a testable boundary only. The test stub covers normalized parent
+  suffixes and common ICANN suffixes used by current cases, not a full public
+  suffix database.
 - Port Safe Search result caching and dynamic configuration update behavior.
 - The fixed Go-golden corpus is covered. Finish every remaining row of
   `GO-TEST-MAP.md` that belongs in scope 7, including generated differential
   cases and error-path coverage.
 - Port legacy rewrite precedence/exceptions and rule-list update/storage cases.
-- Run full Go-test mapping, differential fuzz for 600 seconds, `fmt --check`,
-  workspace tests, and workspace clippy.
-- Independent review is pending.
+- Run full Go-test mapping, workspace tests, and workspace clippy.
+- Independent review reported test-adapter case-folding, `/etc/hosts` alias,
+  public-suffix, legacy rewrite ordering/chain/trailing-dot, and custom
+  Safe Search result gaps. Fixes and direct Go regressions are present; there
+  has not been an independent review of the final public-suffix regressions and
+  clippy-only cleanup.
 
 This handoff does not claim scope 7 parity or completion.
