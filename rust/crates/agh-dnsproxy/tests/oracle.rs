@@ -21,8 +21,8 @@ use agh_dnsmsg::{RCODE_FORMAT_ERROR, RCODE_NOT_IMPLEMENTED, RCODE_SERVER_FAILURE
 use agh_dnsproxy::{
     BootstrapFuture, BootstrapResolver, Config, DohVersion, Handler, Handling, ListenerConfig,
     MessageConstructor, PlainUpstream, Proxy, QueryStatistics, RateLimitConfig, Request, Routes,
-    Upstream, UpstreamMode, UpstreamStatistics, upstream_from_address,
-    upstream_from_address_with_bootstrap, upstream_from_address_with_owned_bootstrap,
+    Upstream, UpstreamMode, UpstreamStatistics, dot_upstream_with_owned_bootstrap,
+    upstream_from_address, upstream_from_address_with_bootstrap,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -1225,7 +1225,7 @@ async fn borrowed_bootstrap_constructor_remains_eager() -> Result<(), Box<dyn Er
 }
 
 #[tokio::test]
-async fn owned_bootstrap_constructor_defers_bootstrap_to_exchange_and_matches_go()
+async fn owned_dot_bootstrap_defers_to_exchange_and_matches_go()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     let oracle = Oracle::build();
     let mut oracle = OracleChild(oracle.spawn());
@@ -1253,7 +1253,7 @@ async fn owned_bootstrap_constructor_defers_bootstrap_to_exchange_and_matches_go
     });
     let construction = timeout(
         deadline,
-        upstream_from_address_with_owned_bootstrap(
+        dot_upstream_with_owned_bootstrap(
             "tls://bootstrap-timeout.invalid",
             rustls::ClientConfig::builder_with_provider(Arc::new(
                 rustls::crypto::aws_lc_rs::default_provider(),
@@ -1261,9 +1261,6 @@ async fn owned_bootstrap_constructor_defers_bootstrap_to_exchange_and_matches_go
             .with_safe_default_protocol_versions()?
             .with_root_certificates(rustls::RootCertStore::empty())
             .with_no_client_auth(),
-            DohVersion::Auto,
-            DnsCryptTransport::Udp,
-            512,
             deadline,
             bootstrap,
         ),

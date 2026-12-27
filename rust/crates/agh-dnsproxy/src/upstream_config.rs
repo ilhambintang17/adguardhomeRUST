@@ -9,7 +9,6 @@ use std::time::Duration;
 use agh_dnscrypt::{Stamp, StampProtocol, Transport as DnsCryptTransport};
 use rustls::ClientConfig;
 use tokio::net::lookup_host;
-use tokio::sync::OnceCell;
 
 use crate::upstream::PlainUpstream;
 use crate::{
@@ -47,113 +46,6 @@ impl BootstrapResolver for SystemBootstrapResolver {
 
 struct FallbackUpstream {
     candidates: Vec<Box<dyn Upstream>>,
-}
-
-struct OwnedBootstrapUpstream {
-    address: String,
-    source_address: String,
-    bootstrap_host: Option<String>,
-    tls: ClientConfig,
-    doh_version: DohVersion,
-    dnscrypt_transport: DnsCryptTransport,
-    dnscrypt_udp_size: usize,
-    deadline: Duration,
-    bootstrap: Arc<dyn BootstrapResolver>,
-    direct_inner: OnceCell<Arc<dyn Upstream>>,
-    resolved_inner: tokio::sync::Mutex<Option<(Vec<IpAddr>, Arc<dyn Upstream>)>>,
-}
-
-struct StaticBootstrapResolver(Vec<IpAddr>);
-
-impl BootstrapResolver for StaticBootstrapResolver {
-    fn resolve<'a>(&'a self, _host: &'a str) -> BootstrapFuture<'a> {
-        let addresses = self.0.clone();
-        Box::pin(async move { Ok(addresses) })
-    }
-}
-
-impl OwnedBootstrapUpstream {
-    async fn inner_for_addresses(
-        &self,
-        addresses: Vec<IpAddr>,
-    ) -> Result<Arc<dyn Upstream>, Error> {
-        let cached = {
-            let current = self.resolved_inner.lock().await;
-            current.as_ref().and_then(|(cached_addresses, inner)| {
-                (cached_addresses == &addresses).then(|| inner.clone())
-            })
-        };
-        if let Some(inner) = cached {
-            return Ok(inner);
-        }
-
-        let resolver = StaticBootstrapResolver(addresses.clone());
-        let built = upstream_from_address_inner(
-            &self.source_address,
-            self.tls.clone(),
-            self.doh_version,
-            self.dnscrypt_transport,
-            self.dnscrypt_udp_size,
-            self.deadline,
-            Some(&resolver),
-        )
-        .await?;
-        let built: Arc<dyn Upstream> = Arc::from(built);
-
-        let mut current = self.resolved_inner.lock().await;
-        if let Some((cached_addresses, inner)) = current.as_ref()
-            && cached_addresses == &addresses
-        {
-            return Ok(inner.clone());
-        }
-        *current = Some((addresses, built.clone()));
-        Ok(built)
-    }
-
-    async fn inner_for_exchange(&self) -> Result<Arc<dyn Upstream>, Error> {
-        let Some(host) = &self.bootstrap_host else {
-            let inner = self
-                .direct_inner
-                .get_or_try_init(|| async {
-                    let inner = upstream_from_address_inner(
-                        &self.source_address,
-                        self.tls.clone(),
-                        self.doh_version,
-                        self.dnscrypt_transport,
-                        self.dnscrypt_udp_size,
-                        self.deadline,
-                        Some(self.bootstrap.as_ref()),
-                    )
-                    .await?;
-                    let inner: Arc<dyn Upstream> = Arc::from(inner);
-                    Ok::<Arc<dyn Upstream>, Error>(inner)
-                })
-                .await?;
-            return Ok(inner.clone());
-        };
-
-        let addresses = if self.deadline.is_zero() {
-            self.bootstrap.resolve(host).await?
-        } else {
-            tokio::time::timeout(self.deadline, self.bootstrap.resolve(host))
-                .await
-                .map_err(|_| Error::new("i/o timeout"))??
-        };
-        self.inner_for_addresses(addresses).await
-    }
-}
-
-impl Upstream for OwnedBootstrapUpstream {
-    fn address(&self) -> &str {
-        &self.address
-    }
-
-    fn exchange<'a>(&'a self, request: &'a agh_dnsmsg::Msg) -> crate::Exchange<'a> {
-        Box::pin(async move {
-            let inner = self.inner_for_exchange().await?;
-            inner.exchange(request).await
-        })
-    }
 }
 
 impl Upstream for FallbackUpstream {
@@ -429,51 +321,35 @@ pub async fn upstream_from_address_with_bootstrap(
     .await
 }
 
-/// Builds an upstream from an owned resolver. Bootstrap lookup is deferred
-/// until each exchange and bounded by `deadline`.
-pub async fn upstream_from_address_with_owned_bootstrap(
+/// Builds a DNS-over-TLS upstream whose owned resolver is called only for a
+/// new connection. Healthy pooled connections remain reusable across resolver
+/// answer changes, and reconnect lookup is bounded by `deadline`.
+pub async fn dot_upstream_with_owned_bootstrap(
     address: &str,
     tls: ClientConfig,
-    doh_version: DohVersion,
-    dnscrypt_transport: DnsCryptTransport,
-    dnscrypt_udp_size: usize,
     deadline: Duration,
     bootstrap: Arc<dyn BootstrapResolver>,
 ) -> Result<Box<dyn Upstream>, Error> {
-    let (display_address, bootstrap_host) = if address.starts_with("sdns://") {
-        let stamp = decode_stamp(address)?;
-        let bootstrap_host = if stamp.address.is_empty()
-            && matches!(
-                stamp.protocol,
-                StampProtocol::Dot | StampProtocol::Doh | StampProtocol::Doq
-            ) {
-            Some(provider_name(&stamp)?)
-        } else {
-            None
-        };
-        (address.to_owned(), bootstrap_host)
-    } else {
-        let parsed = parse_upstream_address(address)?;
-        let bootstrap_host = parsed
-            .host
-            .parse::<IpAddr>()
-            .is_err()
-            .then(|| parsed.host.clone());
-        (parsed.normalized, bootstrap_host)
-    };
-    Ok(Box::new(OwnedBootstrapUpstream {
-        address: display_address,
-        source_address: address.to_owned(),
-        bootstrap_host,
+    let parsed = parse_upstream_address(address)?;
+    if parsed.scheme != "tls" {
+        return Err(Error::new("owned bootstrap is supported only for DoT"));
+    }
+    if let Ok(ip) = parsed.host.parse::<IpAddr>() {
+        return Ok(Box::new(DotUpstream::new(
+            SocketAddr::new(ip, parsed.port),
+            parsed.host,
+            tls,
+            deadline,
+        )));
+    }
+
+    Ok(Box::new(DotUpstream::with_bootstrap(
+        parsed.host,
+        parsed.port,
         tls,
-        doh_version,
-        dnscrypt_transport,
-        dnscrypt_udp_size,
         deadline,
         bootstrap,
-        direct_inner: OnceCell::new(),
-        resolved_inner: tokio::sync::Mutex::new(None),
-    }))
+    )))
 }
 
 async fn upstream_from_address_inner(

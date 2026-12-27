@@ -2,8 +2,8 @@
 
 ## Current takeover state — 2026-12-27
 
-Branch `s3-dnsproxy`, worktree `.worktrees/s3-dnsproxy`. The latest scoped test
-commit is `8a482ec` (`wip: stage lazy bootstrap API test`), following
+Branch `s3-dnsproxy`, worktree `.worktrees/s3-dnsproxy`. The preceding scoped
+test commit is `8a482ec` (`wip: stage lazy bootstrap API test`), following
 `c3ab0f9` (`wip: add bootstrap timeout parity test`), `eaf1f80` (`wip:
 stabilize DoT deadline and race cases`), `24caaa5` (`wip: align DoT pool test
 coverage`), `7d15969` (`wip: cover concurrent DoT exchanges`), and `a29af82`
@@ -14,6 +14,12 @@ bootstrap timeout parity tests. The Rust tests remain unrun because the Cargo
 slot is held by the DHCP agent.
 `rustfmt --edition 2024 --check` and `git diff --check` passed on the test
 changes; this does not establish compilation or behavior.
+
+The current unverified WIP replaces the generic owned-bootstrap wrapper with a
+DoT-only owned bootstrap dial path, keeps DoT's pool in one persistent upstream,
+and adds injected fake dial/connection coverage for changed answers, resolver
+timeout, and reconnect target selection. It has not been compiled or run; the
+coordinator still owns the Cargo slot.
 
 Scope 5 source already contains DoT, DoH over H1/H2/H3, DoQ, and DNSCrypt
 upstreams; DNS stamps; ALPN handling; 0-RTT; QUIC connection reuse; DoT/DoH
@@ -47,14 +53,20 @@ Open work for this scope:
   local-only encrypted bootstrap fallback. The owned bootstrap timeout change
   below is WIP and unverified.
 - The borrowed `&dyn BootstrapResolver` constructor remains eager for
-  compatibility. The owned `Arc<dyn BootstrapResolver>` entry point now
-  returns without lookup, runs a fresh bootstrap lookup on each `Exchange`
-  under the configured deadline, and reuses the built transport while the
-  resolved address list stays the same. Failed lookups do not populate the
-  cache. The Rust parity test now checks two timed exchanges to prove repeated
-  lookup. None of this source/test change has been compiled or run: the Cargo
-  slot is still held by the coordinator's DHCP fuzz. Do not claim PASS until
-  the coordinator runs the focused RED-before/GREEN-after checks.
+  compatibility. The owned `Arc<dyn BootstrapResolver>` path is explicitly
+  `dot_upstream_with_owned_bootstrap`; it accepts hostname DoT only. Every DoT
+  exchange resolves under the configured deadline before checking the pool,
+  matching Go's `Exchange` ordering. The persistent `DotUpstream` keeps pooled
+  sockets when resolver answers change; if a pooled exchange fails, reconnect
+  dials with the target list resolved for that exchange. A timed out lookup
+  fails before the pool is consulted, as in Go. The fake-dialer unit test covers
+  changed answers, pool reuse, bounded lookup, and reconnect target selection.
+  This implementation/test is uncompiled and unrun because the coordinator's
+  DHCP fuzz owns Cargo. Do not claim PASS before focused and crate validation.
+- DoH and DoQ owned-bootstrap lifecycle parity remains Partial. DoH needs lookup
+  tied to HTTP-client/transport creation or reset, and DoQ to QUIC connection
+  creation/reconnect. Do not route either transport through the DoT-only API or
+  claim generic owned-resolver parity.
 - The Go `bootstrap_timeout` oracle case uses a delayed in-process
   `upstream.Resolver` stub; `TestBootstrapTimeout` passed in 0.106 seconds when
   rerun by the coordinator. The Rust test expects constructor return before
@@ -113,13 +125,14 @@ Suggested order once the slot is free:
 
 1. `AGH_FUZZ_SECS=150` targeted `plain_proxy_go` reruns with `--nocapture`; if
    it fails, preserve the exact failing seed, script, and Rust/Go JSON.
-2. Run the borrowed eager compatibility test and the owned bootstrap timeout
-   parity test, then run the focused suite. These commands are currently
-   unrun:
+2. Run the borrowed eager compatibility test, the owned DoT bootstrap oracle,
+   and fake dial-lifecycle unit test, then run the focused suite. These commands
+   are currently unrun:
 
    ```bash
    RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --test oracle borrowed_bootstrap_constructor_remains_eager -- --exact
-   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --test oracle owned_bootstrap_constructor_defers_bootstrap_to_exchange_and_matches_go -- --exact
+   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --test oracle owned_dot_bootstrap_defers_to_exchange_and_matches_go -- --exact
+   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --lib upstream_tls::dot_bootstrap_tests::dot_bootstrap_refreshes_before_pool_and_reconnects_with_latest_address -- --exact
    RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy
    ```
 3. Run `AGH_FUZZ_SECS=600` on the full oracle suite after the final source

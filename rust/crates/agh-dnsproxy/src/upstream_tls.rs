@@ -1,6 +1,8 @@
 //! TLS and HTTPS DNS upstream transports.
 
+use std::future::Future;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -20,21 +22,86 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use crate::upstream::{read_frame, validate_question, write_frame};
+use crate::upstream_config::BootstrapResolver;
 use crate::upstream_quic::encode_base64url;
 use crate::{Error, Exchange, Upstream};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 const DNS_MESSAGE: &str = "application/dns-message";
 
+type DotDialFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Box<dyn DotConnection>, Error>> + Send + 'a>>;
+
+trait DotConnection: Send {
+    fn exchange<'a>(&'a mut self, request: &'a Msg) -> Exchange<'a>;
+}
+
+trait DotDialer: Send + Sync {
+    fn dial<'a>(
+        &'a self,
+        target: SocketAddr,
+        server_name: &'a str,
+        tls: Arc<ClientConfig>,
+    ) -> DotDialFuture<'a>;
+}
+
+struct TlsDotDialer;
+
+impl DotDialer for TlsDotDialer {
+    fn dial<'a>(
+        &'a self,
+        target: SocketAddr,
+        server_name: &'a str,
+        tls: Arc<ClientConfig>,
+    ) -> DotDialFuture<'a> {
+        Box::pin(async move {
+            let stream = connect(target, server_name, &tls, "TLS").await?;
+            Ok(Box::new(TlsDotConnection { stream }) as Box<dyn DotConnection>)
+        })
+    }
+}
+
+struct TlsDotConnection {
+    stream: TlsStream<TcpStream>,
+}
+
+impl DotConnection for TlsDotConnection {
+    fn exchange<'a>(&'a mut self, request: &'a Msg) -> Exchange<'a> {
+        Box::pin(async move {
+            let mut wire = request
+                .pack()
+                .map_err(|error| Error::new(error.to_string()))?;
+            let random_id = random_id()?;
+            wire[..2].copy_from_slice(&random_id.to_be_bytes());
+            write_frame(&mut self.stream, &wire)
+                .await
+                .map_err(|error| Error::new(format!("writing TLS query: {error}")))?;
+            let mut packet = Vec::new();
+            read_frame(&mut self.stream, &mut packet)
+                .await
+                .map_err(|error| Error::new(format!("reading TLS response: {error}")))?;
+            validate_response(request, random_id, &packet, "tls")
+        })
+    }
+}
+
+struct DotBootstrap {
+    host: String,
+    port: u16,
+    resolver: Arc<dyn BootstrapResolver>,
+}
+
 /// A DNS-over-TLS upstream.
 pub struct DotUpstream {
-    target: SocketAddr,
+    target: Option<SocketAddr>,
+    bootstrap: Option<DotBootstrap>,
     server_name: String,
     address: String,
     tls: Arc<ClientConfig>,
     deadline: Duration,
+    dialer: Arc<dyn DotDialer>,
     /// Idle connections, the most recently used last.
-    idle: Mutex<Vec<TlsStream<TcpStream>>>,
+    idle: Mutex<Vec<Box<dyn DotConnection>>>,
 }
 
 impl DotUpstream {
@@ -48,24 +115,60 @@ impl DotUpstream {
         tls.alpn_protocols = vec![b"dot".to_vec()];
         let server_name = server_name.into();
         Self {
-            target,
+            target: Some(target),
+            bootstrap: None,
             address: format!("tls://{}", authority(&server_name, target.port())),
             server_name,
             tls: Arc::new(tls),
             deadline: effective_timeout(deadline),
+            dialer: Arc::new(TlsDotDialer),
+            idle: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn with_bootstrap(
+        host: impl Into<String>,
+        port: u16,
+        tls: ClientConfig,
+        deadline: Duration,
+        resolver: Arc<dyn BootstrapResolver>,
+    ) -> Self {
+        Self::with_bootstrap_and_dialer(host, port, tls, deadline, resolver, Arc::new(TlsDotDialer))
+    }
+
+    fn with_bootstrap_and_dialer(
+        host: impl Into<String>,
+        port: u16,
+        mut tls: ClientConfig,
+        deadline: Duration,
+        resolver: Arc<dyn BootstrapResolver>,
+        dialer: Arc<dyn DotDialer>,
+    ) -> Self {
+        tls.alpn_protocols = vec![b"dot".to_vec()];
+        let server_name = host.into();
+        Self {
+            target: None,
+            bootstrap: Some(DotBootstrap {
+                host: server_name.clone(),
+                port,
+                resolver,
+            }),
+            address: format!("tls://{}", authority(&server_name, port)),
+            server_name,
+            tls: Arc::new(tls),
+            deadline: effective_timeout(deadline),
+            dialer,
             idle: Mutex::default(),
         }
     }
 
     async fn request(&self, request: &Msg) -> Result<Msg, Error> {
-        let mut wire = request
-            .pack()
-            .map_err(|error| Error::new(error.to_string()))?;
-        let random_id = random_id()?;
-        wire[..2].copy_from_slice(&random_id.to_be_bytes());
+        // Go obtains a fresh bootstrap dial handler before checking its pool.
+        // Keep that ordering while preserving this upstream's idle sockets.
+        let targets = self.resolve_targets().await?;
         let pooled = lock(&self.idle).pop();
         if let Some(mut stream) = pooled {
-            let attempt = self.exchange_stream(&mut stream, request, &wire, random_id);
+            let attempt = stream.exchange(request);
             if let Ok(Ok(response)) = timeout(self.deadline, attempt).await {
                 lock(&self.idle).push(stream);
                 return Ok(response);
@@ -73,32 +176,177 @@ impl DotUpstream {
             // The server may have closed it; dnsproxy dials a new one.
         }
         timeout(self.deadline, async {
-            let mut stream = connect(self.target, &self.server_name, &self.tls, "TLS").await?;
-            let response = self
-                .exchange_stream(&mut stream, request, &wire, random_id)
-                .await?;
-            lock(&self.idle).push(stream);
+            let mut connection = self.dial(&targets).await?;
+            let response = connection.exchange(request).await?;
+            lock(&self.idle).push(connection);
             Ok(response)
         })
         .await
         .map_err(|_| Error::new("exchanging over tls: i/o timeout"))?
     }
 
-    async fn exchange_stream(
-        &self,
-        stream: &mut TlsStream<TcpStream>,
-        request: &Msg,
-        wire: &[u8],
-        random_id: u16,
-    ) -> Result<Msg, Error> {
-        write_frame(stream, wire)
-            .await
-            .map_err(|error| Error::new(format!("writing TLS query: {error}")))?;
-        let mut packet = Vec::new();
-        read_frame(stream, &mut packet)
-            .await
-            .map_err(|error| Error::new(format!("reading TLS response: {error}")))?;
-        validate_response(request, random_id, &packet, "tls")
+    async fn resolve_targets(&self) -> Result<Vec<SocketAddr>, Error> {
+        if let Some(bootstrap) = &self.bootstrap {
+            let addresses = timeout(self.deadline, bootstrap.resolver.resolve(&bootstrap.host))
+                .await
+                .map_err(|_| Error::new("i/o timeout"))??;
+            Ok(addresses
+                .into_iter()
+                .map(|address| SocketAddr::new(address, bootstrap.port))
+                .collect())
+        } else {
+            Ok(self.target.into_iter().collect())
+        }
+    }
+
+    async fn dial(&self, targets: &[SocketAddr]) -> Result<Box<dyn DotConnection>, Error> {
+        let mut last_error = None;
+        for &target in targets {
+            match self
+                .dialer
+                .dial(target, &self.server_name, self.tls.clone())
+                .await
+            {
+                Ok(connection) => return Ok(connection),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| Error::new("no bootstrap addresses")))
+    }
+}
+
+#[cfg(test)]
+mod dot_bootstrap_tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::time::sleep;
+
+    struct DelayedResolver {
+        calls: AtomicUsize,
+        deadline: Duration,
+    }
+
+    impl crate::upstream_config::BootstrapResolver for DelayedResolver {
+        fn resolve<'a>(&'a self, _host: &'a str) -> crate::upstream_config::BootstrapFuture<'a> {
+            let call = self.calls.fetch_add(1, Ordering::Relaxed);
+            let (delay, last_octet) = match call {
+                1 => (self.deadline / 4, 2),
+                2 => (self.deadline * 4, 3),
+                3 => (self.deadline / 2, 4),
+                _ => (Duration::ZERO, 1),
+            };
+            Box::pin(async move {
+                sleep(delay).await;
+                Ok(vec![IpAddr::V4(Ipv4Addr::new(127, 0, 0, last_octet))])
+            })
+        }
+    }
+
+    struct FakeConnection {
+        exchanges: Arc<AtomicUsize>,
+    }
+
+    impl DotConnection for FakeConnection {
+        fn exchange<'a>(&'a mut self, request: &'a Msg) -> Exchange<'a> {
+            let exchange = self.exchanges.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async move {
+                if exchange == 2 {
+                    Err(Error::new("stale pooled connection"))
+                } else {
+                    Ok(request.clone())
+                }
+            })
+        }
+    }
+
+    struct FakeDialer {
+        dials: AtomicUsize,
+        exchanges: Arc<AtomicUsize>,
+        targets: Mutex<Vec<SocketAddr>>,
+    }
+
+    impl DotDialer for FakeDialer {
+        fn dial<'a>(
+            &'a self,
+            target: SocketAddr,
+            _server_name: &'a str,
+            _tls: Arc<ClientConfig>,
+        ) -> DotDialFuture<'a> {
+            self.dials.fetch_add(1, Ordering::Relaxed);
+            lock(&self.targets).push(target);
+            let exchanges = self.exchanges.clone();
+            Box::pin(
+                async move { Ok(Box::new(FakeConnection { exchanges }) as Box<dyn DotConnection>) },
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn dot_bootstrap_refreshes_before_pool_and_reconnects_with_latest_address() {
+        let deadline = Duration::from_millis(40);
+        let resolver = Arc::new(DelayedResolver {
+            calls: AtomicUsize::new(0),
+            deadline,
+        });
+        let dialer = Arc::new(FakeDialer {
+            dials: AtomicUsize::new(0),
+            exchanges: Arc::new(AtomicUsize::new(0)),
+            targets: Mutex::default(),
+        });
+        let upstream = DotUpstream::with_bootstrap_and_dialer(
+            "bootstrap-timeout.invalid",
+            853,
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .expect("supported TLS protocol versions")
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth(),
+            deadline,
+            resolver.clone(),
+            dialer.clone(),
+        );
+        let request = Msg::default();
+
+        assert!(upstream.exchange(&request).await.is_ok());
+        assert_eq!(resolver.calls.load(Ordering::Relaxed), 1);
+        assert_eq!(dialer.dials.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            lock(&dialer.targets).as_slice(),
+            &[SocketAddr::from(([127, 0, 0, 1], 853))]
+        );
+
+        // The resolver answer changes, but the healthy pooled socket is reused.
+        assert!(upstream.exchange(&request).await.is_ok());
+        assert_eq!(resolver.calls.load(Ordering::Relaxed), 2);
+        assert_eq!(dialer.dials.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            lock(&dialer.targets).as_slice(),
+            &[SocketAddr::from(([127, 0, 0, 1], 853))]
+        );
+
+        // Like Go, a timed-out fresh bootstrap fails before consulting the pool.
+        let started = tokio::time::Instant::now();
+        assert!(upstream.exchange(&request).await.is_err());
+        assert!(started.elapsed() < deadline * 3);
+        assert_eq!(resolver.calls.load(Ordering::Relaxed), 3);
+        assert_eq!(dialer.dials.load(Ordering::Relaxed), 1);
+
+        // Once bootstrap returns a fresh address, the next Exchange still
+        // checks the pool first. Its stale pooled socket fails, so reconnect
+        // dials the latest result rather than the original target.
+        assert!(upstream.exchange(&request).await.is_ok());
+        assert_eq!(resolver.calls.load(Ordering::Relaxed), 4);
+        assert_eq!(dialer.dials.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            lock(&dialer.targets).as_slice(),
+            &[
+                SocketAddr::from(([127, 0, 0, 1], 853)),
+                SocketAddr::from(([127, 0, 0, 4], 853)),
+            ]
+        );
     }
 }
 
