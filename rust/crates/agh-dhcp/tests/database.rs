@@ -1655,6 +1655,57 @@ fn legacy_v6_confirm_with_expired_dynamic_lease_matches_go_wire()
 }
 
 #[test]
+fn legacy_v6_confirm_with_half_second_expired_lease_matches_go_wire()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mac = [2, 0, 0, 0, 0, 1];
+    let ip = Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100);
+    let packet = v6_confirm_packet(mac, ip);
+    let server_id = vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff];
+    let file = br#"{"version":1,"leases":[{"expires":"1999-12-31T23:59:59.5Z","ip":"2001:db8::100","hostname":"expired-v6","mac":"02:00:00:00:00:01","static":false}]}"#;
+
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "range_start_v6": "2001:db8::100",
+            "lease_duration": 86400
+        },
+        "file": base64(file),
+        "steps": [{"op": "v6", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no write list"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no half-second confirm reply"))?;
+
+    let config = LegacyV6Config {
+        range_start: ip,
+        lease_duration_seconds: 86_400,
+        server_id,
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let lease = Lease {
+        ip: IpAddr::V6(ip),
+        expiry: Time::from_unix_nanos(946_684_799_500_000_000),
+        hostname: "expired-v6".to_owned(),
+        mac: mac.to_vec(),
+        is_static: false,
+    };
+    let mut server = LegacyV6Server::new(config, vec![lease])?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| {
+            std::io::Error::other("Rust server returned no half-second confirm reply")
+        })?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
 fn legacy_v6_confirm_without_lease_returns_empty_reply_like_go()
 -> Result<(), Box<dyn std::error::Error>> {
     let packet = v6_confirm_packet(
@@ -1689,6 +1740,43 @@ fn legacy_v6_confirm_without_lease_returns_empty_reply_like_go()
         .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
         .ok_or_else(|| std::io::Error::other("Rust server returned no empty confirm reply"))?;
     assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+#[test]
+fn legacy_v6_confirm_with_server_id_is_silent_like_go() -> Result<(), Box<dyn std::error::Error>> {
+    let server_id = [0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff];
+    let mut packet = v6_confirm_packet(
+        [2, 0, 0, 0, 0, 1],
+        Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+    );
+    packet.extend_from_slice(&[0, 2, 0, server_id.len() as u8]);
+    packet.extend_from_slice(&server_id);
+
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "range_start_v6": "2001:db8::100",
+            "lease_duration": 86400
+        },
+        "steps": [{"op": "v6", "packet": base64(&packet)}]
+    }))?;
+    assert_eq!(response[0]["outcome"], "silent");
+
+    let config = LegacyV6Config {
+        range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+        lease_duration_seconds: 86_400,
+        server_id: server_id.to_vec(),
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let mut server = LegacyV6Server::new(config, Vec::new())?;
+    assert!(
+        server
+            .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+            .is_none()
+    );
 
     Ok(())
 }

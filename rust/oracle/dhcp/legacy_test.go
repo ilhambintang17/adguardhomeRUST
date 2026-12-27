@@ -812,6 +812,31 @@ func TestLegacyOracleBehaviors(t *testing.T) {
 		assert.Equal(t, "1193022h28m16s", addr.ValidLifetime.String())
 	})
 
+	t.Run("v6_confirm_with_half_second_expired_lease", func(t *testing.T) {
+		res := runLegacy(t, lRequest{
+			Op: "legacy",
+			Config: lConfig{
+				RangeStart6:   "2001:db8::100",
+				LeaseDuration: 86400,
+			},
+			File: stored(storedLease(
+				"2001:db8::100", "expired-v6", 1, "1999-12-31T23:59:59.5Z",
+			)),
+			Steps: []lStep{
+				p6{typ: dhcpv6.MessageTypeConfirm, n: 1, ip: "2001:db8::100"}.step(),
+			},
+		})
+		require.Len(t, res, 1)
+		require.Len(t, res[0].Writes, 1)
+		msg, err := dhcpv6.MessageFromBytes(res[0].Writes[0].Payload)
+		require.NoError(t, err)
+		ia := msg.Options.OneIANA()
+		require.NotNil(t, ia)
+		addr := ia.Options.OneAddress()
+		require.NotNil(t, addr)
+		assert.Equal(t, "1193046h28m15s", addr.ValidLifetime.String())
+	})
+
 	t.Run("v6_confirm_without_lease_sends_empty_reply", func(t *testing.T) {
 		res := runLegacy(t, cases["v6_without_leases"])
 		require.Len(t, res, 7)
@@ -821,5 +846,21 @@ func TestLegacyOracleBehaviors(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, dhcpv6.MessageTypeReply, msg.MessageType)
 		assert.Nil(t, msg.Options.OneIANA())
+	})
+
+	t.Run("v6_confirm_with_server_id_is_silent", func(t *testing.T) {
+		res := runLegacy(t, lRequest{
+			Op: "legacy",
+			Config: lConfig{
+				RangeStart6:   "2001:db8::100",
+				LeaseDuration: 86400,
+			},
+			Steps: []lStep{
+				p6{typ: dhcpv6.MessageTypeConfirm, n: 1, ip: "2001:db8::100", server: true}.step(),
+			},
+		})
+		require.Len(t, res, 1)
+		assert.Equal(t, "silent", res[0].Outcome)
+		assert.Empty(t, res[0].Writes)
 	})
 }

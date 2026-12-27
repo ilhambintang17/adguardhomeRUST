@@ -130,7 +130,7 @@ impl LegacyV6Server {
                 self.leases[index].expiry = lease_expiry(now, lease_seconds);
             }
             let lifetime = if request.message_type == DHCPV6_CONFIRM {
-                u32::try_from(self.leases[index].expiry.unix.saturating_sub(now.unix)).unwrap_or(0)
+                confirm_lifetime(self.leases[index].expiry, now)
             } else {
                 lease_seconds
             };
@@ -433,6 +433,23 @@ fn lease_expiry(now: Time, seconds: u32) -> Time {
         .wrapping_add(i64::from(seconds).wrapping_mul(1_000_000_000));
 
     Time::from_unix_nanos(nanos)
+}
+
+fn confirm_lifetime(expiry: Time, now: Time) -> u32 {
+    const NANOS_PER_SECOND: i128 = 1_000_000_000;
+    const HALF_SECOND: i128 = NANOS_PER_SECOND / 2;
+    let time_nanos = |time: Time| i128::from(time.unix) * NANOS_PER_SECOND + i128::from(time.nanos);
+    let duration =
+        (time_nanos(expiry) - time_nanos(now)).clamp(i128::from(i64::MIN), i128::from(i64::MAX));
+    let rounded_seconds = if duration < 0 {
+        (duration - HALF_SECOND) / NANOS_PER_SECOND
+    } else {
+        (duration + HALF_SECOND) / NANOS_PER_SECOND
+    };
+    let rounded_duration =
+        (rounded_seconds * NANOS_PER_SECOND).clamp(i128::from(i64::MIN), i128::from(i64::MAX));
+
+    (rounded_duration / NANOS_PER_SECOND) as u32
 }
 
 #[cfg(test)]
