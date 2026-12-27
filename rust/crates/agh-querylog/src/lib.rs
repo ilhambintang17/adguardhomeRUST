@@ -31,8 +31,12 @@ pub struct LogEntry {
     pub client_ip: String,
     /// Client ID from DoH/DoT, if any.
     pub client_id: String,
+    /// Resolved client display name, if available.
+    pub client_name: String,
     /// Filtering reason name.
     pub reason: String,
+    /// Filtering result flag used by the Go response-status criteria.
+    pub is_filtered: bool,
 }
 
 impl LogEntry {
@@ -54,12 +58,14 @@ impl LogEntry {
         let host = string_member(record, "QH").unwrap_or_default().to_owned();
         let client_ip = string_member(record, "IP").unwrap_or_default().to_owned();
         let client_id = string_member(record, "CID").unwrap_or_default().to_owned();
-        let reason_code = record
-            .get("Result")
-            .and_then(object)
+        let result = record.get("Result").and_then(object);
+        let reason_code = result
             .and_then(|result| result.get("Reason"))
             .and_then(number_value)
             .unwrap_or(0.0);
+        let is_filtered = result
+            .and_then(|result| result.get("IsFiltered"))
+            .is_some_and(|value| matches!(value, Value::Bool(true)));
         let reason = reason_from_code(reason_code).to_owned();
 
         Ok(Self {
@@ -67,16 +73,21 @@ impl LogEntry {
             host,
             client_ip,
             client_id,
+            client_name: String::new(),
             reason,
+            is_filtered,
         })
     }
 
     fn go_json_line(&self) -> Result<Vec<u8>, QueryLogError> {
         let mut result = BTreeMap::new();
-        result.insert(
-            "Reason".to_owned(),
-            Value::Number(reason_to_code(&self.reason) as f64),
-        );
+        let reason_code = reason_to_code(&self.reason);
+        if reason_code != 0 {
+            result.insert("Reason".to_owned(), Value::Number(reason_code as f64));
+        }
+        if self.is_filtered {
+            result.insert("IsFiltered".to_owned(), Value::Bool(true));
+        }
         let mut value = BTreeMap::new();
         value.insert(
             "T".to_owned(),
@@ -120,6 +131,38 @@ impl From<std::io::Error> for QueryLogError {
     fn from(err: std::io::Error) -> Self {
         Self::Io(err)
     }
+}
+
+/// Resolved client fields used while searching query history.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClientInfo {
+    /// Display name exposed by the query log API.
+    pub name: String,
+    /// Whether this client's historical file entries must be hidden.
+    pub ignore_query_log: bool,
+}
+
+/// Adapter for resolving saved query records to the current client registry.
+pub trait ClientLookup {
+    /// Looks up a client by its saved ID and IP address.
+    fn find_client(&self, client_id: &str, client_ip: &str) -> Option<ClientInfo>;
+}
+
+fn enrich_entry(
+    mut entry: LogEntry,
+    lookup: Option<&dyn ClientLookup>,
+    skip_ignored: bool,
+) -> Option<LogEntry> {
+    if let Some(client) =
+        lookup.and_then(|lookup| lookup.find_client(&entry.client_id, &entry.client_ip))
+    {
+        if skip_ignored && client.ignore_query_log {
+            return None;
+        }
+        entry.client_name = client.name;
+    }
+
+    Some(entry)
 }
 
 /// Search parameters for query log memory records.
@@ -179,13 +222,6 @@ impl SearchParams {
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value)
         };
-        let all = |name: &str| {
-            pairs
-                .iter()
-                .filter(|(key, _)| key == name)
-                .map(|(_, value)| value)
-        };
-
         let mut params = Self::default();
         if let Some(value) = first("search").filter(|value| !value.is_empty()) {
             if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
@@ -204,7 +240,7 @@ impl SearchParams {
         }
 
         if first("reason").is_some_and(|value| !value.is_empty()) {
-            for value in all("reason") {
+            for (_, value) in pairs.iter().filter(|(key, _)| key == "reason") {
                 if !is_reason_name(value) {
                     return Err(QueryLogError::Invalid(format!(
                         "reason: bad enum value: {value:?}"
@@ -252,6 +288,7 @@ impl SearchParams {
                 entry.host.as_str(),
                 entry.client_ip.as_str(),
                 entry.client_id.as_str(),
+                entry.client_name.as_str(),
             ]
             .into_iter()
             .any(|value| {
@@ -267,7 +304,7 @@ impl SearchParams {
         }
         self.response_status
             .as_ref()
-            .is_none_or(|status| status_matches(status, &entry.reason))
+            .is_none_or(|status| status_matches(status, &entry.reason, entry.is_filtered))
     }
 }
 
@@ -309,6 +346,19 @@ impl QueryLog {
         reason: impl Into<String>,
         time: i64,
     ) {
+        self.add_entry(LogEntry {
+            time,
+            host: host.into(),
+            client_ip: client_ip.into(),
+            client_id: client_id.into(),
+            client_name: String::new(),
+            reason: reason.into(),
+            is_filtered: false,
+        });
+    }
+
+    /// Adds a complete query record, preserving filtering and resolved-client fields.
+    pub fn add_entry(&mut self, entry: LogEntry) {
         if !self.config.enabled {
             return;
         }
@@ -317,13 +367,7 @@ impl QueryLog {
         if self.entries.len() == capacity {
             self.entries.pop_front();
         }
-        self.entries.push_back(LogEntry {
-            time,
-            host: host.into(),
-            client_ip: client_ip.into(),
-            client_id: client_id.into(),
-            reason: reason.into(),
-        });
+        self.entries.push_back(entry);
     }
 
     /// Adds a record and synchronously flushes the memory batch when file
@@ -368,6 +412,17 @@ impl QueryLog {
         files.search(&entries, params)
     }
 
+    /// Searches memory and files with current client names and ignore settings.
+    pub fn search_with_files_and_client_lookup(
+        &self,
+        files: &FileQueryLog,
+        params: &SearchParams,
+        lookup: &dyn ClientLookup,
+    ) -> Result<SearchResult, QueryLogError> {
+        let entries: Vec<_> = self.entries.iter().cloned().collect();
+        files.search_with_client_lookup(&entries, params, lookup)
+    }
+
     /// Returns whether the host/client pair is eligible for logging.
     pub fn should_log(
         &self,
@@ -384,6 +439,23 @@ impl QueryLog {
 
     /// Searches the records currently retained in memory, newest first.
     pub fn search(&self, params: &SearchParams) -> SearchResult {
+        self.search_with_lookup(params, None)
+    }
+
+    /// Searches memory records after resolving client display names.
+    pub fn search_with_client_lookup(
+        &self,
+        params: &SearchParams,
+        lookup: &dyn ClientLookup,
+    ) -> SearchResult {
+        self.search_with_lookup(params, Some(lookup))
+    }
+
+    fn search_with_lookup(
+        &self,
+        params: &SearchParams,
+        lookup: Option<&dyn ClientLookup>,
+    ) -> SearchResult {
         if params.limit == 0 {
             return SearchResult::default();
         }
@@ -392,10 +464,10 @@ impl QueryLog {
             .entries
             .iter()
             .rev()
+            .filter_map(|entry| enrich_entry(entry.clone(), lookup, false))
             .filter(|entry| params.matches(entry))
             .skip(params.offset)
             .take(params.limit)
-            .cloned()
             .collect();
         let oldest = matching.last().map(|entry| entry.time);
 
@@ -487,20 +559,57 @@ impl FileQueryLog {
         memory: &[LogEntry],
         params: &SearchParams,
     ) -> Result<SearchResult, QueryLogError> {
+        self.search_with_lookup(memory, params, None)
+    }
+
+    /// Searches records while resolving client names through an application adapter.
+    pub fn search_with_client_lookup(
+        &self,
+        memory: &[LogEntry],
+        params: &SearchParams,
+        lookup: &dyn ClientLookup,
+    ) -> Result<SearchResult, QueryLogError> {
+        self.search_with_lookup(memory, params, Some(lookup))
+    }
+
+    fn search_with_lookup(
+        &self,
+        memory: &[LogEntry],
+        params: &SearchParams,
+        lookup: Option<&dyn ClientLookup>,
+    ) -> Result<SearchResult, QueryLogError> {
         if params.limit == 0 {
             return Ok(SearchResult::default());
         }
 
         let entries: Vec<_> = memory
             .iter()
+            .filter_map(|entry| enrich_entry(entry.clone(), lookup, false))
             .filter(|entry| params.matches(entry))
-            .cloned()
             .collect();
         let total_limit = params.offset.saturating_add(params.limit);
         let mut file_entries = Vec::new();
         let mut scanned = 0_usize;
         let mut oldest_scanned = None;
         let rotated = self.rotated_path();
+        let oldest_file_entry = match first_entry_time(&rotated)? {
+            Some(time) => Some(time),
+            None => first_entry_time(&self.path)?,
+        };
+        if params
+            .older_than
+            .is_some_and(|threshold| oldest_file_entry.is_some_and(|oldest| threshold <= oldest))
+        {
+            let mut entries = entries;
+            entries.sort_by(|a, b| b.time.cmp(&a.time));
+            let entries: Vec<_> = entries
+                .into_iter()
+                .skip(params.offset)
+                .take(params.limit)
+                .collect();
+            let oldest = entries.last().map(|entry| entry.time);
+            return Ok(SearchResult { entries, oldest });
+        }
         'files: for path in [&self.path, &rotated] {
             let mut reader = match ReverseLineReader::open(path) {
                 Ok(reader) => reader,
@@ -520,6 +629,10 @@ impl FileQueryLog {
                         scanned = scanned.saturating_add(1);
                         continue;
                     }
+                };
+                let Some(entry) = enrich_entry(entry, lookup, true) else {
+                    scanned = scanned.saturating_add(1);
+                    continue;
                 };
                 if params.older_than.is_some_and(|time| entry.time >= time) {
                     continue;
@@ -566,6 +679,20 @@ impl FileQueryLog {
         path.push(".1");
         PathBuf::from(path)
     }
+}
+
+fn first_entry_time(path: &Path) -> Result<Option<i64>, QueryLogError> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(QueryLogError::Io(err)),
+    };
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+    if reader.read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    LogEntry::from_go_json(line.trim_end_matches(['\r', '\n'])).map(|entry| Some(entry.time))
 }
 
 /// Reads line-oriented log files from their end while keeping only a small
@@ -620,9 +747,8 @@ impl ReverseLineReader {
                     ));
                 }
                 self.skip_trailing_empty = false;
-                return Ok(Some(
-                    String::from_utf8_lossy(std::mem::take(&mut self.buffer)).into_owned(),
-                ));
+                let line = std::mem::take(&mut self.buffer);
+                return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
             }
 
             if self.buffer.len() > MAX_LINE_SIZE {
@@ -737,30 +863,23 @@ fn is_response_status(status: &str) -> bool {
     )
 }
 
-fn status_matches(status: &str, reason: &str) -> bool {
-    let filtered = matches!(
-        reason,
-        "FilteredBlackList"
-            | "FilteredSafeBrowsing"
-            | "FilteredParental"
-            | "FilteredInvalid"
-            | "FilteredSafeSearch"
-            | "FilteredBlockedService"
-    );
+fn status_matches(status: &str, reason: &str, is_filtered: bool) -> bool {
     let rewritten = matches!(reason, "Rewrite" | "RewriteEtcHosts" | "RewriteRule");
     match status {
         "all" => true,
-        "blocked" => matches!(reason, "FilteredBlackList" | "FilteredBlockedService"),
-        "blocked_parental" => reason == "FilteredParental",
-        "blocked_safebrowsing" => reason == "FilteredSafeBrowsing",
-        "blocked_services" => reason == "FilteredBlockedService",
-        "filtered" => filtered || reason == "NotFilteredWhiteList" || rewritten,
+        "blocked" => {
+            is_filtered && matches!(reason, "FilteredBlackList" | "FilteredBlockedService")
+        }
+        "blocked_parental" => is_filtered && reason == "FilteredParental",
+        "blocked_safebrowsing" => is_filtered && reason == "FilteredSafeBrowsing",
+        "blocked_services" => is_filtered && reason == "FilteredBlockedService",
+        "filtered" => is_filtered || reason == "NotFilteredWhiteList" || rewritten,
         "processed" => !matches!(
             reason,
             "FilteredBlackList" | "FilteredBlockedService" | "NotFilteredWhiteList"
         ),
         "rewritten" => rewritten,
-        "safe_search" => reason == "FilteredSafeSearch",
+        "safe_search" => is_filtered && reason == "FilteredSafeSearch",
         "whitelisted" => reason == "NotFilteredWhiteList",
         _ => false,
     }

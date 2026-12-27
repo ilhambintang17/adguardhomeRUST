@@ -179,11 +179,8 @@ func TestQueryLogRuntimeCases(t *testing.T) {
 		t.Fatalf("rotated file older_than search = %v", got)
 	}
 	strictBoundary := decodeSearch(t, rows[7].OK.Steps[1].OK)
-	// Go's reverse reader reaches offset zero at the oldest rotated record and
-	// reports EOF before reading the preceding line; preserve this public-path
-	// boundary behavior for exact parity.
-	if got := queryNames(strictBoundary); len(got) != 0 {
-		t.Fatalf("older_than at oldest rotated record = %v, want Go EOF behavior", got)
+	if got := queryNames(strictBoundary); !equalStrings(got, []string{"rotated-one.example"}) {
+		t.Fatalf("older_than exact rotated record = %v", got)
 	}
 }
 

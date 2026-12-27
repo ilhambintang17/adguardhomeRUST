@@ -1,9 +1,30 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use agh_querylog::{FileQueryLog, LogEntry, QueryLog, QueryLogConfig, SearchParams, anonymize_ip};
+use agh_querylog::{
+    ClientInfo, ClientLookup, FileQueryLog, LogEntry, QueryLog, QueryLogConfig, SearchParams,
+    anonymize_ip,
+};
 
 fn test_ok<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|error| panic!("{error}"))
+}
+
+struct TestClients;
+
+impl ClientLookup for TestClients {
+    fn find_client(&self, client_id: &str, _: &str) -> Option<ClientInfo> {
+        match client_id {
+            "device-main" => Some(ClientInfo {
+                name: "client-device-main".to_owned(),
+                ignore_query_log: false,
+            }),
+            "private-id" => Some(ClientInfo {
+                name: "private device".to_owned(),
+                ignore_query_log: true,
+            }),
+            _ => None,
+        }
+    }
 }
 
 #[test]
@@ -137,6 +158,28 @@ fn decodes_legacy_go_query_log_reason_and_timestamp() {
 }
 
 #[test]
+fn preserves_go_is_filtered_flag_across_file_round_trip() {
+    let entry = test_ok(LogEntry::from_go_json(
+        r#"{"IP":"192.0.2.1","T":"2099-01-01T00:00:00Z","QH":"filtered.example","Result":{"Reason":3,"IsFiltered":true}}"#,
+    ));
+    assert!(entry.is_filtered);
+
+    let path = std::env::temp_dir().join(format!(
+        "agh-querylog-filter-flag-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    let _ = std::fs::remove_file(&path);
+    let files = FileQueryLog::new(&path);
+    test_ok(files.append(&entry));
+    let reread = test_ok(files.search(&[], &SearchParams::default()));
+    assert_eq!(reread.entries, [entry]);
+    test_ok(files.clear());
+}
+
+#[test]
 fn parses_http_search_criteria_and_go_parameter_fallbacks() {
     let params = test_ok(SearchParams::parse_query(
         "search=%22blocked.example%22&reason=FilteredBlackList&reason=RewriteEtcHosts&limit=10&offset=2",
@@ -164,9 +207,21 @@ fn legacy_response_status_criterion_filters_by_go_reason_groups() {
         file_enabled: false,
         mem_size: 3,
     });
-    log.add("blocked.example", "192.0.2.1", "", "FilteredBlackList", 1);
-    log.add("parental.example", "192.0.2.2", "", "FilteredParental", 2);
-    log.add("rewrite.example", "192.0.2.3", "", "RewriteRule", 3);
+    for (time, host, client_ip, reason, is_filtered) in [
+        (1, "blocked.example", "192.0.2.1", "FilteredBlackList", true),
+        (2, "parental.example", "192.0.2.2", "FilteredParental", true),
+        (3, "rewrite.example", "192.0.2.3", "RewriteRule", false),
+    ] {
+        log.add_entry(LogEntry {
+            time,
+            host: host.to_owned(),
+            client_ip: client_ip.to_owned(),
+            client_id: String::new(),
+            client_name: String::new(),
+            reason: reason.to_owned(),
+            is_filtered,
+        });
+    }
 
     let status = test_ok(SearchParams::parse_query(
         "response_status=blocked&limit=10",
@@ -207,11 +262,18 @@ fn response_status_and_client_name_use_resolved_go_entry_fields() {
             "allow",
         ),
         ("blocked.example", "FilteredBlackList", true, "blocked"),
+        ("service.example", "FilteredBlockedService", true, "service"),
         (
             "payload.example",
             "NotFilteredNotFound",
             false,
             "device-main",
+        ),
+        (
+            "private.example",
+            "NotFilteredNotFound",
+            false,
+            "private-id",
         ),
     ]
     .into_iter()
@@ -221,11 +283,7 @@ fn response_status_and_client_name_use_resolved_go_entry_fields() {
         host: host.to_owned(),
         client_ip: format!("192.0.2.{}", index + 1),
         client_id: client_id.to_owned(),
-        client_name: if client_id == "device-main" {
-            "client-device-main".to_owned()
-        } else {
-            String::new()
-        },
+        client_name: String::new(),
         reason: reason.to_owned(),
         is_filtered,
     })
@@ -244,7 +302,7 @@ fn response_status_and_client_name_use_resolved_go_entry_fields() {
             .iter()
             .map(|entry| entry.host.as_str())
             .collect::<Vec<_>>(),
-        ["blocked.example"]
+        ["service.example", "blocked.example"]
     );
 
     let filtered = test_ok(files.search(
@@ -260,17 +318,19 @@ fn response_status_and_client_name_use_resolved_go_entry_fields() {
             .map(|entry| entry.host.as_str())
             .collect::<Vec<_>>(),
         [
+            "service.example",
             "blocked.example",
             "allowlisted.example",
             "filtered-not-found.example"
         ]
     );
 
-    let by_client_name = test_ok(files.search(
+    let by_client_name = test_ok(files.search_with_client_lookup(
         &[],
         &test_ok(SearchParams::parse_query(
             "search=client-device-main&limit=10",
         )),
+        &TestClients,
     ));
     assert_eq!(
         by_client_name
@@ -280,11 +340,17 @@ fn response_status_and_client_name_use_resolved_go_entry_fields() {
             .collect::<Vec<_>>(),
         ["payload.example"]
     );
+    let hidden_client = test_ok(files.search_with_client_lookup(
+        &[],
+        &test_ok(SearchParams::parse_query("search=private&limit=10")),
+        &TestClients,
+    ));
+    assert!(hidden_client.entries.is_empty());
     test_ok(files.clear());
 }
 
 #[test]
-fn older_than_at_oldest_rotated_record_matches_go_reader_eof() {
+fn older_than_exact_rotated_record_returns_older_rows() {
     let path = std::env::temp_dir().join(format!(
         "agh-querylog-older-than-{}-{}.json",
         std::process::id(),
@@ -302,7 +368,9 @@ fn older_than_at_oldest_rotated_record_matches_go_reader_eof() {
         host: host.to_owned(),
         client_ip: "192.0.2.1".to_owned(),
         client_id: String::new(),
+        client_name: String::new(),
         reason: "NotFilteredNotFound".to_owned(),
+        is_filtered: false,
     };
     test_ok(rotated.append_all(&[
         make_entry(1, "rotated-one.example"),
@@ -321,7 +389,14 @@ fn older_than_at_oldest_rotated_record_matches_go_reader_eof() {
             ..SearchParams::default()
         },
     ));
-    assert!(result.entries.is_empty());
+    assert_eq!(
+        result
+            .entries
+            .iter()
+            .map(|entry| entry.host.as_str())
+            .collect::<Vec<_>>(),
+        ["rotated-one.example"]
+    );
     test_ok(active.clear());
     test_ok(rotated.clear());
 }
@@ -343,14 +418,18 @@ fn file_query_log_rotates_and_searches_active_before_previous_file() {
             host: "old.example".to_owned(),
             client_ip: "192.0.2.1".to_owned(),
             client_id: String::new(),
+            client_name: String::new(),
             reason: "NotFilteredNotFound".to_owned(),
+            is_filtered: false,
         },
         LogEntry {
             time: 20_000_000_000,
             host: "latest-before-rotate.example".to_owned(),
             client_ip: "192.0.2.2".to_owned(),
             client_id: String::new(),
+            client_name: String::new(),
             reason: "NotFilteredNotFound".to_owned(),
+            is_filtered: false,
         },
     ]));
     assert!(test_ok(
@@ -361,7 +440,9 @@ fn file_query_log_rotates_and_searches_active_before_previous_file() {
         host: "new.example".to_owned(),
         client_ip: "192.0.2.3".to_owned(),
         client_id: String::new(),
+        client_name: String::new(),
         reason: "NotFilteredNotFound".to_owned(),
+        is_filtered: false,
     }]));
 
     let result = test_ok(files.search(
@@ -444,14 +525,18 @@ fn default_file_scan_cap_counts_nonmatching_records() {
         host: "oldest-marker.example".to_owned(),
         client_ip: "192.0.2.1".to_owned(),
         client_id: String::new(),
+        client_name: String::new(),
         reason: "NotFilteredNotFound".to_owned(),
+        is_filtered: false,
     });
     entries.extend((0..FILLERS).map(|index| LogEntry {
         time: (index as i64 + 1) * 1_000_000_000,
         host: format!("filler-{index:05}.example"),
         client_ip: "192.0.2.1".to_owned(),
         client_id: String::new(),
+        client_name: String::new(),
         reason: "NotFilteredNotFound".to_owned(),
+        is_filtered: false,
     }));
     test_ok(files.append_all(&entries));
 
