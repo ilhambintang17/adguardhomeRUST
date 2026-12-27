@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 agh-base = { path = "crates/agh-base" }
+agh-dnscrypt = { path = "crates/agh-dnscrypt" }
 agh-json = { path = "crates/agh-json" }
 agh-os = { path = "crates/agh-os" }
 
@@ -22,6 +23,8 @@ chrono-tz = "=0.10.4"
 flate2 = "=1.1.11"
 hyper = "=1.13.1"
 hyper-util = "=0.1.22"
+h3 = "=0.0.9"
+h3-quinn = "=0.0.12"
 http = "=1.6.0"
 http-body-util = "=0.1.5"
 indexmap = "=2.15.0"
