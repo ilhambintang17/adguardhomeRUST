@@ -940,6 +940,47 @@ async fn upstream_address_parser_matches_go() {
     }
 }
 
+#[tokio::test]
+async fn invalid_sdns_addresses_match_go() {
+    let oracle = Oracle::build();
+    let mut oracle = OracleChild(oracle.spawn());
+    let mut oracle_input = oracle.0.stdin.take().expect("Go oracle stdin missing");
+    let mut oracle_output =
+        std::io::BufReader::new(oracle.0.stdout.take().expect("Go oracle stdout missing"));
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("supported TLS versions")
+    .with_root_certificates(rustls::RootCertStore::empty())
+    .with_no_client_auth();
+    let mut differences = Vec::new();
+    for address in ["sdns://", "sdns://!", "sdns://AA", "sdns://_w"] {
+        let go_error = go_address_field(&mut oracle_input, &mut oracle_output, address, "err");
+        let rust_result = upstream_from_address(
+            address,
+            tls.clone(),
+            DohVersion::Auto,
+            DnsCryptTransport::Udp,
+            512,
+            Duration::from_secs(1),
+        )
+        .await;
+        match rust_result {
+            Err(rust_error) if rust_error.to_string() == go_error => {}
+            Err(rust_error) => differences.push(format!(
+                "{address}: Rust={:?}, Go={go_error:?}",
+                rust_error.to_string()
+            )),
+            Ok(_) => differences.push(format!("Rust accepted invalid stamp {address}")),
+        }
+    }
+    assert!(
+        differences.is_empty(),
+        "stamp parser differences: {differences:#?}"
+    );
+}
+
 struct FixedBootstrap(Vec<IpAddr>);
 
 impl BootstrapResolver for FixedBootstrap {

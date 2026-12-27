@@ -22,6 +22,7 @@ use crate::upstream::validate_question;
 use crate::{Error, Exchange, Upstream};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
+const DOQ_ALPN_COMPATIBILITY: &[&[u8]] = &[b"doq", b"doq-i00", b"dq", b"doq-i02"];
 
 /// A DNS-over-QUIC upstream with a reconnectable shared QUIC connection.
 pub struct DoqUpstream {
@@ -44,7 +45,7 @@ impl DoqUpstream {
         deadline: Duration,
     ) -> Result<Self, Error> {
         let server_name = server_name.into();
-        tls.alpn_protocols = vec![b"doq".to_vec()];
+        tls.alpn_protocols = doq_alpn_protocols();
         let endpoint = client_endpoint(target, tls)?;
         Ok(Self {
             endpoint,
@@ -460,6 +461,13 @@ fn effective_timeout(deadline: Duration) -> Duration {
     }
 }
 
+fn doq_alpn_protocols() -> Vec<Vec<u8>> {
+    DOQ_ALPN_COMPATIBILITY
+        .iter()
+        .map(|protocol| protocol.to_vec())
+        .collect()
+}
+
 pub(crate) fn encode_base64url(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut output = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -493,7 +501,18 @@ mod tests {
 
     use crate::{Config, Exchange, ListenerConfig, Proxy, Upstream};
 
-    use super::{Doh3Upstream, DoqUpstream, read_quic_frame};
+    use super::{
+        DOQ_ALPN_COMPATIBILITY, Doh3Upstream, DoqUpstream, doq_alpn_protocols, read_quic_frame,
+    };
+
+    #[test]
+    fn doq_upstream_advertises_go_compatibility_alpn_protocols() {
+        let expected = DOQ_ALPN_COMPATIBILITY
+            .iter()
+            .map(|protocol| protocol.to_vec())
+            .collect::<Vec<_>>();
+        assert_eq!(doq_alpn_protocols(), expected);
+    }
 
     struct Echo;
 
@@ -588,6 +607,45 @@ mod tests {
         request.id = 0x7d01;
         assert_eq!(doq.exchange(&request).await?.id, request.id);
         assert_eq!(doh3.exchange(&request).await?.id, request.id);
+
+        let doq_connection_id = doq
+            .connection
+            .lock()
+            .await
+            .as_ref()
+            .ok_or("DoQ connection missing after first exchange")?
+            .stable_id();
+        let doh3_connection_id = doh3
+            .client
+            .lock()
+            .await
+            .as_ref()
+            .ok_or("DoH3 connection missing after first exchange")?
+            .connection
+            .stable_id();
+        assert_eq!(doq.exchange(&request).await?.id, request.id);
+        assert_eq!(doh3.exchange(&request).await?.id, request.id);
+        assert_eq!(
+            doq.connection
+                .lock()
+                .await
+                .as_ref()
+                .ok_or("DoQ connection missing after second exchange")?
+                .stable_id(),
+            doq_connection_id,
+            "DoQ should reuse its QUIC connection"
+        );
+        assert_eq!(
+            doh3.client
+                .lock()
+                .await
+                .as_ref()
+                .ok_or("DoH3 connection missing after second exchange")?
+                .connection
+                .stable_id(),
+            doh3_connection_id,
+            "DoH3 should reuse its QUIC connection"
+        );
 
         // Allow the server's TLS resumption tickets to reach the clients.
         tokio::time::sleep(Duration::from_millis(200)).await;

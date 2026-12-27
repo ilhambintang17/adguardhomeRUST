@@ -202,7 +202,7 @@ async fn upstream_from_stamp_inner(
     deadline: Duration,
     bootstrap: Option<&dyn BootstrapResolver>,
 ) -> Result<Box<dyn Upstream>, Error> {
-    let stamp = Stamp::decode(text).map_err(|error| Error::new(error.to_string()))?;
+    let stamp = decode_stamp(text)?;
     match stamp.protocol {
         StampProtocol::DnsCrypt => Ok(Box::new(
             DnsCryptUpstream::from_stamp(text, dnscrypt_transport, dnscrypt_udp_size, deadline)
@@ -247,6 +247,14 @@ async fn upstream_from_stamp_inner(
             )?))
         }
     }
+}
+
+fn decode_stamp(text: &str) -> Result<Stamp, Error> {
+    // Go's url.Parse normalizes an empty `sdns://` authority to `sdns:` before
+    // parseStamp sees it. Preserve that error text along with parseStamp's
+    // wrapper for all malformed stamps.
+    let parsed = if text == "sdns://" { "sdns:" } else { text };
+    Stamp::decode(parsed).map_err(|error| Error::new(format!("failed to parse {parsed}: {error}")))
 }
 
 fn resolve_plain_stamp_address(stamp: &Stamp) -> Result<SocketAddr, Error> {
