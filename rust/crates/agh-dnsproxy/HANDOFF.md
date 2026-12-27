@@ -61,8 +61,14 @@ Open work for this scope:
   dials with the target list resolved for that exchange. A timed out lookup
   fails before the pool is consulted, as in Go. The fake-dialer unit test covers
   changed answers, pool reuse, bounded lookup, and reconnect target selection.
-  This implementation/test is uncompiled and unrun because the coordinator's
-  DHCP fuzz owns Cargo. Do not claim PASS before focused and crate validation.
+  The focused fake-dial unit test passes (1/1, 0.08 s), and the Go bootstrap
+  timeout oracle passes (1/1, 10.48 s). The first oracle attempt failed to
+  compile because two boxed error types were inferred inconsistently; explicit
+  trait-object coercions fixed that test-only issue. `cargo test -p agh-dnsproxy`
+  then ran 7 unit tests: 6 passed and `upstream_quic::tests::quic_upstreams_accept_resumed_0rtt`
+  failed with OS `Operation not permitted` while opening its QUIC socket. The
+  package is therefore not green; integration tests were not reached in that
+  command. Do not claim full transport validation.
 - DoH and DoQ owned-bootstrap lifecycle parity remains Partial. DoH needs lookup
   tied to HTTP-client/transport creation or reset, and DoQ to QUIC connection
   creation/reconnect. Do not route either transport through the DoT-only API or
@@ -127,7 +133,11 @@ Suggested order once the slot is free:
    it fails, preserve the exact failing seed, script, and Rust/Go JSON.
 2. Run the borrowed eager compatibility test, the owned DoT bootstrap oracle,
    and fake dial-lifecycle unit test, then run the focused suite. These commands
-   are currently unrun:
+   were run with `TMPDIR=/tmp/agh-dnsproxy-a3-dot-2dd339f9/tmp` and
+   `GOCACHE=/tmp/agh-dnsproxy-a3-dot-2dd339f9/go-cache`; the first oracle attempt
+   had a compile-only test type-inference failure, then passed after explicit
+   boxed-trait error coercions. The full crate command remains blocked by the
+   unrelated QUIC socket permission error above:
 
    ```bash
    RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --test oracle borrowed_bootstrap_constructor_remains_eager -- --exact

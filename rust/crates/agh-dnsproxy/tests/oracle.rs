@@ -1272,8 +1272,8 @@ async fn owned_dot_bootstrap_defers_to_exchange_and_matches_go()
     );
     let upstream = match construction {
         Ok(Ok(upstream)) => upstream,
-        Ok(Err(error)) => return Err(Box::new(error)),
-        Err(error) => return Err(Box::new(error)),
+        Ok(Err(error)) => return Err(Box::new(error) as Box<dyn Error + Send + Sync>),
+        Err(error) => return Err(Box::new(error) as Box<dyn Error + Send + Sync>),
     };
     assert_eq!(calls.load(Ordering::Relaxed), 0);
 
