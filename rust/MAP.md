@@ -7,17 +7,17 @@ Tujuan: core AdGuard Home dalam Rust dengan perilaku sama, DNS lebih cepat, RAM 
 | 0 | Pembanding | `oracle/` | di `rust-rewrite` | R1 (sisa skenario) |
 | 1 | Dasar | `agh-base`, `agh-json`, `agh-os` | di `rust-rewrite` | - |
 | 1b | Codec DNS | `agh-dnsmsg` | di `rust-rewrite` | - |
-| 2 | Mesin filter | `agh-urlfilter` | di `rust-rewrite` | - |
+| 2 | Mesin filter | `agh-urlfilter` | di `rust-rewrite`; worktree `s2-urlfilter` commit `014f965c` melaporkan test 5.866/0, fmt/clippy/aarch64 dan 5 putaran ukur memori PASS; belum diverifikasi koordinator/review/merge | A1 (berikutnya Scope 5) |
 | 3 | Proxy DNS dasar | `agh-dnsproxy` | di `rust-rewrite` | - |
 | 3b | bbolt | `agh-bbolt` | di `rust-rewrite` | - |
 | M1 | Irisan dan benchmark | `agh-slice` | LULUS | - |
 | 4 | Config | `agh-config` | WIP `cc47c3b` belum di-merge/review; branch `s2-urlfilter`; fixture `!!binary` dikoreksi sesuai Go, fixed corpus 40 beda dan random 12 beda; fmt/clippy lulus, fuzz 600 detik belum lulus | A1 |
 | 4 | Net, user | `agh-net`, `agh-user` | WIP belum di-merge/review; branch `s5-dnscrypt`, head `76466e2e`, working tree bersih; full gate/review belum terbukti | - |
-| 5 | DNS terenkripsi | `agh-dnsproxy`, `agh-dnscrypt` | WIP `ab35c546` di `s3-dnsproxy`; crate 31/31, fmt/clippy, fuzz 600s 15,288/0 lulus. DoH race winner/bootstrap/error parity masih dikerjakan; workspace loopback diblokir sandbox, aarch64 compiler belum ada | A3 |
-| 6 | DHCP | `agh-dhcp` | WIP `835dee7` di `prep-dhcp`: lease DB, config dasar, DHCPv4 DISCOVER/padding, 7 crate tests; Go suite 706 lulus. REQUEST/ACK/NAK, release/decline, v6, HTTP, veth/namespace, fuzz masih terbuka | A2 |
+| 5 | DNS terenkripsi | `agh-dnsproxy`, `agh-dnscrypt` | WIP `bc553a77` di `s3-dnsproxy`; transport DoH3/DoQ/DNSCrypt/stamp sedang dipetakan dari tree aktif. `Cargo.lock` kotor sebelum tugas baru; workspace, aarch64, review dan benchmark akhir terbuka | A1 (lanjutan) |
+| 6 | DHCP | `agh-dhcp` | WIP `7a64701d` di `prep-dhcp`; tambah regresi wire-option/hostname, implementasi DHCP masih parsial. Tes terbaru/fix hostname dot-hyphen, fuzz, workspace, veth/namespace dan remaining map terbuka | A2 |
 | 7 | Filtering | `agh-filtering` | WIP `2562188d` di `prep-runtime`: 16 unit + 3 integration, smoke 10s 4,762/0, fuzz 600s 260,364/0; fmt/clippy/crate test/aarch64 lulus. Hashprefix/cache, service catalog, dynamic updates, full Go map/workspace/review masih terbuka | Koordinator |
 | 8 | Klien | `agh-client` | oracle siap, port belum | A6 |
-| 9 | Log dan statistik | `agh-querylog`, `agh-stats` | oracle siap, port belum | A7 |
+| 9 | Log dan statistik | `agh-querylog`, `agh-stats` | Oracle/test-first aktif di `s1-json`: commits `64d0529`, `71a9c87`; Go test dilaporkan lulus, stats Rust test sengaja menunggu fixture. Cargo belum dijalankan; ada oracle querylog belum dikomit | Scope 9 |
 | 10 | Pipeline DNS | `agh-dnsforward` | oracle siap, port belum | A8 |
 | 11 | Sistem | `agh-sys` | di `rust-rewrite` | - |
 | 12 | Web dan API | `agh-home` | terbuka | A9 |
