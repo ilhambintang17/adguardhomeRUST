@@ -15,12 +15,14 @@ Status: WIP. This crate currently ports the first runtime `CheckHost` slice.
 
 ## Evidence
 
-- `cargo test --manifest-path rust/Cargo.toml -p agh-filtering` — PASS, 12 unit tests.
+- `cargo test --manifest-path rust/Cargo.toml -p agh-filtering` — PASS, 12 unit
+  tests and one integration test. The integration test compares all 13 fixed
+  `rust/oracle/filtering` cases with their Go goldens.
 - `cargo fmt --manifest-path rust/Cargo.toml --all` — PASS.
 - `cargo clippy --manifest-path rust/Cargo.toml -p agh-filtering --all-targets -- -D warnings` — PASS.
 
-All Cargo commands used `rust/tools/slot.sh` with `RUSTUP_TOOLCHAIN=1.97` and
-`CARGO_BUILD_JOBS=2`.
+Cargo test and clippy were run through `sh rust/tools/slot.sh cargo ...` with
+`RUSTUP_TOOLCHAIN=1.97` and `CARGO_BUILD_JOBS=2`.
 
 ## Remaining work
 
@@ -31,8 +33,9 @@ All Cargo commands used `rust/tools/slot.sh` with `RUSTUP_TOOLCHAIN=1.97` and
   `Checker` is a testable boundary only.
 - Port Safe Search providers and their cache/update behavior; current provider
   behavior is supplied by a trait.
-- Add the Rust differential oracle against all `rust/oracle/filtering` cases and
-  finish every row of `GO-TEST-MAP.md` that belongs in scope 7.
+- The fixed Go-golden corpus is covered. Finish every remaining row of
+  `GO-TEST-MAP.md` that belongs in scope 7, including generated differential
+  cases and error-path coverage.
 - Port legacy rewrite precedence/exceptions and rule-list update/storage cases.
 - Run full Go-test mapping, differential fuzz for 600 seconds, `fmt --check`,
   workspace tests, workspace clippy, and the aarch64 check.
