@@ -1,0 +1,217 @@
+use std::io::{BufRead as _, BufReader, BufWriter, Write as _};
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use agh_dhcp::{Lease, LeaseDb};
+use agh_json::Time;
+use serde_json::{Value, json};
+
+struct Oracle {
+    child: Child,
+    stdin: BufWriter<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+    exe: PathBuf,
+}
+
+impl Oracle {
+    fn start() -> std::io::Result<Self> {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .ok_or_else(|| std::io::Error::other("repository root not found"))?;
+        let exe = root.join(format!(
+            "rust/target/dhcp-oracle-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let status = Command::new("go")
+            .current_dir(root)
+            .args(["build", "-o"])
+            .arg(&exe)
+            .arg("./rust/oracle/dhcp")
+            .status()?;
+        if !status.success() {
+            return Err(std::io::Error::other("Go DHCP oracle did not build"));
+        }
+        let mut child = Command::new(&exe)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| std::io::Error::other("Go oracle stdin unavailable"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| std::io::Error::other("Go oracle stdout unavailable"))?;
+
+        Ok(Self {
+            child,
+            stdin: BufWriter::new(stdin),
+            stdout: BufReader::new(stdout),
+            exe,
+        })
+    }
+
+    fn legacy_db(&mut self, file: &[u8]) -> Result<Value, Box<dyn std::error::Error>> {
+        let request = json!({"op": "legacy_db", "file": base64(file)});
+        writeln!(self.stdin, "{}", request)?;
+        self.stdin.flush()?;
+        let mut line = String::new();
+        self.stdout.read_line(&mut line)?;
+        let response: Value = serde_json::from_str(&line)?;
+        if let Some(error) = response.get("err") {
+            return Err(std::io::Error::other(error.to_string()).into());
+        }
+
+        Ok(response["ok"].clone())
+    }
+}
+
+impl Drop for Oracle {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.exe);
+    }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0];
+        let b = chunk.get(1).copied().unwrap_or(0);
+        let c = chunk.get(2).copied().unwrap_or(0);
+        out.push(char::from(TABLE[usize::from(a >> 2)]));
+        out.push(char::from(TABLE[usize::from((a & 3) << 4 | b >> 4)]));
+        out.push(if chunk.len() > 1 {
+            char::from(TABLE[usize::from((b & 15) << 2 | c >> 6)])
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            char::from(TABLE[usize::from(c & 63)])
+        } else {
+            '='
+        });
+    }
+
+    out
+}
+
+fn temp_file() -> PathBuf {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    std::env::temp_dir().join(format!(
+        "agh-dhcp-db-{}-{}",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+#[test]
+fn leases_json_reads_and_writes_across_go_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    let raw = br#"{"version":1,"leases":[{"expires":"2099-01-02T03:04:05Z","ip":"192.0.2.101","hostname":"alpha","mac":"02:00:00:00:00:01","static":false},{"expires":"","ip":"192.0.2.120","hostname":"printer","mac":"02:00:00:00:00:02","static":true}]}"#;
+    let path = temp_file();
+    std::fs::write(&path, raw)?;
+
+    let leases = LeaseDb::load(&path)?;
+    assert_eq!(leases.len(), 2);
+    assert_eq!(leases[0].ip, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 101)));
+    assert_eq!(leases[0].hostname, "alpha");
+    assert_eq!(leases[0].mac, [2, 0, 0, 0, 0, 1]);
+    assert_eq!(leases[0].expiry.to_rfc3339_nano(), "2099-01-02T03:04:05Z");
+    assert!(leases[1].is_static);
+
+    let mut go = Oracle::start()?;
+    assert_eq!(
+        go.legacy_db(raw)?,
+        json!([
+            {"IP":"192.0.2.101","Expiry":"2099-01-02T03:04:05Z","Hostname":"alpha","HWAddr":"AgAAAAAB","IsStatic":false},
+            {"IP":"192.0.2.120","Expiry":"0001-01-01T00:00:00Z","Hostname":"printer","HWAddr":"AgAAAAAC","IsStatic":true}
+        ])
+    );
+
+    let reversed = [leases[1].clone(), leases[0].clone()];
+    LeaseDb::store(&path, &reversed)?;
+    let stored = std::fs::read(&path)?;
+    let stored_text = std::str::from_utf8(&stored)?;
+    let alpha = stored_text
+        .find("\"hostname\":\"alpha\"")
+        .ok_or_else(|| std::io::Error::other("alpha lease missing from stored file"))?;
+    let printer = stored_text
+        .find("\"hostname\":\"printer\"")
+        .ok_or_else(|| std::io::Error::other("printer lease missing from stored file"))?;
+    assert!(alpha < printer);
+    assert_eq!(
+        go.legacy_db(&stored)?,
+        json!([
+            {"IP":"192.0.2.101","Expiry":"2099-01-02T03:04:05Z","Hostname":"alpha","HWAddr":"AgAAAAAB","IsStatic":false},
+            {"IP":"192.0.2.120","Expiry":"0001-01-01T00:00:00Z","Hostname":"printer","HWAddr":"AgAAAAAC","IsStatic":true}
+        ])
+    );
+    let _ = std::fs::remove_file(path);
+
+    Ok(())
+}
+
+#[test]
+fn invalid_lease_rows_are_skipped_like_go() -> Result<(), Box<dyn std::error::Error>> {
+    let raw = br#"{"version":1,"leases":[{"expires":"","ip":"192.0.2.100","hostname":"badmac","mac":"x","static":true},{"expires":"x","ip":"192.0.2.101","hostname":"badtime","mac":"02:00:00:00:00:01","static":false},{"expires":"2099-01-02T03:04:05Z","ip":"192.0.2.102","hostname":"valid","mac":"02:00:00:00:00:02","static":false}]}"#;
+    let path = temp_file();
+    std::fs::write(&path, raw)?;
+    let leases = LeaseDb::load(&path)?;
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].hostname, "valid");
+
+    let mut go = Oracle::start()?;
+    assert_eq!(
+        go.legacy_db(raw)?,
+        json!([
+            {"IP":"192.0.2.102","Expiry":"2099-01-02T03:04:05Z","Hostname":"valid","HWAddr":"AgAAAAAC","IsStatic":false}
+        ])
+    );
+    let _ = std::fs::remove_file(path);
+
+    Ok(())
+}
+
+#[test]
+fn missing_database_is_empty_and_uncommitted_dynamic_leases_are_not_written()
+-> Result<(), Box<dyn std::error::Error>> {
+    let path = temp_file();
+    let _ = std::fs::remove_file(&path);
+    assert!(LeaseDb::load(&path)?.is_empty());
+
+    let uncommitted = Lease {
+        expiry: Time::default(),
+        hostname: "offered-only".to_owned(),
+        ip: IpAddr::V4(Ipv4Addr::new(192, 0, 2, 100)),
+        is_static: false,
+        mac: vec![2, 0, 0, 0, 0, 1],
+    };
+    LeaseDb::store(&path, &[uncommitted])?;
+    let stored = std::fs::read(&path)?;
+    assert_eq!(stored, br#"{"version":1,"leases":[]}"#);
+
+    let mut go = Oracle::start()?;
+    assert_eq!(go.legacy_db(&stored)?, json!([]));
+    let _ = std::fs::remove_file(path);
+
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn _lease_type_is_constructible() {
+    let _ = Lease {
+        expiry: Time::default(),
+        hostname: String::new(),
+        ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        is_static: false,
+        mac: Vec::new(),
+    };
+}
