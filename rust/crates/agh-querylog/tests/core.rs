@@ -201,6 +201,40 @@ fn parses_http_search_criteria_and_go_parameter_fallbacks() {
 }
 
 #[test]
+fn pagination_edge_cases_match_go_fallbacks() {
+    // Keep these cases aligned with internal/querylog/http_internal_test.go's
+    // TestQuerylog_ParseSearchParams_pagination table.
+    let cases = [
+        ("negative_offset", "limit=100&offset=-1", 100, 0, 0),
+        ("both_negative", "limit=-1000&offset=-1", 500, 0, 50_000),
+        (
+            "max_int_overflow",
+            "limit=2147483648&offset=2147483648",
+            500,
+            0,
+            50_000,
+        ),
+        (
+            "limit_offset_sum_overflow",
+            "limit=2147483646&offset=2147483646",
+            500,
+            0,
+            50_000,
+        ),
+    ];
+
+    for (name, query, want_limit, want_offset, want_file_scan_limit) in cases {
+        let params = test_ok(SearchParams::parse_query(query));
+        assert_eq!(params.limit, want_limit, "{name}: limit");
+        assert_eq!(params.offset, want_offset, "{name}: offset");
+        assert_eq!(
+            params.max_file_scan_entries, want_file_scan_limit,
+            "{name}: file scan limit"
+        );
+    }
+}
+
+#[test]
 fn legacy_response_status_criterion_filters_by_go_reason_groups() {
     let mut log = QueryLog::new(QueryLogConfig {
         enabled: true,
