@@ -284,6 +284,49 @@ fn response_status_and_client_name_use_resolved_go_entry_fields() {
 }
 
 #[test]
+fn older_than_at_oldest_rotated_record_matches_go_reader_eof() {
+    let path = std::env::temp_dir().join(format!(
+        "agh-querylog-older-than-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    let _ = std::fs::remove_file(&path);
+    let active = FileQueryLog::new(&path);
+    let rotated_path = std::path::PathBuf::from(format!("{}.1", path.display()));
+    let _ = std::fs::remove_file(&rotated_path);
+    let rotated = FileQueryLog::new(&rotated_path);
+    let make_entry = |time, host: &str| LogEntry {
+        time,
+        host: host.to_owned(),
+        client_ip: "192.0.2.1".to_owned(),
+        client_id: String::new(),
+        reason: "NotFilteredNotFound".to_owned(),
+    };
+    test_ok(rotated.append_all(&[
+        make_entry(1, "rotated-one.example"),
+        make_entry(2, "rotated-two.example"),
+    ]));
+    test_ok(active.append_all(&[
+        make_entry(3, "active-three.example"),
+        make_entry(4, "active-four.example"),
+    ]));
+
+    let result = test_ok(active.search(
+        &[],
+        &SearchParams {
+            older_than: Some(2),
+            limit: 10,
+            ..SearchParams::default()
+        },
+    ));
+    assert!(result.entries.is_empty());
+    test_ok(active.clear());
+    test_ok(rotated.clear());
+}
+
+#[test]
 fn file_query_log_rotates_and_searches_active_before_previous_file() {
     let path = std::env::temp_dir().join(format!(
         "agh-querylog-{}-{}.json",

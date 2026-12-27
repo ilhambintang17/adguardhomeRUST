@@ -71,8 +71,8 @@ func decodeSearch(t *testing.T, raw json.RawMessage) (res searchResult) {
 
 func TestQueryLogRuntimeCases(t *testing.T) {
 	rows := runQueryLogCases(t)
-	if len(rows) != 7 {
-		t.Fatalf("got %d querylog cases, want 7", len(rows))
+	if len(rows) != 8 {
+		t.Fatalf("got %d querylog cases, want 8", len(rows))
 	}
 
 	page := decodeSearch(t, rows[0].OK.Steps[3].OK)
@@ -151,6 +151,18 @@ func TestQueryLogRuntimeCases(t *testing.T) {
 	}
 	if payload.Reason != "NotFilteredNotFound" || payload.ElapsedMS != "12" || payload.Client != "192.0.2.5" || payload.ClientProto != "doh" || !payload.Cached || payload.Upstream != "127.0.0.1:53" || payload.ClientID != "device-main" || !payload.AnswerDNSSEC || payload.Status != "NOERROR" || len(payload.Answer) != 1 || payload.Answer[0].Value != "203.0.113.1" || len(payload.OriginalAnswer) != 1 || payload.OriginalAnswer[0].Value != "203.0.113.2" {
 		t.Fatalf("full HTTP querylog payload = %+v", payload)
+	}
+
+	rotated := decodeSearch(t, rows[7].OK.Steps[0].OK)
+	if got := queryNames(rotated); !equalStrings(got, []string{"rotated-two.example", "rotated-one.example"}) {
+		t.Fatalf("rotated file older_than search = %v", got)
+	}
+	strictBoundary := decodeSearch(t, rows[7].OK.Steps[1].OK)
+	// Go's reverse reader reaches offset zero at the oldest rotated record and
+	// reports EOF before reading the preceding line; preserve this public-path
+	// boundary behavior for exact parity.
+	if got := queryNames(strictBoundary); len(got) != 0 {
+		t.Fatalf("older_than at oldest rotated record = %v, want Go EOF behavior", got)
 	}
 }
 
