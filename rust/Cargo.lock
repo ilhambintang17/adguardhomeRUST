@@ -27,6 +27,15 @@ name = "agh-bbolt"
 version = "0.108.0"
 
 [[package]]
+name = "agh-client"
+version = "0.108.0"
+dependencies = [
+ "agh-base",
+ "nix",
+ "serde_json",
+]
+
+[[package]]
 name = "agh-config"
 version = "0.108.0"
 dependencies = [
