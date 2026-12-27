@@ -3,9 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use agh_base::ByteString;
+
 use super::compose::{self, Doc, Node, NodeKind};
 use super::resolve::{self, MAP, NULL, Resolved, SEQ, STR};
 use super::scanner::line_error;
+use super::value::{self, Value};
 
 /// An error that stops the decoding.
 #[derive(Debug)]
@@ -159,6 +162,17 @@ impl<'a> Constructor<'a> {
 
     pub fn fatal(&self, id: usize, message: &str) -> Fatal {
         Fatal(line_error(self.line(id), message))
+    }
+
+    /// The error of the key `id`, which a Go map can't hold.
+    pub fn unhashable(&self, id: usize, key: &Value) -> Fatal {
+        self.fatal(
+            id,
+            &format!(
+                "cannot use '{}' as a map key; try decoding into yaml.Node",
+                value::go_syntax(key)
+            ),
+        )
     }
 
     /// Records that the node `id` can't be decoded into `type_name`.
@@ -473,17 +487,22 @@ impl<'a> Constructor<'a> {
     /// `None` is a key that no other key equals.
     #[expect(clippy::option_option, reason = "the two cases differ")]
     fn merge_key(&mut self, id: usize, string_keys: bool) -> Result<Option<Option<String>>, Fatal> {
-        if string_keys {
-            let mut key = String::new();
-
-            return Ok(self.construct(id, &mut key)?.then_some(Some(key)));
+        // Go refuses a collection as a key before it looks at the type.
+        if !string_keys || self.node(id)?.kind != NodeKind::Scalar {
+            let mut key = Value::Null;
+            let good = self.construct(id, &mut key)?;
+            if good && !value::hashable(&key) {
+                return Err(self.unhashable(id, &key));
+            }
+            if !string_keys {
+                return Ok(good.then(|| value::key_id(&key)));
+            }
         }
-        let mut key = super::Value::Null;
-        if !self.construct(id, &mut key)? {
-            return Ok(None);
-        }
+        let mut key = ByteString::default();
 
-        Ok(Some(super::value::key_id(&key)))
+        Ok(self
+            .construct(id, &mut key)?
+            .then(|| Some(format!("{:?}", key.as_bytes()))))
     }
 
     /// The items of a sequence.
@@ -505,10 +524,12 @@ impl<'a> Constructor<'a> {
         };
         let mut done: HashSet<String> = HashSet::new();
         for (k, v) in pairs {
-            let mut name = String::new();
+            let mut name = ByteString::default();
             if !self.construct(k, &mut name)? {
                 continue;
             }
+            // No field has a name that isn't UTF-8.
+            let name = agh_base::bytestring::lossy(name.as_bytes()).into_owned();
             if done.contains(&name) {
                 self.error(k, format!("field {name} already set in type {type_name}"));
                 continue;

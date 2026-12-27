@@ -211,6 +211,24 @@ fn differ(go: &mut Oracle, op: &Op, body: &[u8]) -> Option<String> {
     if want == got {
         return None;
     }
+    // Go writes keys that it can't order, times and NaNs among numbers, in
+    // the random order of its map.  Such an output is right if Go gives it in
+    // one of its runs.
+    let unordered = |out: &Outcome| {
+        out.as_ref().ok().map(|out| {
+            let mut lines: Vec<String> = out.lines().map(str::to_owned).collect();
+            lines.sort();
+
+            lines
+        })
+    };
+    if unordered(&want).is_some() && unordered(&want) == unordered(&got) {
+        for _ in 0..256 {
+            if normalize(&input, go.call(op, body)) == got {
+                return None;
+            }
+        }
+    }
     // The whole input is kept, to make a fixed case of it.
     static SAVED: AtomicUsize = AtomicUsize::new(0);
     let saved = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(

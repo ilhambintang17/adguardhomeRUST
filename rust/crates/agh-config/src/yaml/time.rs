@@ -1,5 +1,7 @@
 //! Timestamps of the YAML resolver and their `RFC3339Nano` form.
 
+use agh_json::location::Location;
+
 /// A point in time with the offset it was written with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Timestamp {
@@ -12,6 +14,8 @@ pub struct Timestamp {
     nanos: u32,
     /// Seconds east of UTC.
     offset: i32,
+    /// Written with a numeric offset, not with `Z` or without a zone.
+    numeric: bool,
 }
 
 struct Scan<'a>(&'a [u8]);
@@ -74,6 +78,7 @@ impl Timestamp {
             second: 0,
             nanos: 0,
             offset: 0,
+            numeric: false,
         };
         let Some(&sep) = p.0.first() else {
             return Some(t);
@@ -123,6 +128,7 @@ impl Timestamp {
                 return None;
             }
             t.offset = sign * i32::try_from(hours * 3600 + minutes * 60).ok()?;
+            t.numeric = true;
         }
 
         p.0.is_empty().then_some(t)
@@ -139,6 +145,7 @@ impl Timestamp {
             second,
             nanos,
             offset,
+            numeric: _,
         } = self;
         let mut s = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}");
         if nanos != 0 {
@@ -154,6 +161,56 @@ impl Timestamp {
         }
 
         s
+    }
+
+    /// What equal `time.Time` keys of a Go map share: the instant and the
+    /// pointer to the location that `time.Parse` gives it.  `None` is a
+    /// location of its own, which makes the time equal to no other one.
+    pub(crate) fn go_key(self) -> Option<String> {
+        let at = self.unix();
+        if !self.numeric {
+            return Some(format!("utc {at:?}"));
+        }
+        if self.offset == Location::local().offset(at.0) {
+            return Some(format!("local {at:?}"));
+        }
+        // `time.FixedZone` shares the unnamed zones of whole hours.
+        let cached = self.offset % 3600 == 0 && (-12..=14).contains(&(self.offset / 3600));
+
+        cached.then(|| format!("fixed {} {at:?}", self.offset))
+    }
+
+    /// The time as `%#v` prints it, `Time.GoString`.
+    pub(crate) fn go_syntax(self) -> String {
+        const MONTHS: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        let location = if !self.numeric {
+            "time.UTC"
+        } else if self.offset == Location::local().offset(self.unix().0) {
+            "time.Local"
+        } else {
+            "time.Location(\"\")"
+        };
+        let month = MONTHS
+            .get(self.month.saturating_sub(1) as usize)
+            .unwrap_or(&"");
+
+        format!(
+            "time.Date({}, time.{month}, {}, {}, {}, {}, {}, {location})",
+            self.year, self.day, self.hour, self.minute, self.second, self.nanos
+        )
     }
 
     /// Returns the seconds since the Unix epoch and the nanoseconds.
