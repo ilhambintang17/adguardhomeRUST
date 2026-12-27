@@ -2,7 +2,6 @@
 
 mod check;
 mod sys;
-mod wire;
 
 use std::collections::BTreeMap;
 use std::io::{self, Read as _};
@@ -18,6 +17,7 @@ use nix::net::if_::{InterfaceFlags, if_nametoindex};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 
 use crate::host::{Host, Iface, RaParams, Running, StaticIpError};
+use crate::wire::{self, Write};
 use crate::{ConflictProbe, Destination, Dhcp};
 
 /// How often a listener looks whether it has to stop.
@@ -50,7 +50,10 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(name: &str, mut step: impl FnMut() + Send + 'static) -> Result<Box<dyn Running>, String> {
+    fn spawn(
+        name: &str,
+        mut step: impl FnMut() + Send + 'static,
+    ) -> Result<Box<dyn Running>, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let thread = thread::Builder::new()
@@ -89,7 +92,11 @@ fn text(err: impl std::fmt::Display) -> String {
 
 /// A datagram socket bound to the interface and `address`.
 fn udp_socket(iface: &str, address: SocketAddr) -> io::Result<UdpSocket> {
-    let socket = Socket::new(Domain::for_address(address), Type::DGRAM, Some(Protocol::UDP))?;
+    let socket = Socket::new(
+        Domain::for_address(address),
+        Type::DGRAM,
+        Some(Protocol::UDP),
+    )?;
     socket.set_reuse_address(true)?;
     if address.is_ipv6() {
         socket.set_only_v6(true)?;
@@ -113,29 +120,19 @@ fn send_v4(
     destination: Destination,
     payload: &[u8],
 ) -> Result<(), String> {
-    let broadcast = |port: u16| -> io::Result<()> {
-        udp.send_to(payload, (Ipv4Addr::BROADCAST, port))?;
-        udp.send_to(payload, (subnet_broadcast, port))?;
-        Ok(())
-    };
-    match destination {
-        Destination::Udp(address) if address.ip().is_broadcast() => {
-            broadcast(address.port()).map_err(text)
-        }
-        Destination::Udp(address) => udp.send_to(payload, address).map(drop).map_err(text),
-        Destination::Unicast { mac, yiaddr } => {
-            let unicast = <[u8; 6]>::try_from(mac.as_slice())
-                .map_err(|_| "serializing layers: invalid dst MAC".to_owned())
-                .and_then(|mac| {
-                    let source_mac = <[u8; 6]>::try_from(iface.mac.as_slice())
-                        .map_err(|_| "serializing layers: invalid src MAC".to_owned())?;
-                    let frame = wire::udp_frame(source_mac, mac, source, yiaddr, payload);
-                    sys::send_frame(raw.as_fd(), iface.index, mac, &frame).map_err(text)
-                });
-            broadcast(68).map_err(text)?;
-            unicast.map_err(|e| format!("writing to: {e}"))
+    let (writes, mut error) =
+        wire::v4_writes(&destination, &iface.mac, source, subnet_broadcast, payload);
+    for write in writes {
+        let result = match write {
+            Write::Udp(address) => udp.send_to(payload, address).map(drop),
+            Write::Frame(mac, frame) => sys::send_frame(raw.as_fd(), iface.index, mac, &frame),
+        };
+        if let Err(err) = result {
+            error = Some(err.to_string());
         }
     }
+
+    error.map_or(Ok(()), Err)
 }
 
 impl Host for LinuxHost {
@@ -206,9 +203,18 @@ impl Host for LinuxHost {
             let Some((destination, payload)) = dhcp.handle_v4(&buffer[..length], peer) else {
                 return;
             };
-            let sent = send_v4(&udp, &raw, &iface, server_ip, broadcast_ip, destination, &payload);
+            let sent = send_v4(
+                &udp,
+                &raw,
+                &iface,
+                server_ip,
+                broadcast_ip,
+                destination,
+                &payload,
+            );
             if let Err(err) = sent {
-                dhcp.host.log_error(&format!("dhcpv4: conn.Write failed: {err}"));
+                dhcp.host
+                    .log_error(&format!("dhcpv4: conn.Write failed: {err}"));
             }
         })
     }
@@ -253,7 +259,12 @@ impl Host for LinuxHost {
             0
         };
         socket
-            .bind(&SockAddr::from(SocketAddrV6::new(params.source, 0, 0, scope)))
+            .bind(&SockAddr::from(SocketAddrV6::new(
+                params.source,
+                0,
+                0,
+                scope,
+            )))
             .map_err(listen)?;
         socket.set_unicast_hops_v6(255).map_err(text)?;
         socket.set_multicast_hops_v6(255).map_err(text)?;

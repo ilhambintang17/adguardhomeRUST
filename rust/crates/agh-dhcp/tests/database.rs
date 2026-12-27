@@ -251,6 +251,7 @@ fn missing_database_is_empty_and_uncommitted_dynamic_leases_are_not_written()
     assert!(LeaseDb::load(&path)?.is_empty());
 
     let uncommitted = Lease {
+        zone: String::new(),
         expiry: Time::default(),
         hostname: "offered-only".to_owned(),
         ip: IpAddr::V4(Ipv4Addr::new(192, 0, 2, 100)),
@@ -1549,6 +1550,7 @@ fn legacy_v6_renewal_and_server_id_policy_match_go() -> Result<(), Box<dyn std::
         dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
     };
     let static_lease = Lease {
+        zone: String::new(),
         ip: IpAddr::V6(static_ip),
         expiry: Time::default(),
         hostname: "static-v6".to_owned(),
@@ -1585,6 +1587,7 @@ fn legacy_v6_renewal_and_server_id_policy_match_go() -> Result<(), Box<dyn std::
         dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
     };
     let dynamic_lease = Lease {
+        zone: String::new(),
         ip: IpAddr::V6(ip),
         expiry: Time::from_unix_nanos(946_598_399_000_000_000),
         hostname: "dynamic-v6".to_owned(),
@@ -1639,6 +1642,7 @@ fn legacy_v6_confirm_with_expired_dynamic_lease_matches_go_wire()
         dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
     };
     let lease = Lease {
+        zone: String::new(),
         ip: IpAddr::V6(ip),
         expiry: Time::from_unix_nanos(946_598_400_000_000_000),
         hostname: "expired-v6".to_owned(),
@@ -1688,6 +1692,7 @@ fn legacy_v6_confirm_with_half_second_expired_lease_matches_go_wire()
         dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
     };
     let lease = Lease {
+        zone: String::new(),
         ip: IpAddr::V6(ip),
         expiry: Time::from_unix_nanos(946_684_799_500_000_000),
         hostname: "expired-v6".to_owned(),
@@ -2167,6 +2172,7 @@ fn v4_release_packet(mac: [u8; 6], ciaddr: Ipv4Addr) -> Vec<u8> {
 
 fn test_lease(ip: Ipv4Addr, hostname: &str, mac: Vec<u8>, expiry: Time, is_static: bool) -> Lease {
     Lease {
+        zone: String::new(),
         ip: IpAddr::V4(ip),
         expiry,
         hostname: hostname.to_owned(),
@@ -2291,6 +2297,7 @@ fn legacy_ipv4_configuration_validation_matches_go() -> Result<(), Box<dyn std::
 #[allow(dead_code)]
 fn _lease_type_is_constructible() {
     let _ = Lease {
+        zone: String::new(),
         expiry: Time::default(),
         hostname: String::new(),
         ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),

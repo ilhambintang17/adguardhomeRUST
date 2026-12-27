@@ -367,7 +367,11 @@ impl Dhcp {
 
     /// `IPByHost`, which only knows DHCPv4.
     pub fn ip_by_host(&self, host: &str) -> Option<IpAddr> {
-        self.state.lock().v4.server.ip_by_host(host, self.host.now())
+        self.state
+            .lock()
+            .v4
+            .server
+            .ip_by_host(host, self.host.now())
     }
 
     /// Handles a DHCPv4 datagram from `peer`.

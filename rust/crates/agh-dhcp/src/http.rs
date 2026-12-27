@@ -226,17 +226,18 @@ fn parse_lease(body: &[u8]) -> Result<Lease, String> {
     if !lease.ip.is_valid() {
         return Err("invalid ip".to_owned());
     }
-    let mac = Mac::parse(&lease.mac)
-        .map_err(|e| format!("parsing: couldn't parse MAC address: {e}"))?;
-    let ip = lease
-        .ip
-        .unmap()
+    let mac =
+        Mac::parse(&lease.mac).map_err(|e| format!("parsing: couldn't parse MAC address: {e}"))?;
+    let address = lease.ip.unmap();
+    let zone = String::from_utf8_lossy(address.zone()).into_owned();
+    let ip = address
+        .with_zone("")
         .to_std()
-        .filter(|_| !lease.ip.has_zone())
         .ok_or_else(|| "invalid ip".to_owned())?;
 
     Ok(Lease {
         ip,
+        zone,
         expiry: agh_json::Time::default(),
         hostname: lease.hostname,
         mac: mac.as_bytes().to_vec(),
@@ -303,7 +304,7 @@ impl Dhcp {
                 .iter()
                 .map(|l| DynamicJson {
                     mac: format_mac(&l.mac),
-                    ip: l.ip.into(),
+                    ip: Addr::from(l.ip).with_zone(&l.zone),
                     hostname: l.hostname.clone(),
                     expires: rfc3339(l.expiry),
                 })
@@ -313,7 +314,7 @@ impl Dhcp {
                 .iter()
                 .map(|l| StaticJson {
                     mac: format_mac(&l.mac),
-                    ip: l.ip.into(),
+                    ip: Addr::from(l.ip).with_zone(&l.zone),
                     hostname: l.hostname.clone(),
                 })
                 .collect::<Vec<_>>()

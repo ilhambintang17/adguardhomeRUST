@@ -1,4 +1,4 @@
-//! The two system calls that have no safe wrapper.
+//! The system calls that have no safe wrapper.
 
 #![expect(unsafe_code, reason = "packet sockets and the MTU ioctl")]
 
@@ -6,7 +6,12 @@ use std::io;
 use std::os::fd::{AsRawFd as _, BorrowedFd};
 
 /// Sends an Ethernet frame on the interface with `index`, on a packet socket.
-pub(super) fn send_frame(socket: BorrowedFd<'_>, index: u32, mac: [u8; 6], frame: &[u8]) -> io::Result<()> {
+pub(super) fn send_frame(
+    socket: BorrowedFd<'_>,
+    index: u32,
+    mac: [u8; 6],
+    frame: &[u8],
+) -> io::Result<()> {
     // SAFETY: `sockaddr_ll` is plain integers, for which zero is valid.
     let mut address: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
     address.sll_family = libc::AF_PACKET as libc::c_ushort;
@@ -33,6 +38,29 @@ pub(super) fn send_frame(socket: BorrowedFd<'_>, index: u32, mac: [u8; 6], frame
     Ok(())
 }
 
+/// Binds a packet socket to the IPv4 frames of the interface with `index`.
+pub(super) fn bind_packet(socket: BorrowedFd<'_>, index: u32) -> io::Result<()> {
+    // SAFETY: `sockaddr_ll` is plain integers, for which zero is valid.
+    let mut address: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
+    address.sll_family = libc::AF_PACKET as libc::c_ushort;
+    address.sll_protocol = (libc::ETH_P_IP as u16).to_be();
+    address.sll_ifindex = i32::try_from(index).map_err(io::Error::other)?;
+    // SAFETY: the address is valid for the given length, and the descriptor is
+    // borrowed for the call.
+    let status = unsafe {
+        libc::bind(
+            socket.as_raw_fd(),
+            (&raw const address).cast(),
+            size_of::<libc::sockaddr_ll>() as libc::socklen_t,
+        )
+    };
+    if status < 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    Ok(())
+}
+
 /// The MTU of an interface in the network namespace of `socket`.
 pub(super) fn mtu(socket: BorrowedFd<'_>, name: &str) -> io::Result<u32> {
     // SAFETY: `ifreq` is a name and a union of plain data.
@@ -45,7 +73,8 @@ pub(super) fn mtu(socket: BorrowedFd<'_>, name: &str) -> io::Result<u32> {
     }
     // SAFETY: the request is valid and lives through the call, which writes the
     // MTU member of the union.
-    let status = unsafe { libc::ioctl(socket.as_raw_fd(), libc::SIOCGIFMTU as _, &raw mut request) };
+    let status =
+        unsafe { libc::ioctl(socket.as_raw_fd(), libc::SIOCGIFMTU as _, &raw mut request) };
     if status < 0 {
         return Err(io::Error::last_os_error());
     }

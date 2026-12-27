@@ -10,6 +10,7 @@ mod linux;
 mod server;
 mod v4;
 mod v6;
+mod wire;
 
 use std::fmt;
 use std::io;
@@ -43,6 +44,9 @@ pub enum Notify {
 pub struct Lease {
     /// Address assigned to the client.
     pub ip: IpAddr,
+    /// The IPv6 zone of the address, usually empty. Go keeps it in static
+    /// leases, and a zoned address differs from the plain one.
+    pub zone: String,
     /// Expiration time. Static leases do not write this field.
     pub expiry: Time,
     /// Client host name.
@@ -51,6 +55,22 @@ pub struct Lease {
     pub mac: Vec<u8>,
     /// Whether this lease was configured by an administrator.
     pub is_static: bool,
+}
+
+impl Lease {
+    /// The address with its zone, as `netip.Addr.String`.
+    pub fn address(&self) -> String {
+        if self.zone.is_empty() {
+            self.ip.to_string()
+        } else {
+            format!("{}%{}", self.ip, self.zone)
+        }
+    }
+
+    /// `netip.Addr` equality, which includes the zone.
+    pub(crate) fn same_address(&self, other: &Lease) -> bool {
+        self.ip == other.ip && self.zone == other.zone
+    }
 }
 
 /// Why a lease database operation failed.
@@ -90,3 +110,5 @@ impl From<agh_base::Error> for Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+pub use wire::{Write, v4_writes};

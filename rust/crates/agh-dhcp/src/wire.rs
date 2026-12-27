@@ -1,9 +1,58 @@
 //! Frames and packets that the service builds itself.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4};
+
+use crate::Destination;
+
+/// One datagram or frame that answers a DHCPv4 message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Write {
+    /// Sent on the UDP socket.
+    Udp(SocketAddrV4),
+    /// A whole Ethernet frame for the packet socket, to this hardware address.
+    Frame([u8; 6], Vec<u8>),
+}
+
+/// What `dhcpConn.WriteTo` sends for one reply, in order. The UDP writes carry
+/// the reply itself. The error is the one of the unicast frame, which Go
+/// reports after it has broadcast the reply.
+pub fn v4_writes(
+    destination: &Destination,
+    iface_mac: &[u8],
+    server_ip: Ipv4Addr,
+    subnet_broadcast: Ipv4Addr,
+    reply: &[u8],
+) -> (Vec<Write>, Option<String>) {
+    let broadcast = |port: u16| {
+        [Ipv4Addr::BROADCAST, subnet_broadcast].map(|ip| Write::Udp(SocketAddrV4::new(ip, port)))
+    };
+    match destination {
+        Destination::Udp(address) if address.ip().is_broadcast() => {
+            (broadcast(address.port()).into(), None)
+        }
+        Destination::Udp(address) => (vec![Write::Udp(*address)], None),
+        Destination::Unicast { mac, yiaddr } => {
+            let mut writes = Vec::new();
+            let mut error = None;
+            match <[u8; 6]>::try_from(mac.as_slice()) {
+                Ok(mac) => match <[u8; 6]>::try_from(iface_mac) {
+                    Ok(source_mac) => {
+                        let frame = udp_frame(source_mac, mac, server_ip, *yiaddr, reply);
+                        writes.push(Write::Frame(mac, frame));
+                    }
+                    Err(_) => error = Some("serializing layers: invalid src MAC"),
+                },
+                Err(_) => error = Some("serializing layers: invalid dst MAC"),
+            }
+            writes.extend(broadcast(68));
+
+            (writes, error.map(|e| format!("writing to: {e}")))
+        }
+    }
+}
 
 /// The Internet checksum.
-pub(super) fn checksum(parts: &[&[u8]]) -> u16 {
+pub(crate) fn checksum(parts: &[&[u8]]) -> u16 {
     let mut sum = 0_u64;
     // Every part but the last has an even length.
     for part in parts {
@@ -19,30 +68,62 @@ pub(super) fn checksum(parts: &[&[u8]]) -> u16 {
     !(sum as u16)
 }
 
+/// The addresses and ports of a datagram in an Ethernet frame.
+pub(crate) struct Datagram {
+    pub source_mac: [u8; 6],
+    pub dest_mac: [u8; 6],
+    pub source: SocketAddrV4,
+    pub dest: SocketAddrV4,
+}
+
 /// `buildEtherPkt`: a DHCP reply as an Ethernet frame to the client.
-pub(super) fn udp_frame(
+pub(crate) fn udp_frame(
     source_mac: [u8; 6],
     dest_mac: [u8; 6],
     source: Ipv4Addr,
     dest: Ipv4Addr,
     payload: &[u8],
 ) -> Vec<u8> {
+    let datagram = Datagram {
+        source_mac,
+        dest_mac,
+        source: SocketAddrV4::new(source, 67),
+        dest: SocketAddrV4::new(dest, 68),
+    };
+
+    // Don't fragment.
+    frame(&datagram, 0x40, payload)
+}
+
+/// `udp4pkt` of `nclient4`: the discovery that looks for other servers, sent
+/// without a source address.
+pub(crate) fn discovery_frame(source_mac: [u8; 6], broadcast: Ipv4Addr, payload: &[u8]) -> Vec<u8> {
+    let datagram = Datagram {
+        source_mac,
+        dest_mac: [0xff; 6],
+        source: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 68),
+        dest: SocketAddrV4::new(broadcast, 67),
+    };
+
+    frame(&datagram, 0, payload)
+}
+
+fn frame(datagram: &Datagram, fragment: u8, payload: &[u8]) -> Vec<u8> {
     let udp_len = 8 + payload.len() as u16;
     let mut ip = [0_u8; 20];
     ip[0] = 0x45;
     ip[2..4].copy_from_slice(&(20 + udp_len).to_be_bytes());
-    // Don't fragment.
-    ip[6] = 0x40;
+    ip[6] = fragment;
     ip[8] = 64;
     ip[9] = 17;
-    ip[12..16].copy_from_slice(&source.octets());
-    ip[16..20].copy_from_slice(&dest.octets());
+    ip[12..16].copy_from_slice(&datagram.source.ip().octets());
+    ip[16..20].copy_from_slice(&datagram.dest.ip().octets());
     let sum = checksum(&[&ip]);
     ip[10..12].copy_from_slice(&sum.to_be_bytes());
 
     let mut udp = [0_u8; 8];
-    udp[..2].copy_from_slice(&67_u16.to_be_bytes());
-    udp[2..4].copy_from_slice(&68_u16.to_be_bytes());
+    udp[..2].copy_from_slice(&datagram.source.port().to_be_bytes());
+    udp[2..4].copy_from_slice(&datagram.dest.port().to_be_bytes());
     udp[4..6].copy_from_slice(&udp_len.to_be_bytes());
     let pseudo = [0, 17, (udp_len >> 8) as u8, udp_len as u8];
     let sum = match checksum(&[&ip[12..20], &pseudo, &udp, payload]) {
@@ -52,8 +133,8 @@ pub(super) fn udp_frame(
     udp[6..8].copy_from_slice(&sum.to_be_bytes());
 
     let mut frame = Vec::with_capacity(42 + payload.len());
-    frame.extend_from_slice(&dest_mac);
-    frame.extend_from_slice(&source_mac);
+    frame.extend_from_slice(&datagram.dest_mac);
+    frame.extend_from_slice(&datagram.source_mac);
     frame.extend_from_slice(&[0x08, 0x00]);
     frame.extend_from_slice(&ip);
     frame.extend_from_slice(&udp);
@@ -62,9 +143,29 @@ pub(super) fn udp_frame(
     frame
 }
 
+/// The payload of a UDP datagram to `port` in an Ethernet frame, like
+/// `BroadcastRawUDPConn.ReadFrom`.
+pub(crate) fn udp_payload(frame: &[u8], port: u16) -> Option<&[u8]> {
+    let ip = frame.get(14..)?;
+    if frame[12..14] != [0x08, 0x00] || ip.len() < 20 || ip[0] >> 4 != 4 || ip[9] != 17 {
+        return None;
+    }
+    let header = usize::from(ip[0] & 15) * 4;
+    let total = usize::from(u16::from_be_bytes([ip[2], ip[3]]));
+    if header < 20 {
+        return None;
+    }
+    let udp = ip.get(header..total)?;
+    if udp.len() < 8 || udp[2..4] != port.to_be_bytes() {
+        return None;
+    }
+
+    udp.get(8..)
+}
+
 /// `createICMPv6RAPacket` without the checksum. `mac` must be a valid hardware
 /// address.
-pub(super) fn router_advertisement(
+pub(crate) fn router_advertisement(
     managed: bool,
     mtu: u32,
     prefix: Ipv6Addr,

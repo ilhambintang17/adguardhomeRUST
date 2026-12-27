@@ -59,9 +59,8 @@ impl Packet {
             return Err(invalid("missing end option"));
         }
 
-        let addr = |at: usize| {
-            Ipv4Addr::new(header[at], header[at + 1], header[at + 2], header[at + 3])
-        };
+        let addr =
+            |at: usize| Ipv4Addr::new(header[at], header[at + 1], header[at + 2], header[at + 3]);
 
         Ok(Self {
             op: header[0],
@@ -124,7 +123,7 @@ pub(crate) fn discovery(mac: &[u8], xid: [u8; 4], hostname: &str) -> Vec<u8> {
     let options = BTreeMap::from([
         (12, hostname.as_bytes().to_vec()),
         (53, vec![1]),
-        (55, vec![1, 3, 6, 15]),
+        (55, vec![1, 3, 15, 6]),
         (61, mac.to_vec()),
     ]);
 

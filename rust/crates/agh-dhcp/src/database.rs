@@ -88,7 +88,7 @@ impl LeaseDb {
             };
             let fields = [
                 ("{\"expires\":", expiry),
-                (",\"ip\":", lease.ip.to_string()),
+                (",\"ip\":", lease.address()),
                 (",\"hostname\":", lease.hostname.clone()),
                 (",\"mac\":", format_mac(&lease.mac)),
             ];
@@ -122,11 +122,13 @@ fn to_lease(row: DbLease) -> Option<Lease> {
     } else {
         Time::parse_rfc3339(row.expires.as_bytes()).ok()?
     };
-    // An empty or zoned address is not supported.
-    let ip: IpAddr = row.ip.to_std().filter(|_| !row.ip.has_zone())?;
+    // An empty address is not supported.
+    let zone = String::from_utf8_lossy(row.ip.zone()).into_owned();
+    let ip: IpAddr = row.ip.with_zone("").to_std()?;
 
     Some(Lease {
         ip,
+        zone,
         expiry,
         hostname: row.hostname,
         mac,

@@ -1,0 +1,68 @@
+package dhcpd
+
+import (
+	"bufio"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"os"
+	"strconv"
+	"testing"
+
+	"github.com/AdguardTeam/AdGuardHome/internal/agh"
+	"github.com/AdguardTeam/AdGuardHome/internal/aghnet"
+	"github.com/AdguardTeam/golibs/osutil/executil"
+)
+
+// TestOracleServe runs the real DHCP service, sockets included, on the
+// interface in AGH_NETNS_IFACE until standard input closes.  It must only run
+// inside a private network namespace.
+func TestOracleServe(t *testing.T) {
+	iface := os.Getenv("AGH_NETNS_IFACE")
+	if iface == "" {
+		t.Skip("not run by the namespace test")
+	}
+
+	if os.Getenv("AGH_NETNS_MODE") == "check" {
+		ok4, ok6, err4, err6 := aghnet.CheckOtherDHCP(t.Context(), slog.Default(), iface)
+		fmt.Printf("check v4=%t err4=%v v6=%t err6=%v\n", ok4, err4, ok6, err6)
+
+		return
+	}
+
+	icmp, _ := strconv.Atoi(os.Getenv("AGH_NETNS_ICMP"))
+	s, err := Create(t.Context(), &ServerConfig{
+		Logger:             slog.Default(),
+		CommandConstructor: executil.EmptyCommandConstructor{},
+		ConfModifier:       agh.EmptyConfigModifier{},
+		Enabled:            true,
+		InterfaceName:      iface,
+		DataDir:            os.Getenv("AGH_NETNS_DATA"),
+		Conf4: V4ServerConf{
+			GatewayIP:     netip.MustParseAddr("192.0.2.1"),
+			SubnetMask:    netip.MustParseAddr("255.255.255.0"),
+			RangeStart:    netip.MustParseAddr("192.0.2.100"),
+			RangeEnd:      netip.MustParseAddr("192.0.2.110"),
+			LeaseDuration: 3600,
+			ICMPTimeout:   uint32(icmp),
+		},
+		Conf6: V6ServerConf{
+			RangeStart:    netip.MustParseAddr("2001:db8::100"),
+			LeaseDuration: 3600,
+			RAAllowSLAAC:  true,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	fmt.Println("ready")
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	if err = s.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}

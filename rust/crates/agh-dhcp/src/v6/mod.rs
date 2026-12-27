@@ -136,11 +136,15 @@ impl LegacyV6Server {
 
         self.leases
             .iter()
-            .find(|l| l.ip == ip && (l.is_static || (l.expiry.unix, l.expiry.nanos) > (now.unix, now.nanos)))
+            .find(|l| {
+                l.ip == ip
+                    && l.zone.is_empty()
+                    && (l.is_static || (l.expiry.unix, l.expiry.nanos) > (now.unix, now.nanos))
+            })
             .map(|l| l.mac.clone())
     }
 
-    fn remove_dynamic(&mut self, mac: &[u8], ip: IpAddr) -> Result<()> {
+    fn remove_dynamic(&mut self, mac: &[u8], ip: IpAddr, zone: &str) -> Result<()> {
         let exists = || Error::Validation("static lease already exists".to_owned());
         let mut i = 0;
         while i < self.leases.len() {
@@ -153,7 +157,7 @@ impl LegacyV6Server {
                     break;
                 }
             }
-            if self.leases[i].ip == ip {
+            if self.leases[i].ip == ip && self.leases[i].zone == zone {
                 if self.leases[i].is_static {
                     return Err(exists());
                 }
@@ -166,7 +170,7 @@ impl LegacyV6Server {
     }
 
     fn remove_lease(&mut self, target: &Lease) -> Result<()> {
-        let found = self.leases.iter().position(|l| l.ip == target.ip);
+        let found = self.leases.iter().position(|l| l.same_address(target));
         match found {
             Some(i)
                 if self.leases[i].mac == target.mac
@@ -191,7 +195,7 @@ impl LegacyV6Server {
     pub fn add_static_lease(&mut self, mut lease: Lease) -> Result<()> {
         let result = Self::check_static(&lease).and_then(|()| {
             lease.is_static = true;
-            self.remove_dynamic(&lease.mac, lease.ip)
+            self.remove_dynamic(&lease.mac, lease.ip, &lease.zone)
         });
         result.map_err(|e| Error::Validation(format!("dhcpv6: {e}")))?;
         self.add_lease(lease);
@@ -203,15 +207,16 @@ impl LegacyV6Server {
 
     /// `UpdateStaticLease`, which validates nothing.
     pub fn update_static_lease(&mut self, lease: Lease) -> Result<()> {
-        let annotate = |e: String| {
-            Error::Validation(format!("dhcpv6: updating static lease: {e}"))
-        };
+        let annotate = |e: String| Error::Validation(format!("dhcpv6: updating static lease: {e}"));
         let mac = agh_base::netutil::format_mac(&lease.mac);
         let Some(found) = self.leases.iter().find(|l| l.mac == lease.mac).cloned() else {
             return Err(annotate(format!("can't find lease {mac}")));
         };
         self.remove_lease(&found).map_err(|e| {
-            annotate(format!("removing previous lease for {} ({mac}): {e}", lease.ip))
+            annotate(format!(
+                "removing previous lease for {} ({mac}): {e}",
+                lease.address()
+            ))
         })?;
         self.add_lease(lease);
         self.events.push((Notify::Store, None));
@@ -240,6 +245,7 @@ impl LegacyV6Server {
             self.add_lease(Lease {
                 ip: IpAddr::V6(Ipv6Addr::from(octets)),
                 expiry: Time::default(),
+                zone: String::new(),
                 hostname: String::new(),
                 mac: mac.to_vec(),
                 is_static: false,
@@ -493,6 +499,7 @@ mod tests {
         };
         let lease = |ip: Ipv6Addr, n: u8, is_static: bool| Lease {
             ip: IpAddr::V6(ip),
+            zone: String::new(),
             expiry: if is_static {
                 Time::default()
             } else {

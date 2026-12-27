@@ -101,7 +101,11 @@ impl LegacyV4Server {
 
         let mut server = Self::unconfigured();
         server.implicit = options::implicit(config.gateway_ip, config.subnet_mask);
-        for (code, value) in config.options.iter().filter_map(|o| options::parse_option(o)) {
+        for (code, value) in config
+            .options
+            .iter()
+            .filter_map(|o| options::parse_option(o))
+        {
             server.explicit.insert(code, value);
             server.implicit.remove(&code);
         }
@@ -306,8 +310,9 @@ impl LegacyV4Server {
             if lease.ip == target.ip {
                 if lease.mac != target.mac || lease.hostname != target.hostname {
                     return Err(invalid(format!(
-                        "lease for ip {} is different: {lease:?}",
-                        target.ip
+                        "lease for ip {} is different: {}",
+                        target.ip,
+                        go_fields(&lease)
                     )));
                 }
                 self.remove_at(i);
@@ -523,6 +528,7 @@ impl LegacyV4Server {
             return Some(expired);
         };
         let shared = Arc::new(Mutex::new(Lease {
+            zone: String::new(),
             ip: ip.into(),
             expiry: Time::default(),
             hostname: String::new(),
@@ -762,7 +768,10 @@ impl LegacyV4Server {
         else {
             return true;
         };
-        if self.remove_dynamic(&old.mac, old.ip, &old.hostname).is_err() {
+        if self
+            .remove_dynamic(&old.mac, old.ip, &old.hostname)
+            .is_err()
+        {
             return false;
         }
         let Some(new) = self.allocate(mac, now) else {
@@ -797,7 +806,10 @@ impl LegacyV4Server {
             if found.mac != mac || found.ip != ip {
                 continue;
             }
-            if self.remove_dynamic(&found.mac, found.ip, &found.hostname).is_err() {
+            if self
+                .remove_dynamic(&found.mac, found.ip, &found.hostname)
+                .is_err()
+            {
                 ok = false;
                 break;
             }
@@ -859,10 +871,7 @@ fn valid_hostname_for_client(hostname: &[u8], ip: IpAddr) -> String {
 fn generated_hostname(ip: IpAddr) -> String {
     match ip.to_canonical() {
         IpAddr::V4(ip) => ip.to_string().replace('.', "-"),
-        IpAddr::V6(ip) => ip
-            .segments()
-            .map(|s| format!("{s:04x}"))
-            .join("-"),
+        IpAddr::V6(ip) => ip.segments().map(|s| format!("{s:04x}")).join("-"),
     }
 }
 
@@ -875,4 +884,25 @@ fn expiry(now: Time, seconds: u32) -> Time {
 
 fn after(a: Time, b: Time) -> bool {
     (a.unix, a.nanos) > (b.unix, b.nanos)
+}
+
+/// `fmt.Sprintf("%+v", lease)`. The zone name is only known for UTC.
+fn go_fields(lease: &Lease) -> String {
+    let stamp = lease.expiry.to_rfc3339_nano();
+    let (date, rest) = stamp.split_once('T').unwrap_or((&stamp, ""));
+    let (clock, zone) = rest.split_at(rest.find(['Z', '+', '-']).unwrap_or(rest.len()));
+    let zone = if zone == "Z" {
+        "+0000 UTC".to_owned()
+    } else {
+        let offset = zone.replace(':', "");
+        format!("{offset} {}", offset.trim_end_matches("00"))
+    };
+
+    format!(
+        "&{{IP:{} Expiry:{date} {clock} {zone} Hostname:{} HWAddr:{} IsStatic:{}}}",
+        lease.ip,
+        lease.hostname,
+        agh_base::netutil::format_mac(&lease.mac),
+        lease.is_static,
+    )
 }

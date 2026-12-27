@@ -42,6 +42,8 @@ type oracleConfig struct {
 	RangeStart6   netip.Addr `json:"range_start_v6"`
 	LeaseDuration uint32     `json:"lease_duration"`
 	Options       []string   `json:"options"`
+	// DNS replaces the DNS addresses of both servers, as Start would set them.
+	DNS []netip.Addr `json:"dns"`
 }
 
 type oracleStep struct {
@@ -159,6 +161,16 @@ type oracleServer struct {
 	conf   oracleConfig
 }
 
+func (c oracleConfig) dnsOf(v4 bool) (ips []net.IP) {
+	for _, a := range c.DNS {
+		if a.Is4() == v4 {
+			ips = append(ips, a.AsSlice())
+		}
+	}
+
+	return ips
+}
+
 // open mirrors the application: Create, then the parts of Start that do not
 // need a network interface.
 func (o *oracleServer) open(ctx context.Context) (err error) {
@@ -195,7 +207,11 @@ func (o *oracleServer) open(ctx context.Context) (err error) {
 	mac := net.HardwareAddr{0x00, 0x00, 0x5e, 0x00, 0x53, 0xff}
 	if s4, ok := o.srv.srv4.(*v4Server); ok && s4.enabled() {
 		ip := net.IP{192, 0, 2, 2}
-		s4.configureDNSIPAddrs([]net.IP{ip})
+		dns := []net.IP{ip}
+		if v4 := c.dnsOf(true); len(v4) > 0 {
+			dns = v4
+		}
+		s4.configureDNSIPAddrs(dns)
 		o.conn = &dhcpConn{
 			udpConn: oracleConn{writes: &o.writes, name: "udp"},
 			rawConn: oracleConn{writes: &o.writes, name: "raw"},
@@ -207,6 +223,9 @@ func (o *oracleServer) open(ctx context.Context) (err error) {
 
 	if s6, ok := o.srv.srv6.(*v6Server); ok && s6.conf.Enabled {
 		s6.conf.dnsIPAddrs = []net.IP{net.ParseIP("2001:db8::1")}
+		if v6 := c.dnsOf(false); len(v6) > 0 {
+			s6.conf.dnsIPAddrs = v6
+		}
 		s6.sid = &dhcpv6.DUIDLLT{HWType: iana.HWTypeEthernet, LinkLayerAddr: mac, Time: dhcpv6.GetTime()}
 	}
 
