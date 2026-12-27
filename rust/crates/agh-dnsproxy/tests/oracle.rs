@@ -1169,6 +1169,89 @@ impl BootstrapResolver for FixedBootstrap {
     }
 }
 
+struct DelayedBootstrap {
+    delay: Duration,
+    addresses: Vec<IpAddr>,
+    calls: Arc<AtomicU64>,
+}
+
+impl BootstrapResolver for DelayedBootstrap {
+    fn resolve<'a>(&'a self, _host: &'a str) -> BootstrapFuture<'a> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let delay = self.delay;
+        let addresses = self.addresses.clone();
+        Box::pin(async move {
+            tokio::time::sleep(delay).await;
+            Ok(addresses)
+        })
+    }
+}
+
+#[tokio::test]
+async fn bootstrap_timeout_matches_go_and_defers_resolution_to_exchange()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let oracle = Oracle::build();
+    let mut oracle = OracleChild(oracle.spawn());
+    let mut oracle_input = oracle.0.stdin.take().ok_or("Go oracle stdin missing")?;
+    let mut oracle_output =
+        std::io::BufReader::new(oracle.0.stdout.take().ok_or("Go oracle stdout missing")?);
+    writeln!(
+        oracle_input,
+        "{{\"mode\":\"bootstrap_timeout\",\"timeout_millis\":100}}"
+    )?;
+    let mut go_line = String::new();
+    oracle_output.read_line(&mut go_line)?;
+    assert_eq!(
+        go_line.matches("\"timeout\"").count(),
+        10,
+        "Go delayed-resolver oracle failed: {go_line}"
+    );
+
+    let deadline = Duration::from_millis(100);
+    let calls = Arc::new(AtomicU64::new(0));
+    let bootstrap = DelayedBootstrap {
+        delay: deadline * 2,
+        addresses: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        calls: calls.clone(),
+    };
+    let construction = timeout(
+        deadline,
+        upstream_from_address_with_bootstrap(
+            "tls://bootstrap-timeout.invalid",
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth(),
+            DohVersion::Auto,
+            DnsCryptTransport::Udp,
+            512,
+            deadline,
+            &bootstrap,
+        ),
+    )
+    .await;
+    assert!(
+        matches!(&construction, Ok(Ok(_))),
+        "constructor must return without waiting for bootstrap resolution"
+    );
+    let upstream = match construction {
+        Ok(Ok(upstream)) => upstream,
+        Ok(Err(error)) => return Err(Box::new(error)),
+        Err(error) => return Err(Box::new(error)),
+    };
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+    let request = question(0x5202, b"bootstrap-timeout.example.test.", TYPE_A, 0);
+    let error = timeout(deadline * 3, upstream.exchange(&request))
+        .await?
+        .expect_err("delayed bootstrap should exceed the exchange deadline");
+    assert!(error.to_string().contains("timeout"));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn custom_bootstrap_for_domain_upstream_matches_go()
 -> Result<(), Box<dyn Error + Send + Sync>> {
