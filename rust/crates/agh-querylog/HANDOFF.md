@@ -4,10 +4,11 @@ Status: **WIP / partial scope 9**. In addition to bounded memory search, source 
 
 ## Evidence
 
+- Go source packages passed `rtk proxy env TMPDIR=$PWD/rust/target/oracle-scope9-tmp GOCACHE=$PWD/rust/target/oracle-scope9-cache go test -count=1 ./internal/querylog ./internal/stats` (0.423 s / 0.089 s).
 - Go oracle passed on the current scope-9 oracle source:
   `rtk proxy env TMPDIR=$PWD/rust/target/oracle-scope9-tmp GOCACHE=$PWD/rust/target/oracle-scope9-cache go test -count=1 ./rust/oracle/querylog ./rust/oracle/stats` (querylog 1.144 s; stats 1.319 s).
 - The previous Rust source passed `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo fmt --manifest-path rust/Cargo.toml --all -- --check` and `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-querylog -p agh-stats` (5 querylog tests, 8 stats tests, doc tests). Current source adds six querylog tests and the `agh-json` dependency; those tests have not been compiled or run. Workspace, clippy, fuzz, and aarch64 checks remain open.
-- Five querylog tests cover anonymization, ring retention, memory search, the Go default limit, and a narrow host/client ignore subset. They do not compare Rust results directly with `golden.jsonl`.
+- The previous querylog source had 5 passing tests. Current source has 11 tests covering those cases plus legacy decode, HTTP criteria, rotation, file search/flush, and the 50,000-record cap. Current results are unverified; no direct comparison with `golden.jsonl` is wired yet.
 
 ## Known parity gaps
 

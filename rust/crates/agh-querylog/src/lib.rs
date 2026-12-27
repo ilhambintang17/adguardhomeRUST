@@ -486,12 +486,13 @@ impl FileQueryLog {
             return Ok(SearchResult::default());
         }
 
-        let mut entries: Vec<_> = memory
+        let entries: Vec<_> = memory
             .iter()
             .filter(|entry| params.matches(entry))
             .cloned()
             .collect();
         let total_limit = params.offset.saturating_add(params.limit);
+        let mut file_entries = Vec::new();
         let mut scanned = 0_usize;
         let mut oldest_scanned = None;
         let rotated = self.rotated_path();
@@ -505,20 +506,29 @@ impl FileQueryLog {
                 if params.max_file_scan_entries > 0 && scanned >= params.max_file_scan_entries {
                     break 'files;
                 }
-                scanned = scanned.saturating_add(1);
-                let Ok(entry) = LogEntry::from_go_json(line) else {
-                    continue;
+                let entry = match LogEntry::from_go_json(line) {
+                    Ok(entry) => entry,
+                    Err(_) => {
+                        scanned = scanned.saturating_add(1);
+                        continue;
+                    }
                 };
+                if params.older_than.is_some_and(|time| entry.time >= time) {
+                    continue;
+                }
+                scanned = scanned.saturating_add(1);
                 oldest_scanned = Some(entry.time);
                 if params.matches(&entry) {
-                    entries.push(entry);
-                    if entries.len() >= total_limit {
+                    file_entries.push(entry);
+                    if file_entries.len() >= total_limit {
                         break 'files;
                     }
                 }
             }
         }
 
+        let mut entries = entries;
+        entries.extend(file_entries);
         entries.sort_by(|a, b| b.time.cmp(&a.time));
         let entries: Vec<_> = entries
             .into_iter()
