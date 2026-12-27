@@ -569,8 +569,9 @@ mod tests {
     use agh_base::Error;
 
     use super::{
-        IpSetConnection, LinuxIpSetBackend, decode_header_response, decode_list_response,
-        encode_add_request, encode_header_request, encode_list_request,
+        IpSetConnection, LinuxIpSetBackend, NLA_F_NESTED, NLA_F_NET_BYTEORDER,
+        decode_attributes, decode_header_response, decode_list_response, encode_add_request,
+        encode_header_request, encode_list_request,
     };
     use crate::ipset::{IpSetBackend, IpSetFamily, IpSetProperties};
 
@@ -607,6 +608,23 @@ mod tests {
         result.extend_from_slice(&[family, 0, 0, 0]);
         result.extend_from_slice(attrs);
         result
+    }
+
+    #[test]
+    fn attribute_decoder_rejects_nested_network_order_flag_combination() -> Result<(), Error> {
+        let child = attr(1, &[192, 0, 2, 1], false, true);
+        let invalid = attr(
+            7 | NLA_F_NESTED | NLA_F_NET_BYTEORDER,
+            &child,
+            false,
+            false,
+        );
+
+        assert!(
+            decode_attributes(&invalid).is_err(),
+            "Go's netfilter decoder rejects nested plus network byte-order flags"
+        );
+        Ok(())
     }
 
     #[test]
