@@ -1,35 +1,34 @@
-# Panduan untuk agen penulis
+# Panduan untuk setiap agen
 
-Baca `DECISIONS.md`, `GLOSSARY.md`, dan `MAP.md` dulu. Kode Go di repo ini adalah kebenaran. Jangan ubah kode Go, `client_v2/`, `app-cases/`, atau crate di luar tugasmu. Kalau butuh perubahan di crate lain, tulis di laporan sebagai permintaan.
+Baca `DECISIONS.md`, `GLOSSARY.md`, `MAP.md`, dan HANDOFF crate/oracle-mu dulu. Kode Go di repo ini adalah kebenaran. Ubah hanya crate yang ditugaskan; butuh perubahan di crate lain, laporkan sebagai permintaan. Jangan ubah kode Go produk, `client_v2/`, atau `app-cases/`.
 
 ## Lingkungan
-- Kerja hanya di worktree yang diberikan. Commit lokal di branch-nya. Jangan push, merge, atau pindah branch.
-- `export RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=3`. Jangan jalankan benchmark kecuali tugasmu menyuruh.
-- Library AdGuard: `$(go env GOMODCACHE)/github.com/!adguard!team/`. Baca kode struktur dengan CodeGraph (`projectPath` = akar repo utama) atau langsung dari berkasnya.
-- Dokumentasi crate: tool Context7. Tambah dependensi hanya dari daftar `workspace.dependencies`; crate baru harus dilaporkan dengan alasannya.
-- Perintah lambat dipecah dan dijalankan bersamaan. Skrip uji selesai sekitar satu menit, kecuali fuzz yang diminta lebih lama.
-- Hanya `127.0.0.1`, port tinggi, dan stub lokal. Tidak ada query DNS atau HTTP ke internet dari kode atau tes.
-- Jangan jalankan binary Go dengan `--update`, `POST /control/update`, `autofix`, atau `set_static_ip`: itu mengubah mesin.
+- Kerja hanya di worktree yang diberikan. Commit lokal kecil dan sering. Jangan push atau pindah branch. Tanpa baris atribusi di commit.
+- Sampai 10 agen berjalan bersamaan. **Setiap** cargo lewat antrean: `sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo ...`. Binary ada di folder slot, bukan `rust/target/`. Jangan benchmark kecuali tugasmu menyuruh.
+- Perintah shell diawali `rtk`. CodeGraph sebelum grep (`projectPath` = akar repo utama). Context7 sebelum memakai crate baru.
+- Library AdGuard: `$(go env GOMODCACHE)/github.com/!adguard!team/`.
+- `TMPDIR` unik di `rust/target` worktree-mu, bersihkan sesudahnya.
+- Hanya `127.0.0.1`, port di atas 1024, stub lokal. Tidak ada query ke internet dari kode atau tes. Tanpa data atau password asli.
+- Tanpa sudo, install service, atau ubah jaringan mesin. Jangan jalankan binary Go dengan `--update`, `POST /control/update`, `autofix`, atau `set_static_ip`.
+- Hentikan hanya proses yang kamu mulai.
 
 ## Siklus
 1. Baca semua kode Go scope dan tesnya.
-2. Tulis oracle Go di `rust/oracle/<nama>/main.go`: baca JSONL dari stdin, tulis satu JSONL per baris masukan ke stdout, `{"ok": ...}` atau `{"err": "..."}`. Boleh memakai `internal/` dan library.
-3. Port tes Go ke Rust. Pastikan gagal dulu.
-4. Tulis port. Bug ditiru, lalu dicatat di `KNOWN_BUGS.md`.
-5. Tes diferensial Rust di `crates/<crate>/tests/oracle.rs`: membangun oracle dengan `go build`, mengirim masukan tetap dan acak (seed tetap), membandingkan persis. 0 perbedaan.
-6. Fuzz diferensial 10 menit untuk parser: tes yang sama dengan `AGH_FUZZ_SECS=600`. Bawaannya beberapa detik. Temuan menjadi kasus tetap di `crates/<crate>/tests/cases/`.
-7. `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
-8. Commit lokal dengan baris akhir `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
+2. Oracle Go di `rust/oracle/<nama>/`.
+3. Port tes Go ke Rust. Jalankan, pastikan gagal dulu.
+4. Tulis port. Bug ditiru, dicatat di laporan untuk `KNOWN_BUGS.md`.
+5. Tes diferensial: 0 beda, masukan tetap dan acak (seed tetap).
+6. Fuzz diferensial parser minimal 10 menit (`AGH_FUZZ_SECS=600`); temuan menjadi kasus tetap.
+7. `cargo fmt --check`, `clippy --workspace --all-targets -- -D warnings`, `cargo test -p <crate>`, `cargo check --target aarch64-unknown-linux-gnu -p <crate>`.
+8. Tulis `HANDOFF.md` crate: selesai, belum, belum diuji.
+9. Commit lokal. Review dilakukan agen lain sebelum merge.
 
 ## Kode
-- Tanpa `unsafe` (lint `deny`). Kalau mutlak perlu: modul terisolasi, `// SAFETY:`, dan sebutkan di laporan.
-- Tanpa `unwrap`/`expect` di luar tes, kecuali keadaan mustahil dengan `#[expect(clippy::unwrap_used, reason = "...")]`.
-- Tanpa `todo!`, stub, nilai palsu, atau jawaban rekaman di kode. Jangan melemahkan tes.
-- Error yang terlihat pengguna atau API punya teks yang sama persis dengan Go.
-- Teks yang bisa berisi byte bukan UTF-8 (aturan filter, nama DNS) memakai `&[u8]`.
-- Jalur query: tanpa alokasi yang tidak perlu, tanpa lock saat `await`, tanpa I/O disk.
-- API kecil dan idiomatis. Fungsi Go yang tidak dipakai siapa pun di `internal/`, `dnsproxy`, `urlfilter`, atau `dnscrypt` tidak perlu di-port; sebutkan yang dilewati.
-- Komentar singkat dan menjelaskan alasan. Tanpa nama agen atau riwayat perubahan.
+- Tanpa `unsafe` kecuali mutlak, terisolasi, ber-komentar `SAFETY:`.
+- Tanpa `unwrap`/`expect` di luar tes kecuali keadaan mustahil dengan alasan. Tanpa `todo!`, stub, nilai palsu, jawaban rekaman. Jangan melemahkan tes.
+- Teks error yang terlihat pengguna atau API sama persis dengan Go.
+- Byte bukan UTF-8 (aturan filter, nama DNS) memakai `&[u8]`.
+- Jalur query: tanpa alokasi tak perlu, tanpa lock saat `await`, tanpa I/O disk.
 
 ## Laporan
-`PASS`, `ISSUES`, atau `BLOCKED`, lalu: API publik yang dibuat (nama dan tanda tangan), jumlah kasus oracle dan perbedaannya, hasil fuzz, tes Go yang tidak di-port beserta alasannya, bug Go yang ditiru, hal yang belum diuji, dan commit terakhir. Maksimal 60 baris.
+`PASS`, `ISSUES`, atau `BLOCKED`, paling banyak 15 baris: commit, perintah dan hasilnya, API/trait publik yang dibuat atau dibutuhkan, bug Go yang ditiru, yang belum diuji.
