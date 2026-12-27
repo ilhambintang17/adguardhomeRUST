@@ -10,7 +10,7 @@ mod storage;
 mod upstream;
 pub mod whois;
 
-pub use persistent::{ALLOWED_TAGS, PersistentClient, validate_client_id};
+pub use persistent::{ALLOWED_TAGS, Opaque, PersistentClient, validate_client_id};
 pub use storage::{
     ArpSource, ClientDhcp, EmptyDhcp, FilterSettings, FindParams, OwnSettings, Storage,
     StorageConfig,

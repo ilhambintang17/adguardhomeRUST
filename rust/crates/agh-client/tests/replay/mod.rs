@@ -19,9 +19,8 @@ use agh_client::runtime::RuntimeClient;
 use agh_client::whois::{Resolver, ResolverConfig, WhoisDialer, WhoisInfo};
 use agh_client::{
     ArpSource, ClientDhcp, ClientUpstreams, CommonUpstreamConfig, FilterSettings, FindParams,
-    OwnSettings, PersistentClient, Storage, StorageConfig,
+    Opaque, OwnSettings, PersistentClient, Storage, StorageConfig,
 };
-use agh_dnsproxy::{CustomUpstreamConfig, Routes};
 use serde_json::{Map, Value, json};
 
 /// Stands for dnsproxy: it rejects the one bad upstream of the Go tests.
@@ -48,18 +47,17 @@ impl ClientUpstreams for Factory {
 
     fn build(
         &self,
-        _upstreams: &[String],
+        upstreams: &[String],
         _common: &CommonUpstreamConfig,
-        cache_enabled: bool,
-        cache_size: u32,
+        _cache_enabled: bool,
+        _cache_size: u32,
         _client_name: &str,
-    ) -> Option<Arc<CustomUpstreamConfig>> {
-        Some(Arc::new(CustomUpstreamConfig::new(
-            Routes::default(),
-            cache_enabled,
-            cache_size as usize,
-        )))
+    ) -> Option<Opaque> {
+        // A new object every time, so that rebuilding is visible.
+        Some(Arc::new(upstreams.to_vec()))
     }
+
+    fn clear_cache(&self, _config: &Opaque) {}
 }
 
 #[derive(Default)]
@@ -112,7 +110,7 @@ struct Env {
     dhcp: Arc<SharedDhcp>,
     arp: Arc<Arp>,
     hosts: mpsc::SyncSender<Arc<DefaultStorage>>,
-    configs: Vec<Arc<CustomUpstreamConfig>>,
+    configs: Vec<Opaque>,
 }
 
 impl Env {

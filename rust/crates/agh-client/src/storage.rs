@@ -14,7 +14,6 @@ use agh_base::{
     netutil,
     quote::quote,
 };
-use agh_dnsproxy::CustomUpstreamConfig;
 
 use crate::PersistentClient;
 use crate::address_processor::AddressUpdater;
@@ -656,11 +655,7 @@ impl Storage {
     }
 
     /// The custom upstreams of the client with the ClientID or address.
-    pub fn custom_upstream_config(
-        &self,
-        client_id: &str,
-        ip: &Addr,
-    ) -> Option<Arc<CustomUpstreamConfig>> {
+    pub fn custom_upstream_config(&self, client_id: &str, ip: &Addr) -> Option<Opaque> {
         let mut state = self.state();
         let State {
             index, upstreams, ..
@@ -679,7 +674,7 @@ impl Storage {
 
     /// Clears the caches of the custom upstreams.
     pub fn clear_upstream_cache(&self) {
-        self.state().upstreams.clear_cache();
+        self.state().upstreams.clear_cache(&*self.shared.factory);
     }
 
     /// Applies the settings of the client with the ClientID or address.

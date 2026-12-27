@@ -6,10 +6,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::{Opaque, PersistentClient};
 use agh_base::Error;
-use agh_dnsproxy::CustomUpstreamConfig;
-
-use crate::PersistentClient;
 
 /// The settings shared by the custom upstreams of all clients.
 #[derive(Clone, Debug, Default)]
@@ -27,6 +25,8 @@ pub struct CommonUpstreamConfig {
 }
 
 /// The upstream parser of dnsproxy, implemented by the component that owns it.
+/// A built configuration (`agh_dnsproxy::CustomUpstreamConfig`) is opaque here;
+/// dropping the last reference closes it.
 pub trait ClientUpstreams: Send + Sync {
     /// `proxy.ParseUpstreamsConfig` followed by `Close`.  The error is the
     /// parser's, without the "invalid upstream servers" prefix.
@@ -41,11 +41,14 @@ pub trait ClientUpstreams: Send + Sync {
         cache_enabled: bool,
         cache_size: u32,
         client_name: &str,
-    ) -> Option<Arc<CustomUpstreamConfig>>;
+    ) -> Option<Opaque>;
+
+    /// Clears the response cache of a built configuration.
+    fn clear_cache(&self, config: &Opaque);
 }
 
 struct Entry {
-    config: Option<Arc<CustomUpstreamConfig>>,
+    config: Option<Opaque>,
     common_generation: u64,
     upstreams: Vec<String>,
     cache_size: u32,
@@ -92,7 +95,7 @@ impl UpstreamManager {
         factory: &dyn ClientUpstreams,
         uid: &str,
         client_name: &str,
-    ) -> Option<Arc<CustomUpstreamConfig>> {
+    ) -> Option<Opaque> {
         let entry = self.entries.get_mut(uid)?;
         if entry.common_generation == self.generation && !entry.changed {
             return entry.config.clone();
@@ -121,9 +124,9 @@ impl UpstreamManager {
         entry.config.clone()
     }
 
-    pub(crate) fn clear_cache(&self) {
+    pub(crate) fn clear_cache(&self, factory: &dyn ClientUpstreams) {
         for config in self.entries.values().filter_map(|e| e.config.as_ref()) {
-            config.clear_cache();
+            factory.clear_cache(config);
         }
     }
 

@@ -8,7 +8,6 @@ publish.workspace = true
 
 [dependencies]
 agh-base.workspace = true
-agh-dnsproxy = { path = "../agh-dnsproxy" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { workspace = true, features = ["socket"] }
