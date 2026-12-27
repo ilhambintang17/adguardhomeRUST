@@ -275,10 +275,10 @@ impl SearchParams {
         if self.older_than.is_some_and(|time| entry.time >= time) {
             return false;
         }
-        if let Some(reason) = &self.reason {
-            if &entry.reason != reason {
-                return false;
-            }
+        if let Some(reason) = &self.reason
+            && &entry.reason != reason
+        {
+            return false;
         }
         if !self.reasons.is_empty() && !self.reasons.iter().any(|reason| reason == &entry.reason) {
             return false;
@@ -601,7 +601,7 @@ impl FileQueryLog {
             .is_some_and(|threshold| oldest_file_entry.is_some_and(|oldest| threshold <= oldest))
         {
             let mut entries = entries;
-            entries.sort_by(|a, b| b.time.cmp(&a.time));
+            entries.sort_by_key(|entry| std::cmp::Reverse(entry.time));
             let entries: Vec<_> = entries
                 .into_iter()
                 .skip(params.offset)
@@ -650,7 +650,7 @@ impl FileQueryLog {
 
         let mut entries = entries;
         entries.extend(file_entries);
-        entries.sort_by(|a, b| b.time.cmp(&a.time));
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.time));
         let entries: Vec<_> = entries
             .into_iter()
             .skip(params.offset)
