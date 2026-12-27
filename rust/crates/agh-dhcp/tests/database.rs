@@ -857,6 +857,34 @@ fn legacy_v6_solicit_without_ia_uses_go_default_iaid()
 }
 
 #[test]
+fn legacy_v6_short_packet_is_parse_error_like_go() -> Result<(), Box<dyn std::error::Error>> {
+    let packet = vec![1, 2, 3];
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "range_start_v6": "2001:db8::100",
+            "lease_duration": 86400
+        },
+        "steps": [{"op": "v6", "packet": base64(&packet)}]
+    }))?;
+    assert_eq!(response[0]["outcome"], "parse_error");
+
+    let config = LegacyV6Config {
+        range_start: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0x100),
+        lease_duration_seconds: 86_400,
+        server_id: vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0x5e, 0, 0x53, 0xff],
+        dns_server: Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1),
+    };
+    let mut server = LegacyV6Server::new(config, Vec::new())?;
+    assert!(server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))
+        .is_err());
+
+    Ok(())
+}
+
+#[test]
 fn legacy_v6_rapid_commit_echo_matches_go_wire() -> Result<(), Box<dyn std::error::Error>> {
     let packet = {
         let mut packet = v6_solicit_packet([2, 0, 0, 0, 0, 1]);

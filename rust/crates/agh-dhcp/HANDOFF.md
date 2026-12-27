@@ -91,6 +91,9 @@ project completion criteria.
   targeted pass after matching Go's `ADGH` fallback.
 - `legacy_v6_rapid_commit_echo_matches_go_wire` and the echo implementation
   are newly added and not yet run.
+- Static review of Go's `dhcpv6.FromBytes` found that messages shorter than
+  the four-byte header are parse errors; `legacy_v6_short_packet_is_parse_error_like_go`
+  and the Rust error path are newly added and not yet run.
 - The latest differential fuzz smoke (`AGH_FUZZ_SECS=3`, seed
   `2026122701`) found a DHCPv4 response mismatch at case 30: Go clears
   `siaddr` (BOOTP bytes 20..24), while Rust preserved it. A fixed Go-wire
@@ -99,6 +102,9 @@ project completion criteria.
   Static review also found that Go echoes Rapid Commit option 14 on a
   rapid-commit SOLICIT; a Rust wire regression and matching source change are
   now present, also awaiting a Cargo slot.
+- The same static review found the Go parser rejects DHCPv6 packets shorter
+  than four bytes; a fixed regression and matching Rust parse error are now
+  present, also awaiting a Cargo slot.
 - Earlier smoke findings already fixed: implicit DNS option 6; clearing
   `secs`, unused `chaddr`, `sname`, and `file`; short DHCPv4 datagrams as Go
   parse errors; and DHCPv6's `ADGH` default IAID.

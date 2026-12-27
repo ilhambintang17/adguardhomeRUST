@@ -232,7 +232,9 @@ struct V6Request<'a> {
 impl<'a> V6Request<'a> {
     fn parse(packet: &'a [u8]) -> Result<Option<Self>> {
         let Some(header) = packet.get(..4) else {
-            return Ok(None);
+            return Err(Error::InvalidPacket(
+                "dhcpv6: truncated message header".to_owned(),
+            ));
         };
         let mut options = Vec::new();
         let mut cursor = 4;
