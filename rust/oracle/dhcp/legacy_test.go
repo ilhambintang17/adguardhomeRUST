@@ -593,6 +593,141 @@ func TestLegacyOracleBehaviors(t *testing.T) {
 		assert.NotContains(t, o, uint8(3))
 		assert.Equal(t, []byte{192, 0, 2, 53, 192, 0, 2, 54}, o[6])
 		assert.Equal(t, []byte{0x05, 0x78}, o[26])
+		assert.Equal(t, []byte("example.test"), o[15])
+		assert.Equal(t, []byte{0x01, 0x02}, o[43])
+		assert.Equal(t, []byte{1}, o[19])
+		assert.Equal(t, []byte{42}, o[23])
+		assert.Equal(t, []byte{0, 0, 0, 60}, o[35])
+		assert.Equal(t, []byte{192, 0, 2, 255}, o[28])
+	})
+
+	t.Run("all_implicit_options", func(t *testing.T) {
+		codes := []uint8{1, 3, 6, 19, 20, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39}
+		res := runLegacy(t, lRequest{
+			Op: "legacy",
+			Config: lConfig{
+				GatewayIP:  "192.0.2.1",
+				SubnetMask: "255.255.255.0",
+				RangeStart: "192.0.2.100",
+				RangeEnd:   "192.0.2.200",
+			},
+			Steps: []lStep{{Op: "v4", Packet: p4{typ: dhcpv4.MessageTypeDiscover, n: 1, params: codes}.step().Packet}},
+		})
+		require.Len(t, res, 1)
+		require.NotEmpty(t, res[0].Writes)
+		msg, err := dhcpv4.FromBytes(res[0].Writes[len(res[0].Writes)-1].Payload)
+		require.NoError(t, err)
+
+		want := map[uint8][]byte{
+			1:  {255, 255, 255, 0},
+			3:  {192, 0, 2, 1},
+			6:  {192, 0, 2, 2},
+			19: {0},
+			20: {0},
+			22: {2, 64},
+			23: {64},
+			24: {0, 0, 2, 88},
+			25: {0, 68, 1, 40, 1, 252, 3, 238, 5, 212, 7, 210, 17, 0, 31, 230, 69, 250},
+			27: {0},
+			28: {255, 255, 255, 255},
+			29: {0},
+			30: {0},
+			31: {1},
+			32: {224, 0, 0, 2},
+			34: {0},
+			35: {0, 0, 0, 60},
+			36: {0},
+			37: {0, 0, 0, 60},
+			38: {0, 0, 28, 32},
+			39: {1},
+		}
+		for code, data := range want {
+			assert.Equalf(t, data, msg.Options[code], "option %d", code)
+		}
+	})
+
+	t.Run("repeated_option_priority", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			options []string
+			want    []byte
+		}{
+			{
+				name:    "last_delete_wins",
+				options: []string{"3 ip 192.0.2.9", "3 del"},
+			},
+			{
+				name:    "last_value_wins",
+				options: []string{"3 del", "3 ip 192.0.2.9"},
+				want:    []byte{192, 0, 2, 9},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				res := runLegacy(t, lRequest{
+					Op: "legacy",
+					Config: lConfig{
+						GatewayIP:  "192.0.2.1",
+						SubnetMask: "255.255.255.0",
+						RangeStart: "192.0.2.100",
+						RangeEnd:   "192.0.2.200",
+						Options:    tc.options,
+					},
+					Steps: []lStep{p4{typ: dhcpv4.MessageTypeDiscover, n: 1, params: []uint8{3}}.step()},
+				})
+				o := options(t, res[0])
+				if tc.want == nil {
+					assert.NotContains(t, o, uint8(3))
+				} else {
+					assert.Equal(t, tc.want, o[3])
+				}
+			})
+		}
+	})
+
+	t.Run("hostname_dot_and_hyphen_normalization", func(t *testing.T) {
+		const hostname = "MY--Printer.Example"
+		res := runLegacy(t, lRequest{
+			Op: "legacy",
+			Config: lConfig{
+				GatewayIP:  "192.0.2.1",
+				SubnetMask: "255.255.255.0",
+				RangeStart: "192.0.2.100",
+				RangeEnd:   "192.0.2.200",
+			},
+			Steps: []lStep{
+				p4{typ: dhcpv4.MessageTypeDiscover, n: 1}.step(),
+				p4{
+					typ:       dhcpv4.MessageTypeRequest,
+					n:         1,
+					requested: "192.0.2.100",
+					server:    "192.0.2.2",
+					host:      hostname,
+				}.step(),
+			},
+		})
+		require.Len(t, res, 2)
+		assert.Equal(t, []byte("my-printer.example"), options(t, res[1])[12])
+	})
+
+	t.Run("dynamic_lease_explicit_options", func(t *testing.T) {
+		res := runLegacy(t, lRequest{
+			Op: "legacy",
+			Config: lConfig{
+				GatewayIP:  "192.0.2.1",
+				SubnetMask: "255.255.255.0",
+				RangeStart: "192.0.2.100",
+				RangeEnd:   "192.0.2.200",
+				Options:    []string{"81 hex 303132", "82 ip 1.2.3.4"},
+			},
+			Steps: []lStep{p4{
+				typ:    dhcpv4.MessageTypeDiscover,
+				n:      1,
+				params: []uint8{81, 82},
+			}.step()},
+		})
+		o := options(t, res[0])
+		assert.Equal(t, []byte("012"), o[81])
+		assert.Equal(t, []byte{1, 2, 3, 4}, o[82])
 	})
 
 	t.Run("destinations", func(t *testing.T) {
