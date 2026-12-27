@@ -448,12 +448,7 @@ impl FakeFilter {
         Ok(res)
     }
 
-    fn rules(
-        &self,
-        host: &[u8],
-        qtype: u16,
-        setts: &Settings,
-    ) -> Result<FilterResult, String> {
+    fn rules(&self, host: &[u8], qtype: u16, setts: &Settings) -> Result<FilterResult, String> {
         if !setts.filtering_enabled {
             return Ok(FilterResult::default());
         }
@@ -548,6 +543,8 @@ impl Dhcp for FakeDhcp {
 #[derive(Default)]
 pub struct FakeLog {
     pub entries: Mutex<Vec<Value>>,
+    /// The names the oracle gives the addresses of its other stubs.
+    pub names: Mutex<HashMap<String, String>>,
     pub reasons: Mutex<Vec<(Reason, Value)>>,
 }
 
@@ -702,7 +699,9 @@ impl QueryLog for FakeLog {
         }
         out.insert("CP".into(), e.client_proto.name().into());
         if !e.upstream.is_empty() {
-            out.insert("Upstream".into(), "stub-upstream".into());
+            let names = self.names.lock().expect("lock");
+            let name = names.get(e.upstream).map_or("stub-upstream", |n| n);
+            out.insert("Upstream".into(), name.into());
         }
         for (key, msg) in [("Answer", e.answer), ("OrigAnswer", e.orig_answer)] {
             if let Some(msg) = msg {
@@ -710,6 +709,9 @@ impl QueryLog for FakeLog {
             }
         }
         out.insert("IP".into(), e.client_ip.to_string().into());
+        if let Some((ip, bits)) = e.req_ecs {
+            out.insert("ECS".into(), format!("{ip}/{bits}").into());
+        }
         let result = result_json(e.result);
         out.insert("Result".into(), result.clone());
         if e.cached {
@@ -840,6 +842,7 @@ pub fn stub_answer(records: &Value, request: &Msg) -> Option<Msg> {
             RData::Svcb(Box::new(svcb)),
         ));
     }
+    resp.authenticated_data = flag(&record["ad"]);
     let cname = text(&record["cname"]);
     if !cname.is_empty() {
         let target = fqdn(cname);
@@ -919,6 +922,8 @@ pub fn config_from(spec: &Value) -> Config {
         use_dns64: !strings(&spec["dns64_prefixes"]).is_empty(),
         dns64_prefixes: prefixes("dns64_prefixes"),
         bogus_nxdomain: prefixes("bogus_nxdomain"),
+        ecs: flag(&spec["ecs"]),
+        ecs_override: text(&spec["ecs_custom_ip"]).parse().ok(),
         ..Config::default()
     }
 }
@@ -946,6 +951,25 @@ pub fn world_with(
     filter: Arc<FakeFilter>,
     edit: impl FnOnce(&mut Parts),
 ) -> World {
+    world_proxy(
+        config,
+        upstream,
+        filter,
+        edit,
+        Duration::from_secs(2),
+        |_| {},
+    )
+}
+
+/// [`world_with`] with other settings of the proxy.
+pub fn world_proxy(
+    config: Config,
+    upstream: SocketAddr,
+    filter: Arc<FakeFilter>,
+    edit: impl FnOnce(&mut Parts),
+    timeout: Duration,
+    proxy_edit: impl FnOnce(&mut ProxyConfig),
+) -> World {
     let dns64 = if config.use_dns64 {
         if config.dns64_prefixes.is_empty() {
             vec![Prefix::parse("64:ff9b::/96").expect("prefix")]
@@ -968,17 +992,15 @@ pub fn world_with(
     };
     edit(&mut parts);
     let server = Arc::new(Server::new(config, parts).expect("server"));
-    let upstream: Arc<dyn Upstream> =
-        Arc::new(PlainUpstream::udp(upstream, Duration::from_secs(2)));
-    let proxy = Arc::new(
-        Proxy::new(ProxyConfig {
-            upstreams: vec![upstream],
-            dns64,
-            handler: Some(server.clone()),
-            ..ProxyConfig::default()
-        })
-        .expect("proxy"),
-    );
+    let upstream: Arc<dyn Upstream> = Arc::new(PlainUpstream::udp(upstream, timeout));
+    let mut proxy_config = ProxyConfig {
+        upstreams: vec![upstream],
+        dns64,
+        handler: Some(server.clone()),
+        ..ProxyConfig::default()
+    };
+    proxy_edit(&mut proxy_config);
+    let proxy = Arc::new(Proxy::new(proxy_config).expect("proxy"));
 
     World {
         server,

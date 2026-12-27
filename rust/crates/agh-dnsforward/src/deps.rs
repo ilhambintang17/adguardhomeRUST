@@ -2,11 +2,11 @@
 //! follows the Go interface or the methods of the Go type it stands for; the
 //! owning crates implement them.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::any::Any;
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -112,8 +112,7 @@ pub enum BlockingMode {
 }
 
 /// The answer of [`Filtering::check_host`].
-pub type CheckFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<FilterResult, String>> + Send + 'a>>;
+pub type CheckFuture<'a> = Pin<Box<dyn Future<Output = Result<FilterResult, String>> + Send + 'a>>;
 
 /// The methods of `filtering.DNSFilter` the DNS server calls.
 pub trait Filtering: Send + Sync {
@@ -123,12 +122,8 @@ pub trait Filtering: Send + Sync {
     fn apply_additional_filtering(&self, client_ip: IpAddr, client_id: &str, setts: &mut Settings);
     /// `CheckHost`; `host` has no trailing dot.  It may wait for the safe
     /// browsing and parental control lookups.
-    fn check_host<'a>(
-        &'a self,
-        host: &'a [u8],
-        qtype: u16,
-        setts: &'a Settings,
-    ) -> CheckFuture<'a>;
+    fn check_host<'a>(&'a self, host: &'a [u8], qtype: u16, setts: &'a Settings)
+    -> CheckFuture<'a>;
     /// `CheckHostRules`.
     fn check_host_rules(
         &self,

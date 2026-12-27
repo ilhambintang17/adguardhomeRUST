@@ -5,15 +5,18 @@
 
 mod support;
 
+use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use agh_dnsforward::{Query, Transport};
+use agh_base::netip::{Addr, Prefix};
+use agh_dnsforward::{Clients, Query, Transport};
 use agh_dnsmsg::{CLASS_INET, Msg, RData, fqdn};
-use agh_dnsproxy::Protocol;
+use agh_dnsproxy::{CustomUpstreamConfig, PlainUpstream, Protocol, Routes, Upstream};
 use serde_json::{Map, Value, json};
 use support::*;
 
@@ -54,7 +57,7 @@ fn set_response(step: &mut Map<String, Value>, resp: &Msg) {
 }
 
 /// Counts of the statistics entries, in the terms of the HTTP response.
-fn stats_summary(entries: &[agh_dnsforward::StatsEntry]) -> Value {
+fn stats_summary(entries: &[agh_dnsforward::StatsEntry], names: &HashMap<String, String>) -> Value {
     use agh_dnsforward::StatsResult as R;
     let mut top: [std::collections::BTreeMap<String, u64>; 4] = Default::default();
     let count = |r: R| entries.iter().filter(|e| e.result == r).count();
@@ -63,8 +66,9 @@ fn stats_summary(entries: &[agh_dnsforward::StatsEntry]) -> Value {
         let index = usize::from(e.result != R::NotFiltered);
         *top[index].entry(domain).or_default() += 1;
         *top[2].entry(e.client.clone()).or_default() += 1;
-        if !e.upstream_stats.is_empty() {
-            *top[3].entry("stub-upstream".into()).or_default() += 1;
+        for s in e.upstream_stats.iter().filter(|s| !s.cached && !s.failed) {
+            let name = names.get(&s.address).map_or("stub-upstream", |n| n);
+            *top[3].entry(name.to_owned()).or_default() += 1;
         }
     }
     let [queried, blocked, clients, upstreams] = top;
@@ -111,13 +115,134 @@ fn go_stats_summary(stats: &Value) -> Value {
     out.into()
 }
 
+/// The custom upstreams of the persistent clients of a case.
+struct CaseClients(Vec<(Vec<String>, Arc<CustomUpstreamConfig>)>);
+
+impl CaseClients {
+    fn new(clients: &Value, custom: &Arc<dyn Upstream>) -> Self {
+        let own = clients.as_array().into_iter().flatten().filter_map(|c| {
+            if c["upstreams"] != json!(["custom-stub"]) {
+                return None;
+            }
+            let (routes, errors) = Routes::parse(&["custom-stub"], |_| Ok(custom.clone()));
+            assert!(errors.is_empty());
+            let config = Arc::new(CustomUpstreamConfig::new(routes, false, 0));
+
+            Some((support::strings(&c["ids"]), config))
+        });
+
+        Self(own.collect())
+    }
+}
+
+impl Clients for CaseClients {
+    fn custom_upstream(&self, id: &str, ip: IpAddr) -> Option<Arc<CustomUpstreamConfig>> {
+        let by = |f: &dyn Fn(&str) -> bool| {
+            self.0
+                .iter()
+                .find(|c| c.0.iter().any(|i| f(i)))
+                .map(|c| c.1.clone())
+        };
+        by(&|i| !id.is_empty() && i == id)
+            .or_else(|| by(&|i| i.parse() == Ok(ip)))
+            .or_else(|| {
+                by(&|i| Prefix::parse(i).is_ok_and(|p| p.masked().contains(Addr::from(ip))))
+            })
+    }
+}
+
+/// The caches round the remaining time down to whole seconds, so an answer of
+/// a cache may have one second less on either side.
+fn round_ttls(packet: &[u8]) -> Vec<u8> {
+    let mut msg = Msg::unpack(packet).expect("packet");
+    for record in msg.answer.iter_mut().chain(msg.ns.iter_mut()) {
+        if matches!(record.ttl % 10, 9) {
+            record.ttl += 1;
+        }
+    }
+
+    msg.pack().expect("pack")
+}
+
+/// Removes the differences a cache brings by itself.
+fn normalize_cached(steps: &mut [Value], entries: &mut [Value]) {
+    for step in steps {
+        let Some(raw) = step.get("raw_packet") else {
+            continue;
+        };
+        let raw: Vec<u8> = serde_json::from_value(raw.clone()).expect("bytes");
+        step["raw_packet"] = round_ttls(&raw).into();
+        if let Some(answers) = step["answers"].as_array_mut() {
+            for answer in answers {
+                let text = answer.as_str().unwrap_or("");
+                *answer = text
+                    .replace("\t59\t", "\t60\t")
+                    .replace("\t9\t", "\t10\t")
+                    .into();
+            }
+        }
+    }
+    for entry in entries {
+        for key in ["Answer", "OrigAnswer"] {
+            if let Some(text) = entry[key].as_str() {
+                entry[key] = round_ttls(&unbase64(text)).into();
+            }
+        }
+        // The proxy does not give the upstream of a cached answer yet.
+        if entry["Cached"] == json!(true)
+            && let Some(entry) = entry.as_object_mut()
+        {
+            entry.remove("Upstream");
+        }
+    }
+}
+
 async fn run_case(case: &Value) -> (Vec<Value>, Vec<Value>, Value) {
     let spec = &case["dnsforward"];
     let filter = Arc::new(FakeFilter::new(&spec["filtering"], &spec["clients"]));
     let upstream = stub(spec["stub_records"].clone()).await;
-    let world = world_with(config_from(spec), upstream, filter, |parts| {
-        parts.dhcp = Arc::new(leases(spec));
-    });
+    // The other stubs of the oracle, by the names it gives them.
+    let timeout = Duration::from_millis(spec["upstream_timeout_ms"].as_u64().unwrap_or(2000));
+    let mut names = HashMap::new();
+    let mut extra = HashMap::new();
+    for (name, key) in [
+        ("fallback-stub", "fallback_records"),
+        ("custom-stub", "custom_records"),
+    ] {
+        if spec[key].is_array() {
+            let addr = stub(spec[key].clone()).await;
+            let upstream: Arc<dyn Upstream> = Arc::new(PlainUpstream::udp(addr, timeout));
+            names.insert(upstream.address().to_owned(), name.to_owned());
+            extra.insert(name, upstream);
+        }
+    }
+    let mut config = config_from(spec);
+    let fallbacks: Vec<_> = extra.get("fallback-stub").cloned().into_iter().collect();
+    config.fallbacks = fallbacks.iter().map(|u| u.address().to_owned()).collect();
+    let clients = extra
+        .get("custom-stub")
+        .map(|u| CaseClients::new(&spec["clients"], u));
+    let (ecs, ecs_override) = (config.ecs, config.ecs_override);
+    let world = world_proxy(
+        config,
+        upstream,
+        filter,
+        |parts| {
+            parts.dhcp = Arc::new(leases(spec));
+            parts.clients = clients.map(|c| Arc::new(c) as Arc<dyn Clients>);
+        },
+        timeout,
+        |proxy| {
+            proxy.fallbacks = fallbacks;
+            proxy.ecs = ecs;
+            proxy.ecs_override = ecs_override;
+            proxy.dnssec = spec["dnssec"] == json!(true);
+            if spec["cache"] == json!(true) {
+                proxy.cache_size = 4 * 1024 * 1024;
+            }
+        },
+    );
+    world.log.names.lock().expect("lock").clone_from(&names);
     let server_name = spec["server_name"].as_str().unwrap_or("");
 
     let mut steps = Vec::new();
@@ -208,7 +333,7 @@ async fn run_case(case: &Value) -> (Vec<Value>, Vec<Value>, Value) {
         steps.push(step.into());
     }
     let entries = world.log.entries.lock().expect("lock").clone();
-    let stats = stats_summary(&world.stats.0.lock().expect("lock"));
+    let stats = stats_summary(&world.stats.0.lock().expect("lock"), &names);
 
     (steps, entries, stats)
 }
@@ -255,14 +380,19 @@ fn go_entries(raw: &str) -> Vec<Value> {
 }
 
 async fn compare(case: &Value, go: &Value) -> Vec<String> {
-    let (steps, entries, stats) = run_case(case).await;
+    let (mut steps, mut entries, stats) = run_case(case).await;
     let mut diffs = Vec::new();
-    let go_steps: Vec<Value> = go["steps"]
+    let mut go_steps: Vec<Value> = go["steps"]
         .as_array()
         .into_iter()
         .flatten()
         .map(go_step)
         .collect();
+    let mut go_log = go_entries(go["querylog_json"].as_str().unwrap_or(""));
+    if case["dnsforward"]["cache"] == json!(true) {
+        normalize_cached(&mut go_steps, &mut go_log);
+        normalize_cached(&mut steps, &mut entries);
+    }
     for (i, (want, got)) in go_steps.iter().zip(&steps).enumerate() {
         if want != got {
             let q = &case["dnsforward"]["queries"][i];
@@ -276,7 +406,7 @@ async fn compare(case: &Value, go: &Value) -> Vec<String> {
             steps.len()
         ));
     }
-    let want = go_entries(go["querylog_json"].as_str().unwrap_or(""));
+    let want = go_log;
     if want != entries {
         diffs.push(format!(
             "query log\n  go   {}\n  rust {}",
@@ -549,8 +679,60 @@ fn random_case(rng: &mut Rng) -> Value {
         queries.push(q);
     }
     spec["queries"] = queries.into();
+    random_proxy(rng, &mut spec);
 
     json!({"op": "dnsforward_script", "dnsforward": spec})
+}
+
+/// The settings of the proxy behind the server: cache, ECS, DNSSEC, custom
+/// upstreams of clients and a fallback server.
+fn random_proxy(rng: &mut Rng, spec: &mut Value) {
+    if rng.chance(35) {
+        spec["cache"] = true.into();
+    }
+    if rng.chance(20) {
+        spec["ecs"] = true.into();
+        if rng.chance(30) {
+            spec["ecs_custom_ip"] = rng.pick(&["198.51.100.7", "1.2.3.4", "2001:db8::5"]).into();
+        }
+    }
+    if rng.chance(20) {
+        spec["dnssec"] = true.into();
+        for record in spec["stub_records"].as_array_mut().into_iter().flatten() {
+            if rng.chance(30) {
+                record["ad"] = true.into();
+            }
+        }
+    }
+    if rng.chance(25) {
+        spec["custom_records"] = json!([
+            {"host": "ok.test", "a": ["192.0.2.120"]},
+            {"host": "blocked.test", "a": ["192.0.2.121"]},
+            {"host": "alias.test", "a": ["1.2.3.4"]},
+        ]);
+        let client = rng.below(2);
+        spec["clients"][client]["upstreams"] = json!(["custom-stub"]);
+    }
+    // A silent upstream costs a timeout, so few cases have one.
+    if rng.chance(2) {
+        spec["upstream_timeout_ms"] = 300.into();
+        spec["fallback_records"] = json!([
+            {"host": "ok.test", "a": ["192.0.2.9", "1.2.3.4"]},
+            {"host": "nothing.test", "a": ["192.0.2.1"]},
+        ]);
+        for record in spec["stub_records"].as_array_mut().into_iter().flatten() {
+            if record["host"] == "ok.test" {
+                record["drop"] = true.into();
+            }
+        }
+    }
+    // Repeated questions make the cache answer.
+    if rng.chance(50)
+        && let Some(queries) = spec["queries"].as_array_mut()
+    {
+        let again = queries.clone();
+        queries.extend(again);
+    }
 }
 
 struct Oracle {
@@ -620,15 +802,8 @@ async fn random_cases_match_go() {
     }
     while start.elapsed().as_secs() < seconds {
         let case = random_case(&mut rng);
-        let mut go = oracle.run(&case);
-        let mut diffs = compare(&case, &go).await;
-        // Rarely the query log file of Go is empty at shutdown; a real
-        // difference shows again.
-        if !diffs.is_empty() && go["querylog_json"].as_str().is_none_or(str::is_empty) {
-            println!("case {}: empty query log of Go, asking again", cases + 1);
-            go = oracle.run(&case);
-            diffs = compare(&case, &go).await;
-        }
+        let go = oracle.run(&case);
+        let diffs = compare(&case, &go).await;
         cases += 1;
         if !diffs.is_empty() {
             let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dnsforward-failed.json");

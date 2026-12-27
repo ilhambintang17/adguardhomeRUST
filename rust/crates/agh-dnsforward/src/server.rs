@@ -1248,7 +1248,12 @@ impl Server {
         // dnsproxy refuses ANY itself; its Rust port cannot use the server's
         // message constructor, so it is done here.
         let message = &request.message;
-        if self.conf.refuse_any && message.question.first().is_some_and(|q| q.qtype == TYPE_ANY) {
+        if self.conf.refuse_any
+            && message
+                .question
+                .first()
+                .is_some_and(|q| q.qtype == TYPE_ANY)
+        {
             let mut resp = Msg::default();
             resp.set_rcode(message, RCODE_NOT_IMPLEMENTED);
             resp.recursion_available = true;
@@ -1283,7 +1288,10 @@ mod tests {
             cached,
             failed: false,
         };
-        assert_eq!(logged_upstream(&[stat(true)], "", true), ("1.2.3.4:53", true));
+        assert_eq!(
+            logged_upstream(&[stat(true)], "", true),
+            ("1.2.3.4:53", true)
+        );
         assert_eq!(logged_upstream(&[stat(false)], "a", false), ("a", false));
         assert_eq!(
             logged_upstream(&[stat(true), stat(false)], "b", false),

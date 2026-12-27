@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +45,8 @@ type stubRecordIn struct {
 	RCode int      `json:"rcode,omitempty"`
 	// Drop makes the stub stay silent, so that the upstream exchange fails.
 	Drop bool `json:"drop,omitempty"`
+	// AD sets the AD bit of the answer.
+	AD bool `json:"ad,omitempty"`
 }
 
 type dnsForwardQuery struct {
@@ -77,6 +80,17 @@ type dnsForwardReq struct {
 	HTTPSPorts        []uint16          `json:"https_ports,omitempty"`
 	DNS64Prefixes     []string          `json:"dns64_prefixes,omitempty"`
 	Queries           []dnsForwardQuery `json:"queries"`
+
+	Cache       bool   `json:"cache,omitempty"`
+	DNSSEC      bool   `json:"dnssec,omitempty"`
+	ECS         bool   `json:"ecs,omitempty"`
+	ECSCustomIP string `json:"ecs_custom_ip,omitempty"`
+	// Fallback adds a second stub with these records as the fallback server.
+	Fallback []stubRecordIn `json:"fallback_records,omitempty"`
+	// Custom adds a stub with these records for the clients whose upstreams
+	// name it "custom-stub".
+	Custom            []stubRecordIn `json:"custom_records,omitempty"`
+	UpstreamTimeoutMS int            `json:"upstream_timeout_ms,omitempty"`
 }
 
 type dnsForwardStepOut struct {
@@ -207,6 +221,7 @@ func startStubDNSServer(records []stubRecordIn) (addr string, closeFn func(), er
 				_ = w.WriteMsg(resp)
 				return
 			}
+			resp.AuthenticatedData = rec.AD
 			if rec.RCode != 0 {
 				resp.Rcode = rec.RCode
 				_ = w.WriteMsg(resp)
@@ -274,6 +289,28 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 	}
 	defer stopStub()
 
+	// extraStubs are the addresses of the optional stubs by their names.
+	extraStubs := map[string]string{}
+	var fallbackDNS []string
+	for name, records := range map[string][]stubRecordIn{
+		"fallback-stub": req.Fallback,
+		"custom-stub":   req.Custom,
+	} {
+		if records == nil {
+			continue
+		}
+		addr, stop, sErr := startStubDNSServer(records)
+		if sErr != nil {
+			return out, sErr
+		}
+		defer stop()
+
+		extraStubs[name] = addr
+	}
+	if addr, ok := extraStubs["fallback-stub"]; ok {
+		fallbackDNS = []string{addr}
+	}
+
 	dhcpMock, err := newMockDHCP(req.DHCPLeases)
 	if err != nil {
 		return out, err
@@ -283,6 +320,12 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 
 	var initClients []*client.Persistent
 	for _, ic := range req.Clients {
+		ic.Upstreams = slices.Clone(ic.Upstreams)
+		for i, u := range ic.Upstreams {
+			if addr, ok := extraStubs[u]; ok {
+				ic.Upstreams[i] = addr
+			}
+		}
 		p, pErr := toPersistent(ic, nextUID)
 		if pErr != nil {
 			return out, pErr
@@ -381,6 +424,21 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 		return out, err
 	}
 
+	timeout := 2 * time.Second
+	if req.UpstreamTimeoutMS > 0 {
+		timeout = time.Duration(req.UpstreamTimeoutMS) * time.Millisecond
+	}
+
+	ecs := &dnsforward.EDNSClientSubnet{Enabled: req.ECS}
+	if req.ECSCustomIP != "" {
+		ecs.UseCustom = true
+		if ecs.CustomIP, err = netip.ParseAddr(req.ECSCustomIP); err != nil {
+			_ = stCtx.Close()
+			_ = ql.Shutdown(ctx)
+			return out, err
+		}
+	}
+
 	udpPort, err := reserveFreeLoopbackPort()
 	if err != nil {
 		_ = stCtx.Close()
@@ -391,7 +449,7 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 	err = srv.Prepare(ctx, &dnsforward.ServerConfig{
 		UDPListenAddrs:  []*net.UDPAddr{{IP: net.IPv4(127, 0, 0, 1), Port: udpPort}},
 		TCPListenAddrs:  []*net.TCPAddr{},
-		UpstreamTimeout: 2 * time.Second,
+		UpstreamTimeout: timeout,
 		UseDNS64:        len(dns64) > 0,
 		DNS64Prefixes:   dns64,
 		ServePlainDNS:   true,
@@ -410,7 +468,11 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 			HandleDDR:         req.HandleDDR,
 			UpstreamMode:      proxy.UpstreamModeLoadBalance,
 			UpstreamDNS:       []string{stubAddr},
-			EDNSClientSubnet:  &dnsforward.EDNSClientSubnet{Enabled: false},
+			FallbackDNS:       fallbackDNS,
+			EDNSClientSubnet:  ecs,
+			EnableDNSSEC:      req.DNSSEC,
+			CacheEnabled:      req.Cache,
+			CacheSize:         4 * 1024 * 1024,
 		},
 	})
 	if err != nil {
@@ -446,13 +508,28 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 	if err = json.Unmarshal(resp.Body.Bytes(), out.Stats); err != nil {
 		return out, fmt.Errorf("decoding stats: %w", err)
 	}
-	normalizeForwardStats(out.Stats, stubAddr)
+	names := map[string]string{stubAddr: "stub-upstream"}
+	for name, addr := range extraStubs {
+		names[addr] = name
+	}
+	normalizeForwardStats(out.Stats, names)
 
 	_ = ql.Shutdown(ctx)
 	_ = stCtx.Close()
 
-	if b, rErr := os.ReadFile(filepath.Join(dir, "querylog.json")); rErr == nil {
-		b = bytes.ReplaceAll(b, []byte(stubAddr), []byte("stub-upstream"))
+	// The query log rotates on its start in the background, so the entries may
+	// be in the rotated file.
+	var b []byte
+	for _, name := range []string{"querylog.json.1", "querylog.json"} {
+		part, rErr := os.ReadFile(filepath.Join(dir, name))
+		if rErr == nil {
+			b = append(b, part...)
+		}
+	}
+	if len(b) > 0 {
+		for addr, name := range names {
+			b = bytes.ReplaceAll(b, []byte(addr), []byte(name))
+		}
 		b = elapsedRe.ReplaceAll(b, []byte(`"Elapsed":0`))
 		normalizeTimes(start, &b)
 		out.QueryLogRaw = string(b)
@@ -461,20 +538,24 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 	return out, nil
 }
 
-// normalizeForwardStats removes the measured durations and the stub's
-// ephemeral port from resp.
-func normalizeForwardStats(resp *stats.StatsResp, stubAddr string) {
+// normalizeForwardStats removes the measured durations and the stubs'
+// ephemeral ports from resp.
+func normalizeForwardStats(resp *stats.StatsResp, names map[string]string) {
 	resp.AvgProcessingTime = 0
 	for _, m := range resp.TopUpstreamsResponses {
-		if v, ok := m[stubAddr]; ok {
-			delete(m, stubAddr)
-			m["stub-upstream"] = v
+		for addr, name := range names {
+			if v, ok := m[addr]; ok {
+				delete(m, addr)
+				m[name] = v
+			}
 		}
 	}
 	for _, m := range resp.TopUpstreamsAvgTime {
-		if _, ok := m[stubAddr]; ok {
-			delete(m, stubAddr)
-			m["stub-upstream"] = 0
+		for addr, name := range names {
+			if _, ok := m[addr]; ok {
+				delete(m, addr)
+				m[name] = 0
+			}
 		}
 	}
 	sortStatsTops(resp)

@@ -54,3 +54,31 @@ The other crates implement these; tests use fakes.
 The random differential (`AGH_FUZZ_SECS`, `AGH_FUZZ_SEED`, `AGH_FUZZ_SKIP`) asks the Go oracle a second time when its query log file comes back empty. This happened once in about 16000 cases and did not repeat for the same case or in 4000 runs of another.
 
 The aarch64 check does not run on this machine: `aws-lc-sys`, pulled in by `agh-dnsproxy`, needs `aarch64-linux-gnu-gcc`.
+
+## Review findings (2026-12-27, stopped early)
+
+| Finding | State |
+|---|---|
+| 1 `check_host` sync | Fixed (9d85e95f): returns a boxed future. `host` stays `&[u8]`; the adapter converts for the `&str` of `agh-filtering`. |
+| 2 ClientID over DoT/DoH/DoQ | Our side only (9d85e95f): `Transport::from_connection`, `Server::handle_connection`. Real listeners stay broken until `agh-dnsproxy` passes the connection. |
+| 3 cached upstream and failed stats | Our side only (9d85e95f): `UpstreamStat::failed`, `logged_upstream`. A cache hit still logs `Upstream ""`. |
+| 4 bogus NXDOMAIN on fallback and DNS64 | Fixed (9d85e95f) with `Config::fallbacks`; a cached fallback answer is still checked. |
+| 6 retry on empty query log | WIP, unverified: the Go oracle reads `querylog.json.1`, the retry is removed. |
+| cache, ECS, DNSSEC, custom upstreams, fallback in the differential | WIP, FAILING. |
+
+Fields needed from `agh-dnsproxy` (being added on branch `s3-dnsproxy`): `Request::connection` (`ConnectionInfo { tls_server_name, http_host, http_path }`), passed to `Transport::from_connection` in `Handler::handle`; `Resolution::statistics` (`QueryStatistics { main, fallback }` of `UpstreamStatistics { address, duration, error, cached }`), to fill `UpstreamStat` for main and fallback (`failed = error.is_some()`); its `MessageConstructor` hook. Set `server_name.strict` only once `connection` is wired.
+
+Open failure (`AGH_FUZZ_SECS=60`, seed 2026122701, case 7, with cache and DNSSEC): for a filtered `Laptop.LAN` CNAME query Go answers with an OPT record (DO set) and Rust without; the query log differs too. Not analysed. The failing case is in `target/slots/*/tmp/dnsforward-failed.json`.
+
+Not run since the last edits: fmt check, clippy, `--lib --test behavior`, the fixed oracle cases, the Go tests of `rust/oracle/dnsforward`, the 600 s differential, aarch64 (blocked).
+
+Next commands, from `rust/` (S is `/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh`):
+
+```sh
+AGH_FUZZ_SECS=60 sh $S cargo test -p agh-dnsforward --test oracle -- --nocapture
+sh $S cargo test -p agh-dnsforward
+sh $S cargo fmt --check -p agh-dnsforward
+sh $S cargo clippy --workspace --all-targets -- -D warnings
+(cd .. && go test -count=1 ./rust/oracle/dnsforward ./rust/oracle/runtime)
+AGH_FUZZ_SECS=600 sh $S cargo test -p agh-dnsforward --test oracle -- --nocapture
+```

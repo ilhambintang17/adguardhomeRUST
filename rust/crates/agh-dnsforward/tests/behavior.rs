@@ -853,10 +853,26 @@ async fn connections_carry_the_client_id() {
     };
     for (protocol, transport, want) in [
         (Protocol::Tls, from(Some("dns.example"), "", ""), RCODE_OK),
-        (Protocol::Tls, from(Some("kid.dns.example"), "", ""), REFUSED),
-        (Protocol::Quic, from(Some("KID.dns.example"), "", ""), REFUSED),
-        (Protocol::Https, from(Some("dns.example"), "", "/dns-query/k%69d"), REFUSED),
-        (Protocol::Https, from(None, "dns.example", "/dns-query"), RCODE_OK),
+        (
+            Protocol::Tls,
+            from(Some("kid.dns.example"), "", ""),
+            REFUSED,
+        ),
+        (
+            Protocol::Quic,
+            from(Some("KID.dns.example"), "", ""),
+            REFUSED,
+        ),
+        (
+            Protocol::Https,
+            from(Some("dns.example"), "", "/dns-query/k%69d"),
+            REFUSED,
+        ),
+        (
+            Protocol::Https,
+            from(None, "dns.example", "/dns-query"),
+            RCODE_OK,
+        ),
     ] {
         let req = request(query("a.example", TYPE_A), protocol, LOCAL);
         let resp = w
