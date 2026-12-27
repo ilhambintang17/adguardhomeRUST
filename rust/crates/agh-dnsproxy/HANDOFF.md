@@ -43,25 +43,24 @@ Open work for this scope:
   not satisfy this rerun.
 - Complete the rows and gaps in [GO-TEST-MAP.md](GO-TEST-MAP.md). The new DoT
   pool reconnect/deadline and truncated DoQ tests are explicitly pending. The
-  map still records no direct expired-socket DoT deadline check, bootstrap
-  timeout, and local-only encrypted bootstrap fallback as gaps. Rust currently
-  resolves bootstrap names eagerly in the constructor without applying the
-  upstream deadline; a matching timeout case needs an API/timing decision.
-- The current bootstrap constructor accepts `&dyn BootstrapResolver` but
-  returns an owned `Box<dyn Upstream>`, so it cannot retain that borrow for a
-  lazy exchange. An additive `Arc<dyn BootstrapResolver>` entry point is now
-  present as compiling scaffolding but still delegates to the eager borrowed
-  constructor. The owned-API Go parity test should fail behaviorally at
-  constructor timing when Cargo can run; the separate borrowed-API test
-  asserts its eager compatibility behavior and makes no Go parity claim. The
-  final fix must implement lazy resolution and enforce the deadline in
-  `Exchange`, then rerun both tests.
+  map still records no direct expired-socket DoT deadline check and no
+  local-only encrypted bootstrap fallback. The owned bootstrap timeout change
+  below is WIP and unverified.
+- The borrowed `&dyn BootstrapResolver` constructor remains eager for
+  compatibility. The owned `Arc<dyn BootstrapResolver>` entry point now
+  returns without lookup, runs a fresh bootstrap lookup on each `Exchange`
+  under the configured deadline, and reuses the built transport while the
+  resolved address list stays the same. Failed lookups do not populate the
+  cache. The Rust parity test now checks two timed exchanges to prove repeated
+  lookup. None of this source/test change has been compiled or run: the Cargo
+  slot is still held by the coordinator's DHCP fuzz. Do not claim PASS until
+  the coordinator runs the focused RED-before/GREEN-after checks.
 - The Go `bootstrap_timeout` oracle case uses a delayed in-process
   `upstream.Resolver` stub; `TestBootstrapTimeout` passed in 0.106 seconds when
   rerun by the coordinator. The Rust test expects constructor return before
-  lookup, then an `Exchange` deadline. It is unrun and expected to expose the
-  current eager resolver behavior. Loopback UDP binding and `rootlesskit
-  unshare -nm` were both denied by the sandbox, so this test uses no sockets.
+  lookup and each delayed lookup to stop within the configured exchange
+  deadline. It is unrun. Loopback UDP binding and `rootlesskit unshare -nm`
+  were both denied by the sandbox, so this test uses no sockets.
 - Exact-name Go test audit now includes `upstream`, encrypted `proxy` listener,
   and `internal/bootstrap` `Test`/`Fuzz` declarations. There are no Go `Fuzz*`
   targets in those transport packages; the required 600-second campaign is
@@ -114,14 +113,29 @@ Suggested order once the slot is free:
 
 1. `AGH_FUZZ_SECS=150` targeted `plain_proxy_go` reruns with `--nocapture`; if
    it fails, preserve the exact failing seed, script, and Rust/Go JSON.
-2. Run the lazy-constructor differential test and test any focused changes
-   before the broad test suite.
+2. Run the borrowed eager compatibility test and the owned bootstrap timeout
+   parity test, then run the focused suite. These commands are currently
+   unrun:
+
+   ```bash
+   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --test oracle borrowed_bootstrap_constructor_remains_eager -- --exact
+   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --test oracle owned_bootstrap_constructor_defers_bootstrap_to_exchange_and_matches_go -- --exact
+   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy
+   ```
 3. Run `AGH_FUZZ_SECS=600` on the full oracle suite after the final source
    change; save the exact seed, script count, difference count, and elapsed
-   time.
-4. Run fmt check, workspace clippy with `-D warnings`, `cargo test -p
-   agh-dnsproxy`, relevant workspace tests, and
-   `cargo check --target aarch64-unknown-linux-gnu -p agh-dnsproxy`.
+   time. Exact command:
+
+   ```bash
+   AGH_FUZZ_SECS=600 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --test oracle plain_proxy_go -- --exact
+   ```
+4. Run fmt check, workspace clippy with `-D warnings`, and the aarch64 check:
+
+   ```bash
+   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo fmt --all -- --check
+   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo clippy --workspace --all-targets -- -D warnings
+   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo check --target aarch64-unknown-linux-gnu -p agh-dnsproxy
+   ```
 5. Update this file with actual command output and limits, make a small local
    WIP commit, then ask the coordinator for independent review.
 

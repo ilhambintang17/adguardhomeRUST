@@ -1281,12 +1281,20 @@ async fn owned_bootstrap_constructor_defers_bootstrap_to_exchange_and_matches_go
     assert_eq!(calls.load(Ordering::Relaxed), 0);
 
     let request = question(0x5202, b"bootstrap-timeout.example.test.", TYPE_A, 0);
-    let exchange = timeout(deadline * 3, upstream.exchange(&request)).await?;
-    assert!(
-        exchange.is_err(),
-        "delayed bootstrap should exceed the deadline"
-    );
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    for expected_calls in 1..=2 {
+        let started = Instant::now();
+        let exchange = timeout(deadline * 5, upstream.exchange(&request)).await?;
+        let elapsed = started.elapsed();
+        assert!(
+            exchange.is_err(),
+            "delayed bootstrap should exceed the deadline"
+        );
+        assert!(
+            elapsed < deadline * 3,
+            "bootstrap exchange took {elapsed:?} for a {deadline:?} timeout"
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), expected_calls);
+    }
     Ok(())
 }
 

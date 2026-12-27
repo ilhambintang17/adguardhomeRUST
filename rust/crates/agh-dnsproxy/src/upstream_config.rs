@@ -9,6 +9,7 @@ use std::time::Duration;
 use agh_dnscrypt::{Stamp, StampProtocol, Transport as DnsCryptTransport};
 use rustls::ClientConfig;
 use tokio::net::lookup_host;
+use tokio::sync::OnceCell;
 
 use crate::upstream::PlainUpstream;
 use crate::{
@@ -46,6 +47,113 @@ impl BootstrapResolver for SystemBootstrapResolver {
 
 struct FallbackUpstream {
     candidates: Vec<Box<dyn Upstream>>,
+}
+
+struct OwnedBootstrapUpstream {
+    address: String,
+    source_address: String,
+    bootstrap_host: Option<String>,
+    tls: ClientConfig,
+    doh_version: DohVersion,
+    dnscrypt_transport: DnsCryptTransport,
+    dnscrypt_udp_size: usize,
+    deadline: Duration,
+    bootstrap: Arc<dyn BootstrapResolver>,
+    direct_inner: OnceCell<Arc<dyn Upstream>>,
+    resolved_inner: tokio::sync::Mutex<Option<(Vec<IpAddr>, Arc<dyn Upstream>)>>,
+}
+
+struct StaticBootstrapResolver(Vec<IpAddr>);
+
+impl BootstrapResolver for StaticBootstrapResolver {
+    fn resolve<'a>(&'a self, _host: &'a str) -> BootstrapFuture<'a> {
+        let addresses = self.0.clone();
+        Box::pin(async move { Ok(addresses) })
+    }
+}
+
+impl OwnedBootstrapUpstream {
+    async fn inner_for_addresses(
+        &self,
+        addresses: Vec<IpAddr>,
+    ) -> Result<Arc<dyn Upstream>, Error> {
+        let cached = {
+            let current = self.resolved_inner.lock().await;
+            current.as_ref().and_then(|(cached_addresses, inner)| {
+                (cached_addresses == &addresses).then(|| inner.clone())
+            })
+        };
+        if let Some(inner) = cached {
+            return Ok(inner);
+        }
+
+        let resolver = StaticBootstrapResolver(addresses.clone());
+        let built = upstream_from_address_inner(
+            &self.source_address,
+            self.tls.clone(),
+            self.doh_version,
+            self.dnscrypt_transport,
+            self.dnscrypt_udp_size,
+            self.deadline,
+            Some(&resolver),
+        )
+        .await?;
+        let built: Arc<dyn Upstream> = Arc::from(built);
+
+        let mut current = self.resolved_inner.lock().await;
+        if let Some((cached_addresses, inner)) = current.as_ref()
+            && cached_addresses == &addresses
+        {
+            return Ok(inner.clone());
+        }
+        *current = Some((addresses, built.clone()));
+        Ok(built)
+    }
+
+    async fn inner_for_exchange(&self) -> Result<Arc<dyn Upstream>, Error> {
+        let Some(host) = &self.bootstrap_host else {
+            let inner = self
+                .direct_inner
+                .get_or_try_init(|| async {
+                    let inner = upstream_from_address_inner(
+                        &self.source_address,
+                        self.tls.clone(),
+                        self.doh_version,
+                        self.dnscrypt_transport,
+                        self.dnscrypt_udp_size,
+                        self.deadline,
+                        Some(self.bootstrap.as_ref()),
+                    )
+                    .await?;
+                    let inner: Arc<dyn Upstream> = Arc::from(inner);
+                    Ok::<Arc<dyn Upstream>, Error>(inner)
+                })
+                .await?;
+            return Ok(inner.clone());
+        };
+
+        let addresses = if self.deadline.is_zero() {
+            self.bootstrap.resolve(host).await?
+        } else {
+            tokio::time::timeout(self.deadline, self.bootstrap.resolve(host))
+                .await
+                .map_err(|_| Error::new("i/o timeout"))??
+        };
+        self.inner_for_addresses(addresses).await
+    }
+}
+
+impl Upstream for OwnedBootstrapUpstream {
+    fn address(&self) -> &str {
+        &self.address
+    }
+
+    fn exchange<'a>(&'a self, request: &'a agh_dnsmsg::Msg) -> crate::Exchange<'a> {
+        Box::pin(async move {
+            let inner = self.inner_for_exchange().await?;
+            inner.exchange(request).await
+        })
+    }
 }
 
 impl Upstream for FallbackUpstream {
@@ -321,9 +429,8 @@ pub async fn upstream_from_address_with_bootstrap(
     .await
 }
 
-/// Builds an upstream from an owned resolver.  This compatibility scaffold
-/// currently delegates to the eager borrowed constructor; lazy lookup during
-/// exchange is pending test-first implementation.
+/// Builds an upstream from an owned resolver. Bootstrap lookup is deferred
+/// until each exchange and bounded by `deadline`.
 pub async fn upstream_from_address_with_owned_bootstrap(
     address: &str,
     tls: ClientConfig,
@@ -333,16 +440,40 @@ pub async fn upstream_from_address_with_owned_bootstrap(
     deadline: Duration,
     bootstrap: Arc<dyn BootstrapResolver>,
 ) -> Result<Box<dyn Upstream>, Error> {
-    upstream_from_address_with_bootstrap(
-        address,
+    let (display_address, bootstrap_host) = if address.starts_with("sdns://") {
+        let stamp = decode_stamp(address)?;
+        let bootstrap_host = if stamp.address.is_empty()
+            && matches!(
+                stamp.protocol,
+                StampProtocol::Dot | StampProtocol::Doh | StampProtocol::Doq
+            ) {
+            Some(provider_name(&stamp)?)
+        } else {
+            None
+        };
+        (address.to_owned(), bootstrap_host)
+    } else {
+        let parsed = parse_upstream_address(address)?;
+        let bootstrap_host = parsed
+            .host
+            .parse::<IpAddr>()
+            .is_err()
+            .then(|| parsed.host.clone());
+        (parsed.normalized, bootstrap_host)
+    };
+    Ok(Box::new(OwnedBootstrapUpstream {
+        address: display_address,
+        source_address: address.to_owned(),
+        bootstrap_host,
         tls,
         doh_version,
         dnscrypt_transport,
         dnscrypt_udp_size,
         deadline,
-        bootstrap.as_ref(),
-    )
-    .await
+        bootstrap,
+        direct_inner: OnceCell::new(),
+        resolved_inner: tokio::sync::Mutex::new(None),
+    }))
 }
 
 async fn upstream_from_address_inner(
@@ -365,6 +496,73 @@ async fn upstream_from_address_inner(
         )
         .await;
     }
+    let parsed = parse_upstream_address(address)?;
+    let targets = resolve_upstream_targets(&parsed.host, parsed.port, bootstrap).await?;
+    let mut candidates = Vec::with_capacity(targets.len());
+    for target in targets {
+        let candidate = match parsed.scheme.as_str() {
+            "udp" => Box::new(PlainUpstream::udp(target, deadline)) as Box<dyn Upstream>,
+            "tcp" => Box::new(PlainUpstream::tcp(target, deadline)),
+            "tls" => Box::new(DotUpstream::new(
+                target,
+                &parsed.host,
+                tls.clone(),
+                deadline,
+            )),
+            "https" if doh_version == DohVersion::RaceHttp3 => Box::new(DohRaceUpstream::new(
+                target,
+                &parsed.host,
+                &parsed.path,
+                tls.clone(),
+                deadline,
+            )?),
+            "https" => Box::new(DohUpstream::new(
+                target,
+                &parsed.host,
+                &parsed.path,
+                tls.clone(),
+                doh_version,
+                deadline,
+            )),
+            "h3" => Box::new(Doh3Upstream::new(
+                target,
+                &parsed.host,
+                &parsed.path,
+                tls.clone(),
+                deadline,
+            )?),
+            "quic" => Box::new(DoqUpstream::new(
+                target,
+                &parsed.host,
+                tls.clone(),
+                deadline,
+            )?),
+            _ => return Err(Error::new("unreachable upstream scheme")),
+        };
+        candidates.push(candidate);
+    }
+    let inner = if candidates.len() == 1 {
+        candidates
+            .pop()
+            .ok_or_else(|| Error::new("no bootstrap addresses"))?
+    } else {
+        Box::new(FallbackUpstream { candidates }) as Box<dyn Upstream>
+    };
+    Ok(Box::new(AddressedUpstream {
+        address: parsed.normalized,
+        inner,
+    }))
+}
+
+struct ParsedUpstreamAddress {
+    scheme: String,
+    host: String,
+    port: u16,
+    path: String,
+    normalized: String,
+}
+
+fn parse_upstream_address(address: &str) -> Result<ParsedUpstreamAddress, Error> {
     let (scheme, address) = address
         .split_once("://")
         .map_or(("udp", address), |(scheme, address)| (scheme, address));
@@ -392,7 +590,6 @@ async fn upstream_from_address_inner(
         other => return Err(Error::new(format!("unsupported url scheme: {other}"))),
     };
     let port = explicit_port.unwrap_or(default_port);
-    let targets = resolve_upstream_targets(host, port, bootstrap).await?;
     let display_host = match host.parse::<IpAddr>() {
         Ok(IpAddr::V6(_)) => format!("[{host}]"),
         _ => host.to_owned(),
@@ -406,50 +603,13 @@ async fn upstream_from_address_inner(
         "quic" => format!("quic://{display_authority}"),
         _ => return Err(Error::new("unreachable upstream scheme")),
     };
-    let mut candidates = Vec::with_capacity(targets.len());
-    for target in targets {
-        let candidate = match scheme {
-            "udp" => Box::new(PlainUpstream::udp(target, deadline)) as Box<dyn Upstream>,
-            "tcp" => Box::new(PlainUpstream::tcp(target, deadline)),
-            "tls" => Box::new(DotUpstream::new(target, host, tls.clone(), deadline)),
-            "https" if doh_version == DohVersion::RaceHttp3 => Box::new(DohRaceUpstream::new(
-                target,
-                host,
-                &path,
-                tls.clone(),
-                deadline,
-            )?),
-            "https" => Box::new(DohUpstream::new(
-                target,
-                host,
-                &path,
-                tls.clone(),
-                doh_version,
-                deadline,
-            )),
-            "h3" => Box::new(Doh3Upstream::new(
-                target,
-                host,
-                &path,
-                tls.clone(),
-                deadline,
-            )?),
-            "quic" => Box::new(DoqUpstream::new(target, host, tls.clone(), deadline)?),
-            _ => return Err(Error::new("unreachable upstream scheme")),
-        };
-        candidates.push(candidate);
-    }
-    let inner = if candidates.len() == 1 {
-        candidates
-            .pop()
-            .ok_or_else(|| Error::new("no bootstrap addresses"))?
-    } else {
-        Box::new(FallbackUpstream { candidates }) as Box<dyn Upstream>
-    };
-    Ok(Box::new(AddressedUpstream {
-        address: normalized,
-        inner,
-    }))
+    Ok(ParsedUpstreamAddress {
+        scheme: scheme.to_owned(),
+        host: host.to_owned(),
+        port,
+        path,
+        normalized,
+    })
 }
 
 fn provider_name(stamp: &Stamp) -> Result<String, Error> {
