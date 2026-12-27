@@ -2,6 +2,8 @@
 
 Status: scope 7 ported; review findings remain open. Go source:
 `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`, `safesearch`.
+Two review regressions are committed as `140a4ec` and `0dda045`; they are
+not yet formatted or compiled because the shared Cargo slot is occupied.
 
 ## Review findings to close
 
