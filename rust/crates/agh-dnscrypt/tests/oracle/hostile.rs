@@ -50,7 +50,9 @@ impl Rng {
             match self.below(6) {
                 0 => bytes.truncate(i),
                 1 if !bytes.is_empty() => bytes[i] ^= 1 << self.below(8),
-                2 if !bytes.is_empty() => bytes[i] = self.next() as u8,
+                // An XOR always changes the byte. Ciphertext differs between
+                // the two clients, so setting a value could leave one intact.
+                2 if !bytes.is_empty() => bytes[i] ^= self.next() as u8 | 1,
                 3 => bytes.extend_from_slice(&self.next().to_be_bytes()),
                 4 if !bytes.is_empty() => {
                     bytes.remove(i);
