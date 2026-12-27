@@ -40,3 +40,6 @@
 | `ossvc.manager.reload` | Berkas PID rusak tidak ditolak: kernel memakai 32 bit bawah, jadi `4294967295` menjadi `-1` (`SIGHUP` ke semua proses) dan `4294967296` menjadi `0` (grup proses sendiri). Angka negatif selain `-1` mengirim ke grup proses | `agh_sys::ossvc::Manager::reload` |
 | `permcheck` `Migrate` | `chmod` mengikuti symlink, sehingga link di direktori data mengubah izin berkas tujuannya | `agh_sys::permcheck` |
 | `kardianos/service` `run` | stderr di-pipe tetapi tidak dibaca: perintah yang menulis lebih dari isi buffer pipe ke stderr macet selamanya | `agh_sys::ossvc::HostRunner` |
+| `aghnet` `ifaceSetStaticIP` (Linux) | Berkas ditulis ke path relatif `etc/dhcpcd.conf` terhadap direktori kerja, bukan di bawah `/`, padahal dibaca dari `/` | `agh_net::staticip::set_static_ip` |
+| `aghuser.DefaultSessionStorage` | Kunci record sesi yang lebih pendek dari 16 byte membuat panic saat memuat. Di Rust menjadi error dengan teks panic itu, tidak panic | `agh_user` `session` |
+| `aghtls` / `crypto/x509` `buildChains` | Kalau tidak ada rantai, error cek validitas kandidat terakhir dikembalikan tanpa bungkus `unknown authority`, sedangkan error tanda tangan dibungkus | `agh_net::tls::verify` |
