@@ -130,12 +130,11 @@ Open work for this scope:
   kernel-free fake test; the fake marks the cached generation closed, barriers
   ten stale exchanges, and checks that all ten succeed after exactly one new
   generation is created. This does not exercise Quinn, TLS, or UDP and cannot
-  prove actual transport recovery. The test has not been compiled or run
-  because the coordinator's bbolt fuzz owns the Cargo slot. Pending command:
-  `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --lib upstream_quic::tests::doq_server_close_recovers_ten_concurrent_exchanges_without_sockets -- --exact`.
-  Keep `upstream.TestDNSOverQUIC_Exchange_quicCloseConn` Partial until that
-  fake test passes and a real local QUIC server-close test is run where socket
-  permissions allow it.
+  prove actual transport recovery. Coordinator rerun on current HEAD passed:
+  `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo test --offline --manifest-path rust/Cargo.toml -p agh-dnsproxy --lib upstream_quic::tests::doq_server_close_recovers_ten_concurrent_exchanges_without_sockets -- --exact`
+  (1 passed, 0 failed). Keep
+  `upstream.TestDNSOverQUIC_Exchange_quicCloseConn` Partial until a real local
+  QUIC server-close test is run where socket permissions allow it.
 - Go resolver cache/staleness/expiry and hosts-file tests have no counterpart
   in this crate. `internal/bootstrap.TestResolveDialContext` also lacks a Rust
   resolver-backed dial handler, preferred-family sorting, invalid-address
