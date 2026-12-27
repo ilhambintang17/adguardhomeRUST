@@ -51,6 +51,30 @@ impl LeaseTable {
         self.leases.iter().find(|lease| lease.mac == mac)
     }
 
+    pub(crate) fn check_v4(&self, mac: &[u8], ip: Ipv4Addr) -> (Option<Lease>, bool) {
+        let Some(lease) = self.find_mac(mac) else {
+            return (None, false);
+        };
+        if lease.ip == std::net::IpAddr::V4(ip) {
+            (Some(lease.clone()), false)
+        } else {
+            (None, true)
+        }
+    }
+
+    pub(crate) fn hostname_in_use(&self, hostname: &str, except_mac: &[u8]) -> bool {
+        self.leases
+            .iter()
+            .any(|lease| lease.hostname == hostname && lease.mac != except_mac)
+    }
+
+    pub(crate) fn commit_v4(&mut self, mac: &[u8], hostname: String, expiry: Time) {
+        if let Some(lease) = self.leases.iter_mut().find(|lease| lease.mac == mac) {
+            lease.hostname = hostname;
+            lease.expiry = expiry;
+        }
+    }
+
     /// Reserves the first available address, reusing an expired lease only when
     /// all offsets are occupied.  A reservation has a zero expiry until ACK.
     pub(crate) fn allocate_v4(&mut self, mac: Vec<u8>, now: Time) -> Option<Ipv4Addr> {

@@ -56,33 +56,204 @@ impl LegacyV4Server {
         let Some(message_type) = request.option(53).and_then(|data| data.first()).copied() else {
             return Ok(None);
         };
-        if message_type != 1 {
-            return Ok(None);
-        }
-
         let mac = &request.header[28..28 + usize::from(request.hlen)];
-        let yiaddr = if let Some(lease) = self.leases.find_mac(mac) {
-            match lease.ip {
-                std::net::IpAddr::V4(ip) => ip,
-                std::net::IpAddr::V6(_) => return Ok(None),
+        match message_type {
+            1 => {
+                let yiaddr = if let Some(lease) = self.leases.find_mac(mac) {
+                    match lease.ip {
+                        std::net::IpAddr::V4(ip) => ip,
+                        std::net::IpAddr::V6(_) => return Ok(None),
+                    }
+                } else if let Some(ip) = self.leases.allocate_v4(mac.to_vec(), now) {
+                    ip
+                } else {
+                    Ipv4Addr::UNSPECIFIED
+                };
+                let reply_type = if yiaddr.is_unspecified() { 6 } else { 2 };
+
+                Ok(Some(self.basic_reply(
+                    &request,
+                    yiaddr,
+                    reply_type,
+                    reply_type == 2,
+                )))
             }
-        } else if let Some(ip) = self.leases.allocate_v4(mac.to_vec(), now) {
-            ip
+            3 => self.handle_request(&request, mac, now),
+            _ => Ok(None),
+        }
+    }
+
+    fn handle_request(
+        &mut self,
+        request: &V4Request<'_>,
+        mac: &[u8],
+        now: Time,
+    ) -> Result<Option<Vec<u8>>> {
+        let requested = request.option_ipv4(50);
+        let server_id = request.option_ipv4(54);
+        let ciaddr = request.ciaddr();
+        let (lease, needs_reply) = if server_id.is_some_and(|ip| !ip.is_unspecified()) {
+            if server_id != Some(self.config.server_ip) || !ciaddr.is_unspecified() {
+                return Ok(None);
+            }
+            let Some(ip) = requested.filter(|ip| !ip.is_unspecified()) else {
+                return Ok(None);
+            };
+            let (lease, mismatch) = self.leases.check_v4(mac, ip);
+            let needs_reply = mismatch || lease.is_none();
+            (lease, needs_reply)
+        } else if let Some(ip) = requested.filter(|ip| !ip.is_unspecified()) {
+            if !ciaddr.is_unspecified() {
+                return Ok(None);
+            }
+            if !self.in_subnet(ip) {
+                (None, true)
+            } else {
+                let (lease, mismatch) = self.leases.check_v4(mac, ip);
+                (lease, mismatch)
+            }
         } else {
-            Ipv4Addr::UNSPECIFIED
+            if ciaddr.is_unspecified() {
+                return Ok(None);
+            }
+            let (lease, mismatch) = self.leases.check_v4(mac, ciaddr);
+            (lease, mismatch)
         };
 
-        let reply_type = if yiaddr.is_unspecified() { 6 } else { 2 };
-        let mut options = BTreeMap::new();
-        options.insert(
-            51,
-            self.config.lease_duration_seconds.to_be_bytes().to_vec(),
-        );
-        options.insert(53, vec![reply_type]);
-        options.insert(54, self.config.server_ip.octets().to_vec());
+        let Some(lease) = lease else {
+            return if needs_reply {
+                Ok(Some(self.basic_reply(
+                    request,
+                    Ipv4Addr::UNSPECIFIED,
+                    6,
+                    false,
+                )))
+            } else {
+                Ok(None)
+            };
+        };
+        let std::net::IpAddr::V4(yiaddr) = lease.ip else {
+            return Ok(None);
+        };
+
+        let mut options = self.base_options(5);
+        let raw_hostname = request.option(12).unwrap_or_default();
+        let hostname = normalize_hostname(raw_hostname);
+        let previous = lease.hostname.clone();
+        if !lease.is_static {
+            let mut hostname = if hostname.is_empty() {
+                generated_hostname(yiaddr)
+            } else {
+                hostname
+            };
+            if self.leases.hostname_in_use(&hostname, mac) {
+                hostname = if previous.is_empty() {
+                    generated_hostname(yiaddr)
+                } else {
+                    previous
+                };
+            }
+            self.leases.commit_v4(
+                mac,
+                hostname.clone(),
+                lease_expiry(now, self.config.lease_duration_seconds),
+            );
+            let parameter_request_list = request.option(55).unwrap_or_default();
+            if !raw_hostname.is_empty() || parameter_request_list.contains(&12) {
+                options.insert(12, hostname.into_bytes());
+            }
+        } else if !lease.hostname.is_empty() {
+            options.insert(81, fqdn_option(&lease.hostname));
+        }
 
         Ok(Some(request.reply(yiaddr, options)))
     }
+
+    fn basic_reply(
+        &self,
+        request: &V4Request<'_>,
+        yiaddr: Ipv4Addr,
+        reply_type: u8,
+        include_lease_time: bool,
+    ) -> Vec<u8> {
+        let mut options = self.base_options(reply_type);
+        if !include_lease_time {
+            options.remove(&51);
+        }
+        if reply_type == 2
+            && let Some(client_id) = request.option(61)
+        {
+            options.insert(61, client_id.to_vec());
+        }
+
+        request.reply(yiaddr, options)
+    }
+
+    fn base_options(&self, reply_type: u8) -> BTreeMap<u8, Vec<u8>> {
+        BTreeMap::from([
+            (
+                51,
+                self.config.lease_duration_seconds.to_be_bytes().to_vec(),
+            ),
+            (53, vec![reply_type]),
+            (54, self.config.server_ip.octets().to_vec()),
+        ])
+    }
+
+    fn in_subnet(&self, address: Ipv4Addr) -> bool {
+        let mask = u32::from(self.config.subnet_mask);
+        let ones = mask.leading_ones();
+        let contiguous = if ones == 0 {
+            mask == 0
+        } else {
+            mask == u32::MAX << (32 - ones)
+        };
+        let prefix_mask = if contiguous && ones > 0 {
+            u32::MAX << (32 - ones)
+        } else {
+            0
+        };
+
+        u32::from(address) & prefix_mask == u32::from(self.config.gateway_ip) & prefix_mask
+    }
+}
+
+fn lease_expiry(now: Time, seconds: u32) -> Time {
+    let nanos = now
+        .unix
+        .wrapping_mul(1_000_000_000)
+        .wrapping_add(i64::from(now.nanos))
+        .wrapping_add(i64::from(seconds).wrapping_mul(1_000_000_000));
+
+    Time::from_unix_nanos(nanos)
+}
+
+fn normalize_hostname(bytes: &[u8]) -> String {
+    let input = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' {
+            part.push(ch);
+        } else if !part.is_empty() {
+            parts.push(std::mem::take(&mut part));
+        }
+    }
+    if !part.is_empty() {
+        parts.push(part);
+    }
+
+    parts.join("-")
+}
+
+fn generated_hostname(ip: Ipv4Addr) -> String {
+    ip.to_string().replace('.', "-")
+}
+
+fn fqdn_option(hostname: &str) -> Vec<u8> {
+    let mut data = vec![0, 0, 0];
+    data.extend_from_slice(hostname.as_bytes());
+    data
 }
 
 struct V4Request<'a> {
@@ -139,6 +310,23 @@ impl<'a> V4Request<'a> {
         self.options
             .iter()
             .find_map(|(found, value)| (*found == code).then_some(*value))
+    }
+
+    fn option_ipv4(&self, code: u8) -> Option<Ipv4Addr> {
+        let [a, b, c, d] = self.option(code)? else {
+            return None;
+        };
+
+        Some(Ipv4Addr::new(*a, *b, *c, *d))
+    }
+
+    fn ciaddr(&self) -> Ipv4Addr {
+        Ipv4Addr::new(
+            self.header[12],
+            self.header[13],
+            self.header[14],
+            self.header[15],
+        )
     }
 
     fn reply(&self, yiaddr: Ipv4Addr, options: BTreeMap<u8, Vec<u8>>) -> Vec<u8> {
