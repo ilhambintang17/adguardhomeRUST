@@ -50,3 +50,13 @@ python3 rust/oracle/installdiff.py bin/agh-go <binary>
 rust-anything app replay . --build ./<binary>
 python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --lists both --rounds 5
 ```
+
+## Stop checkpoint 2026-12-27 (pengguna meminta handoff karena limit)
+
+- Main worktree `rust-rewrite` berada di `515161c5`; cek live git sebelum melanjutkan karena bagian Posisi live di atas memuat snapshot lama.
+- Semua tiga subagent lama sudah di-interrupt. Pemeriksaan proses terakhir tidak menunjukkan Cargo/Rust/Go oracle yang berjalan.
+- `s3-dnsproxy` commit `dbee7b5` mencatat dua rerun koordinator (DoQ fake recovery 1/1 dan DoH3 decoder boundary 1/1); scope transport masih partial.
+- `s-bbolt` commit `e0923ea` mencatat percobaan `cargo test --workspace` yang dihentikan sebelum exit code final tercatat. Output parsial tidak boleh disebut workspace PASS.
+- `s1-os` commit `07ac684` menyimpan WIP 28-case filtering route Go oracle yang belum dijalankan atau direview.
+- Daftar worktree/HEAD, bukti terakhir, blocker, dan instruksi tiga slot agen ada di `rust/PROMPT-HANDOFF-NEXT.md`.
+- `rust/REPORT.md` belum menunjukkan semua syarat PROMPT.md §9; tidak ada klaim proyek selesai.
