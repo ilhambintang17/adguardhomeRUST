@@ -1,8 +1,9 @@
-//! DNS proxy core and Linux UDP/TCP listeners.
+//! DNS proxy core and Linux UDP, TCP, DoT, and DoH listeners.
 
 mod cache;
 mod ecs;
 mod fastest;
+mod https;
 mod ratelimit;
 mod route;
 mod server;

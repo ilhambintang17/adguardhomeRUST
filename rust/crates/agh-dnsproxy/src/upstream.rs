@@ -171,9 +171,13 @@ impl PlainUpstream {
             SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
         };
-        let socket = UdpSocket::bind(SocketAddr::new(host, 0)).await?;
-        socket.connect(self.target).await?;
-        socket.send(wire).await?;
+        // Send before registering with the runtime: a socket it just learned
+        // of counts as not writable until the next poll of the kernel.
+        let socket = std::net::UdpSocket::bind(SocketAddr::new(host, 0))?;
+        socket.connect(self.target)?;
+        socket.set_nonblocking(true)?;
+        socket.send(wire)?;
+        let socket = UdpSocket::from_std(socket)?;
         let limit = request.edns0().map_or(MIN_MSG_SIZE, |opt| {
             usize::from(opt.udp_size()).max(MIN_MSG_SIZE)
         });

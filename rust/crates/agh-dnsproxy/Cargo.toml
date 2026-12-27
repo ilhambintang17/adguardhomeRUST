@@ -12,6 +12,14 @@ workspace = true
 [dependencies]
 agh-base.workspace = true
 agh-dnsmsg = { path = "../agh-dnsmsg" }
+bytes.workspace = true
 getrandom = "=0.4.4"
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "http2", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
 nix = { workspace = true, features = ["net", "socket", "uio"] }
+rustls.workspace = true
+socket2 = { workspace = true, features = ["all"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls.workspace = true
