@@ -130,3 +130,20 @@ server with one certificate, and runs both clients against one hostile resolver.
 Not done or not tested: Go binds `0.0.0.0` with network `udp`/`tcp` as a
 dual-stack socket, Rust binds the address as given; link-local IPv6 replies;
 UDP hostile cases are 40 per construction per run, the long run is over TCP.
+
+## Stopped 2026-12-28 (usage limit)
+
+Done: review findings 3, 4 and 7 fixed, committed, each with a test that failed
+first. `cargo test -p agh-dnscrypt --all-targets` (31 unit, 3 oracle), fmt and
+workspace clippy pass; aarch64 `cargo check` passes.
+
+Not done: no clean 600 s run of `hostile_packets_same_as_go`. Two runs stopped on
+harness faults (random query ID in a pointer; a byte overwrite that left random
+ciphertext intact), both fixed. The third run was killed before a result. One
+full test run also had a single oracle failure that six reruns did not
+reproduce; its message was not captured. Independent review is still needed.
+
+Next:
+
+    AGH_FUZZ_SECS=600 sh <repo>/rust/tools/slot.sh env CARGO_BUILD_JOBS=2 \
+      cargo test -p agh-dnscrypt --test oracle hostile_packets_same_as_go -- --nocapture
