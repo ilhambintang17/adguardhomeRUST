@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 	"net/netip"
-	"sort"
 	"testing/fstest"
 	"time"
 
@@ -21,7 +20,7 @@ type localHostsWatcher struct {
 }
 
 func newLocalHostsWatcher(addErr error) *localHostsWatcher {
-	return &localHostsWatcher{events: make(chan aghos.Event, 1), addErr: addErr}
+	return &localHostsWatcher{events: make(chan aghos.Event, 1), addErr: addErr, added: []string{}}
 }
 
 func (*localHostsWatcher) Start(context.Context) error { return nil }
@@ -34,11 +33,8 @@ func (w *localHostsWatcher) Shutdown(context.Context) error {
 func (w *localHostsWatcher) Events() <-chan aghos.Event { return w.events }
 
 func (w *localHostsWatcher) Add(name string) error {
-	if w.addErr != nil {
-		return w.addErr
-	}
 	w.added = append(w.added, name)
-	return nil
+	return w.addErr
 }
 
 func (*localHostsWatcher) Remove(string) error { return nil }
@@ -49,29 +45,24 @@ func (f statErrorFS) Open(string) (fs.File, error) { return nil, f.err }
 
 func (f statErrorFS) Stat(string) (fs.FileInfo, error) { return nil, f.err }
 
-type hostsReadOnly interface {
-	ByAddr(netip.Addr) []string
-	ByName(string) []netip.Addr
-}
-
-func hostsSnapshot(storage hostsReadOnly) map[string]any {
+// hostsSnapshot dumps every record.  Keys are sorted by encoding/json, since
+// Go's range order is undefined; values keep the storage's original order.
+func hostsSnapshot(storage *hostsfile.DefaultStorage) map[string]any {
 	byName := map[string][]string{}
-	for _, name := range []string{"localhost", "file1.test", "file2.test", "file3.test", "hostname", "alias"} {
-		var addrs []string
-		for _, addr := range storage.ByName(name) {
-			addrs = append(addrs, addr.String())
+	storage.RangeAddrs(func(name string, addrs []netip.Addr) (cont bool) {
+		for _, addr := range addrs {
+			byName[name] = append(byName[name], addr.String())
 		}
-		sort.Strings(addrs)
-		byName[name] = addrs
-	}
+
+		return true
+	})
 
 	byAddr := map[string][]string{}
-	for _, text := range []string{"127.0.0.1", "192.0.2.2", "198.51.100.3", "1.2.3.4"} {
-		addr := netip.MustParseAddr(text)
-		names := storage.ByAddr(addr)
-		sort.Strings(names)
-		byAddr[text] = names
-	}
+	storage.RangeNames(func(addr netip.Addr, names []string) (cont bool) {
+		byAddr[addr.String()] = names
+
+		return true
+	})
 
 	return map[string]any{"by_addr": byAddr, "by_name": byName}
 }
@@ -90,7 +81,8 @@ func readHostsUpdate(ch <-chan *hostsfile.DefaultStorage) (storage *hostsfile.De
 
 func hostsContainerResult(fsys fs.FS, watcher *localHostsWatcher, paths ...string) (map[string]any, error) {
 	container, err := aghnet.NewHostsContainer(context.Background(), discardLogger, fsys, watcher, paths...)
-	result := map[string]any{"error": "", "has_update": false, "watch_count": len(watcher.added)}
+	result := map[string]any{"error": "", "has_update": false, "watched": watcher.added}
+	result["watched"] = watcher.added
 	if err != nil {
 		result["error"] = err.Error()
 		return result, nil
@@ -102,7 +94,7 @@ func hostsContainerResult(fsys fs.FS, watcher *localHostsWatcher, paths ...strin
 	}
 	result["has_update"] = storage != nil
 	result["snapshot"] = hostsSnapshot(storage)
-	result["watch_count"] = len(watcher.added)
+	result["watched"] = watcher.added
 
 	return result, nil
 }
@@ -126,6 +118,7 @@ func runHostsLocalCases() (any, error) {
 		"no_files":          {},
 		"non_existent_file": {"dir/file2"},
 		"whole_dir":         {"dir"},
+		"partly_missing":    {"dir/file2", base},
 	} {
 		result, err := hostsContainerResult(baseFS, newLocalHostsWatcher(nil), paths...)
 		if err != nil {
@@ -175,6 +168,20 @@ func runHostsLocalCases() (any, error) {
 	}
 	pathResults["bad_file"] = badFile
 
+	orderFS := fstest.MapFS{
+		"dir/b": &fstest.MapFile{Data: []byte("192.0.2.5 zulu.test\n192.0.2.9 bravo.test\n")},
+		"dir/a": &fstest.MapFile{Data: []byte(
+			"192.0.2.9 Zulu.test alpha.test\n" +
+				"2001:db8::2 zulu.test\n" +
+				"192.0.2.1 zulu.test ALPHA.test\n" +
+				"192.0.2.9 mike.test ZULU.test\n",
+		)},
+	}
+	order, err := hostsContainerResult(orderFS, newLocalHostsWatcher(nil), "dir/b", "dir/a", "dir")
+	if err != nil {
+		return nil, err
+	}
+
 	refreshFS := fstest.MapFS{
 		"dir/file1": &fstest.MapFile{Data: []byte("127.0.0.1 hostname\n")},
 	}
@@ -220,6 +227,7 @@ func runHostsLocalCases() (any, error) {
 
 	return map[string]any{
 		"new_container": newContainer,
+		"order":         order,
 		"path_patterns": pathResults,
 		"refresh":       refresh,
 	}, nil

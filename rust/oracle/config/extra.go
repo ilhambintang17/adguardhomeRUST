@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghuser"
 	"github.com/AdguardTeam/golibs/testutil/faketime"
+	"go.etcd.io/bbolt"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -22,6 +25,65 @@ type sessionStep struct {
 	Login   string `json:"login,omitempty"`
 	Token   string `json:"token,omitempty"`
 	Advance int64  `json:"advance_sec,omitempty"`
+}
+
+// dbRecord is a raw entry of the sessions bucket.
+type dbRecord struct {
+	Key   []byte `json:"key"`
+	Value []byte `json:"value"`
+}
+
+// sessionBucket is the bucket name used by [aghuser.DefaultSessionStorage].
+var sessionBucket = []byte("sessions-2")
+
+// defaultNow is the session clock used when the request doesn't set now_unix.
+var defaultNow = time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
+
+func putRecords(dbPath string, records []dbRecord) (err error) {
+	db, err := bbolt.Open(dbPath, 0o600, &bbolt.Options{Timeout: time.Second})
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+
+	return db.Update(func(tx *bbolt.Tx) (err error) {
+		bkt, err := tx.CreateBucketIfNotExists(sessionBucket)
+		if err != nil {
+			return err
+		}
+		for _, r := range records {
+			if err = bkt.Put(r.Key, r.Value); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+}
+
+// dumpRecords returns the sessions bucket in key order.
+func dumpRecords(dbPath string) (records []dbRecord, err error) {
+	db, err := bbolt.Open(dbPath, 0o600, &bbolt.Options{Timeout: time.Second, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+
+	records = []dbRecord{}
+	err = db.View(func(tx *bbolt.Tx) (err error) {
+		bkt := tx.Bucket(sessionBucket)
+		if bkt == nil {
+			return nil
+		}
+
+		return bkt.ForEach(func(k, v []byte) (err error) {
+			records = append(records, dbRecord{Key: bytes.Clone(k), Value: bytes.Clone(v)})
+
+			return nil
+		})
+	})
+
+	return records, err
 }
 
 func runSessions(req request) (any, error) {
@@ -39,7 +101,15 @@ func runSessions(req request) (any, error) {
 	}
 
 	ctx := context.Background()
-	now := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
+	now := defaultNow
+	if req.Now != 0 {
+		now = time.Unix(req.Now, 0).UTC()
+	}
+	if len(req.RawRecords) > 0 {
+		if err = putRecords(dbPath, req.RawRecords); err != nil {
+			return nil, err
+		}
+	}
 	clock := &faketime.Clock{OnNow: func() time.Time { return now }}
 	udb := aghuser.NewDefaultDB()
 	for _, login := range req.Values {
@@ -137,7 +207,12 @@ func runSessions(req request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"steps": steps, "db_file": rawDB}, nil
+	records, err := dumpRecords(dbPath)
+	if err != nil {
+		return nil, err
+	}
+
+	return map[string]any{"steps": steps, "db_file": rawDB, "records": records}, nil
 }
 
 type stubFSWatcher struct {

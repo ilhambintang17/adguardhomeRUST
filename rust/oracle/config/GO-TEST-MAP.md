@@ -14,35 +14,39 @@ parity evidence.
 | `configmigrate.TestMigrateConfig_Migrate` (`v1..v35`) | `main_test.TestMigrations` (`v1..v35`) | mapped: compares each fixture’s full YAML output; covers transitions 0→1 through 34→35. v5 verifies the generated bcrypt hash against fixture plaintext. |
 | `configmigrate.TestMigrateConfig_Migrate_v29` | `main_test.TestMigrations/29` | mapped: applies the same path and userfilters substitutions before structured YAML comparison. |
 | `configmigrate.TestMigrateConfig_Migrate_v35NoChange` | `main_test.TestSchema35WithoutLegacyNoEtcHosts` | mapped: reads the Go v35 input fixture, uses `LegacyNoEtcHosts=false`, and compares the full YAML after only the schema version changes. |
-| `configmigrate.TestUpgradeSchema1to2` | `TestMigrations/2` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema2to3` | `TestMigrations/3` | mapped by the transition fixture, including bootstrap DNS list conversion. |
-| `configmigrate.TestUpgradeSchema5to6` | `TestMigrations/6`, `TestSchema5To6ClientCasesOracle` | mapped: retains the fixture case with IP+MAC and adds fixed no-client, IP-only, and MAC-only migrations with schema and client output assertions. Invalid client IP/MAC type errors remain covered by `TestMigrationErrorCases`. |
-| `configmigrate.TestUpgradeSchema7to8` | `TestMigrations/8` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema8to9` | `TestMigrations/9`, `TestSchema8To9TLDOracle` | mapped: fixed cases assert both the TLD-present rename and the absent-field behavior. |
-| `configmigrate.TestAddQUICPort` | `TestMigrations/10`, `TestAddQUICPortOracle` | mapped: all 16 upstream inputs have fixed expected upstream strings, including IPv4/IPv6, existing ports, hostname endpoints, comments, blank values, domain tags, and non-QUIC. |
-| `configmigrate.TestUpgradeSchema9to10` | `TestMigrations/10` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema10to11` | `TestMigrations/11` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema11to12` | `TestMigrations/12` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema12to13` | `TestMigrations/13` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema13to14` | `TestMigrations/14` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema14to15` | `TestMigrations/15` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema15to16` | `TestMigrations/16` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema16to17` | `TestMigrations/17` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema17to18` | `TestMigrations/18` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema18to19` | `TestMigrations/19` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema19to20` | `TestMigrations/20` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema20to21` | `TestMigrations/21` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema21to22` | `TestMigrations/22` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema22to23` | `TestMigrations/23` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema23to24` | `TestMigrations/24` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema24to25` | `TestMigrations/25` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema25to26` | `TestMigrations/26` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema26to27` | `TestMigrations/27` | mapped by the transition fixture. |
-| `configmigrate.TestUpgradeSchema27to28` | `TestMigrations/28` | mapped by the transition fixture. |
+| `configmigrate.TestUpgradeSchema1to2` | `TestUpstreamMigrationCases/v2/*` | mapped: the upstream disk config; migrated YAML compared byte for byte. |
+| `configmigrate.TestUpgradeSchema2to3` | `TestUpstreamMigrationCases/v3/*` | mapped: the upstream disk config including the bootstrap list; bytes compared. |
+| `configmigrate.TestUpgradeSchema5to6` | `TestUpstreamMigrationCases/v6/*`, `TestSchema5To6ClientCasesOracle` | mapped: all six subcases, including both invalid types with exact error text. |
+| `configmigrate.TestUpgradeSchema7to8` | `TestUpstreamMigrationCases/v8/*` | mapped: bytes compared. |
+| `configmigrate.TestUpgradeSchema8to9` | `TestUpstreamMigrationCases/v9/*`, `TestSchema8To9TLDOracle` | mapped: TLD present and absent. |
+| `configmigrate.TestAddQUICPort` | `TestAddQUICPortOracle` | mapped: all 16 upstream inputs, through the 9 to 10 migration. |
+| `configmigrate.TestUpgradeSchema9to10` | `TestUpstreamMigrationCases/v10/*` | mapped: success, both bad upstream types, no DNS, bad DNS; exact errors. |
+| `configmigrate.TestUpgradeSchema10to11` | `TestUpstreamMigrationCases/v11/*` | mapped: with and without rlimit. |
+| `configmigrate.TestUpgradeSchema11to12` | `TestUpstreamMigrationCases/v12/*` | mapped: success, float error, no DNS, bad DNS, no field (default). |
+| `configmigrate.TestUpgradeSchema12to13` | `TestUpstreamMigrationCases/v13/*` | mapped: all three subcases. |
+| `configmigrate.TestUpgradeSchema13to14` | `TestUpstreamMigrationCases/v14/*` | mapped: all three subcases. |
+| `configmigrate.TestUpgradeSchema14to15` | `TestUpstreamMigrationCases/v15/*` | mapped: basic and default values. |
+| `configmigrate.TestUpgradeSchema15to16` | `TestUpstreamMigrationCases/v16/*` | mapped: basic, default values, disabled statistics. |
+| `configmigrate.TestUpgradeSchema16to17` | `TestUpstreamMigrationCases/v17/*` | mapped: false, default, true. |
+| `configmigrate.TestUpgradeSchema17to18` | `TestUpstreamMigrationCases/v18/*` | mapped: default, enabled, disabled. |
+| `configmigrate.TestUpgradeSchema18to19` | `TestUpstreamMigrationCases/v19/*` | mapped: no clients, default, enabled, disabled. |
+| `configmigrate.TestUpgradeSchema19to20` | `TestUpstreamMigrationCases/v20/*` | mapped: one day, zero, float error, no section, bad section, no field. |
+| `configmigrate.TestUpgradeSchema20to21` | `TestUpstreamMigrationCases/v21/*` | mapped: both subcases. |
+| `configmigrate.TestUpgradeSchema21to22` | `TestUpstreamMigrationCases/v22/*` | mapped: all three subcases. |
+| `configmigrate.TestUpgradeSchema22to23` | `TestUpstreamMigrationCases/v23/*` | mapped: empty, IPv4, IPv6. |
+| `configmigrate.TestUpgradeSchema23to24` | `TestUpstreamMigrationCases/v24/*` | mapped: empty, success, invalid type with exact error. See note below. |
+| `configmigrate.TestUpgradeSchema24to25` | `TestUpstreamMigrationCases/v25/*` | mapped: empty, enabled, disabled, invalid type with exact error. See note below. |
+| `configmigrate.TestUpgradeSchema25to26` | `TestUpstreamMigrationCases/v26/*` | mapped: empty and full filtering move. |
+| `configmigrate.TestUpgradeSchema26to27` | `TestUpstreamMigrationCases/v27/*` | mapped: empty, single dot, mixed. |
+| `configmigrate.TestUpgradeSchema27to28` | `TestUpstreamMigrationCases/v28/*` | mapped: empty, load balance, parallel, parallel+fastest, fastest address. |
 | `main_test.TestDirectMigrationsTo35` | `fixture_v1_to_v35` through `fixture_v35_to_v35` | mapped: direct migration payload is compared structurally with the same input migrated one step at a time; generated bcrypt hashes are verified and normalized before comparison. Fixture v35 starts at current schema 34. |
 | `main_test.TestRejectedMigration` | `unknown current schema 36` | partial: covers the current-version-above-target error. |
 | `main_test.TestUnchangedBody` | current schema 35 byte-preservation probe | oracle-only contract check; the Go migration test named `v35NoChange` actually tests schema 34→35 with the legacy no-etc-hosts option disabled. |
 | `main_test.TestMigrationErrorCases` | invalid YAML, invalid schema-5 client types, unknown target, lower target | mapped: malformed YAML keeps the caller’s body; the lower-target input follows Go’s actual `unknown current schema version 5` branch because `validateVersion` checks `current > target` first. |
+
+Upstream also asserts the partly mutated map left behind by a failed migration.
+The exported `Migrator.Migrate` returns the original body on error, so that
+state cannot be observed; the error cases check the exact wrapped error only.
 
 ## `internal/configmgr`
 
@@ -54,8 +58,8 @@ parity evidence.
 
 | Go test | Oracle case | Status and note |
 |---|---|---|
-| `TestParseAddrPort` | `TestConfigHelpers` / `addr_port` | partial: two valid inputs and one malformed URL; remaining upstream table cases are not fixed here. |
-| `TestIgnoreEngine_Has` | `TestConfigHelpers` / `ignore` | partial: one case-insensitive domain rule and two hosts; the full matcher table is not represented. |
+| `TestParseAddrPort` | `TestAddrPortUpstreamCases` | mapped: all eight upstream inputs with exact results and errors (port -5, bad IP, bad URL, empty). |
+| `TestIgnoreEngine_Has` | `TestIgnoreEngineUpstreamCases` | mapped: wildcard, plain and `\|.^` rules against all four upstream hosts, plus disabled engine. |
 | `TestGatewayIP` | `TestAghnetLocalOracle` / `aghnet_local.gateway` | mapped: fixed command stubs cover v4/v6 success, invalid output, command error, and nonzero exit. |
 | `TestInterfaceByIP` | — | blocked: calls `net.Interfaces` and each host interface's `Addrs`; Go has no injectable interface-enumeration seam, so output depends on the current host and is not a stable oracle fixture. |
 | `TestBroadcastFromIPNet` | `TestAghnetLocalOracle` / `aghnet_local.broadcast` | mapped: all six upstream prefixes and resulting addresses are asserted. |
@@ -65,8 +69,8 @@ parity evidence.
 | `TestNetInterface_MarshalJSON` | `TestAghnetLocalOracle` / `aghnet_local.net_interface_json` | mapped: fixed interface values assert the full encoded JSON including hardware address, flags, IPs, name, and MTU. |
 | `TestIfaceIPAddrs` | `TestAghnetLocalOracle` / `aghnet_local.iface_ip_addrs` | mapped: all ten upstream fake-interface cases cover IPv4/IPv6, errors, bad protocol, IPAddr/IPNet, mixed families, and non-IP addresses. |
 | `TestIfaceDNSIPAddrs` | `TestAghnetLocalOracle` / `aghnet_local.iface_dns_ip_addrs` | mapped: all ten fake-interface cases cover IPv4/IPv6, delayed address availability, errors, empty results, and multiple results with zero backoff. |
-| `TestNewHostsContainer` | `TestHostsLocalOracle` / `hosts_local.new_container` | mapped: fixed MapFS cases cover one file, no paths, missing path, directory, watcher Add error, nil filesystem panic, and nil watcher panic. |
-| `TestHostsContainer_refresh` | `TestHostsLocalOracle` / `hosts_local.refresh` | mapped: MapFS plus an event-channel watcher asserts initial load and three changed snapshots. |
+| `TestNewHostsContainer` | `TestHostsLocalOracle` / `hosts_local.new_container` | mapped: one file, no paths, missing path, partly missing paths, directory, watcher Add error, nil filesystem and nil watcher panics; watched paths are listed in call order. |
+| `TestHostsContainer_refresh` | `TestHostsLocalOracle` / `hosts_local.refresh`, `.order` | mapped: initial load and three changes; every record is dumped with names and addresses in storage order. |
 | `TestHostsContainer_PathsToPatterns` | `TestHostsLocalOracle` / `hosts_local.path_patterns` | partial: six path cases plus the bad-stat case exercise observable file/directory selection through `NewHostsContainer`; the exact internal glob strings are not exposed because `pathsToPatterns` is unexported and outside the allowed edit boundary. |
 | `TestGenerateHostName` | `TestAghnetLocalOracle` / `aghnet_local.hostname` | mapped: fixed IPv4, expanded IPv6, mapped IPv4, and invalid-address panic cases. |
 | `TestIPMut` | `TestAghnetLocalOracle` / `aghnet_local.ip_mut` | mapped: nil mutation preserves all three inputs and a fixed mutator zeroes cloned addresses. |
@@ -79,7 +83,7 @@ parity evidence.
 | Go test | Oracle case | Status and note |
 |---|---|---|
 | `TestParseCiphers` | `TestConfigHelpers` / `ciphers` | mapped: nil, empty, one, several, and unknown cipher cases. |
-| `TestValidateCertificates` | `TestTLSValidationOracle` / `tls_validate` | mapped: malformed certificate/key, ordinary valid-but-untrusted fixture, and generated trusted no-IP chain are covered. The ordinary fixture asserts key type RSA, subject/issuer, validity dates, certificate/key/pair validity, and `ValidChain=false` plus the unknown-authority warning. |
+| `TestValidateCertificates` | `TestTLSValidationOracle`, `TestTLSServerNameAndPairOracle` | mapped: malformed input, untrusted fixture, trusted no-IP chain, matching and mismatched server name, mismatched certificate/key pair. |
 | `TestDefaultManager_reload` | `TestBootstrapSessionsAndTLSReload` / `tls_reload` | mapped: certificate reload changes serial number. |
 | `TestDefaultManager_HasIPAddrs` | `TestBootstrapSessionsAndTLSReload` / `tls_reload` | mapped: the two reload pairs assert both initial states (no IP and IP SAN) and both update directions (no-IP→IP and IP→no-IP). |
 
@@ -88,7 +92,7 @@ parity evidence.
 | Go test | Oracle case | Status and note |
 |---|---|---|
 | `TestDB` | `TestUserDBOracle` / `user_db` | mapped: create, duplicate login, UUID/login lookup, password authentication, and sorted `All`. |
-| `TestDefaultSessionStorage` | `TestBootstrapSessionsAndTLSReload` / `sessions` | partial: Go bbolt bytes are reopened; create/find/delete and expiration are covered. No Rust cross-read/write proof exists in this Go-only worktree. |
+| `TestDefaultSessionStorage` | `TestBootstrapSessionsAndTLSReload`, `TestSessionLoadPruningOracle` | partial: create/find/delete/reopen, expiry at find, and load-time pruning of expired, unknown-user and corrupt records under a controlled clock. No Rust cross-read/write proof. |
 
 ## `internal/home`
 
@@ -105,6 +109,11 @@ parity evidence.
 
 `TestMain` functions in `internal/aghnet` and `internal/home` are test setup,
 not behavior cases. Linux test execution does not run the build-tagged
-Darwin/FreeBSD/OpenBSD test files. No Rust parity, cross-platform Go run,
-network/interface stub coverage, or `home.Config` disk-load/write test is
-claimed here.
+Darwin/FreeBSD/OpenBSD test files. No Rust parity, cross-platform Go run, or
+network/interface stub coverage is claimed here.
+
+## Home configuration load and rewrite
+
+There is no upstream unit test. `TestHomeConfigOracle` runs `home.Main` in a
+child process on loopback ports and compares the rewritten file byte for byte
+with `testdata/home_config.yaml`.

@@ -25,12 +25,13 @@ Pemetaan test Go ke oracle per test ada di [GO-TEST-MAP.md](../oracle/config/GO-
 | `login` | `body` | Teks login atau error Go. |
 | `validate` | `body`, `section` | `true` pada sukses atau error YAML/validasi persis dari Go. `doh` memvalidasi route DoH langsung, selain blok `http`. |
 | `bootstrap` | `values` | Daftar resolver bootstrap ternormalisasi lewat `aghnet.ParseBootstraps` atau error Go. |
-| `sessions` | `values` (daftar login valid), `db_file`, `session_steps` | Eksekusi `new`/`find`/`delete` pada `sessions.db` (`aghuser.DefaultSessionStorage`) dan kembalikan `db_file` base64. Kasus tetap mencakup buka ulang, hapus, dan sesi yang kedaluwarsa saat dicari. |
+| `sessions` | `values` (daftar login valid), `db_file`, `session_steps`, `now_unix`, `raw_records` | Eksekusi `new`/`find`/`delete` pada `sessions.db` (`aghuser.DefaultSessionStorage`). `now_unix` mengatur jam (bawaan 2025-01-01T12:00:00Z) sehingga pemangkasan saat muat bisa diuji. `raw_records` disisipkan ke bucket `sessions-2` sebelum dibuka. Hasil: `steps`, `db_file`, dan `records` (isi bucket urut kunci). |
 | `user_db` | — | Kasus tetap `aghuser.DefaultDB`: login ganda, lookup UUID/login, password benar/salah, dan urutan `All`. |
 | `tls_reload` | `tls_reload` (`cert1`/`key1`/`cert2`/`key2`) | Uji `aghtls.DefaultManager` memuat awal & reload berkas sertifikat saat event watcher masuk. |
-| `tls_validate` | `cert`, `key`, `root`, `server_name` | Uji sertifikat rusak, key rusak, fixture sertifikat RSA valid tetapi tidak dipercaya, dan pasangan trusted tanpa IP SAN melalui `aghtls.LoadTLSConfig`; hasil status mencakup subject/issuer, tanggal, chain, pasangan, dan warning. |
+| `tls_validate` | `cert`, `key`, `root`, `server_name` | `aghtls.LoadTLSConfig` untuk sertifikat/key rusak, fixture tak tepercaya, pasangan tepercaya tanpa IP SAN, `server_name` cocok dan tidak cocok, serta pasangan sertifikat/key yang tidak serasi. |
+| `home_config` | `body` | Jalankan `home.Main` pada proses anak, lalu kembalikan `body`: berkas konfigurasi yang ditulis ulang. `body` wajib memakai `{{WEB_PORT}}` dan `{{DNS_PORT}}`, hanya alamat 127.0.0.1, dan daftar filter kosong agar tidak ada lalu lintas keluar. Port dan direktori kerja dikembalikan sebagai `{{WEB_PORT}}`, `{{DNS_PORT}}`, `{{WORK_DIR}}`. |
 | `aghnet_local` | — | Kasus tetap untuk gateway stub, broadcast, port TCP/UDP loopback, address-in-use, serialisasi interface, fake interface IPv4/IPv6, hostname, IPMut, dan filter comment. |
-| `hosts_local` | — | Kasus tetap `fstest.MapFS` untuk konstruksi, pola file/direktori yang terlihat lewat snapshot, watcher error, serta refresh dari event lokal. |
+| `hosts_local` | — | Kasus tetap `fstest.MapFS`: konstruksi, jalur yang diawasi (urutan panggilan `Add`), watcher error, refresh, dan seluruh record dengan urutan nilai asli penyimpanan. |
 
 `section` menerima `configmgr`, `clients`, `dhcp`, `dns`, `filtering`, `filter`, `http`, `doh`, `log`, `os`, `querylog`, `statistics`, `tls`, dan `users`. `TestDirectMigrationsTo35` memakai fixture `v1..v35`: `v1/input.yml` adalah schema 0, dan `v35/input.yml` adalah schema 34. Setiap migrasi langsung ke schema 35 dibandingkan dengan hasil migrasi bertahap dari input yang sama. Perbandingan YAML mengabaikan salt bcrypt acak hanya setelah memverifikasi kedua hash terhadap password fixture `testpassword`.
 
@@ -78,7 +79,18 @@ Setiap baris memakai fixture Go asli di `internal/configmigrate/testdata/TestMig
 | 34 | Pindahkan izin DoH tanpa TLS dan tambah route DoH. |
 | 35 | Terapkan `--no-etc-hosts` lama ke setelan DNS dan sumber klien. |
 
-Bandingkan YAML hasil migrasi sebagai struktur, termasuk tipe, nilai, dan daftar. Untuk dokumen yang sudah berada di versi tujuan, pertahankan byte asli, termasuk komentar. Untuk input yang gagal, bandingkan teks error Go dan pastikan pemanggil masih memiliki body asli. Port Rust perlu membandingkan kedua arah sebelum menandai baris migrasi selesai.
+Keluaran YAML Go deterministik (kunci map terurut, indentasi dua spasi), jadi port Rust wajib membandingkan **byte** hasil migrasi dan hasil `home_config` dengan keluaran oracle. Perbandingan struktur di `TestMigrations` hanya dipakai terhadap fixture upstream yang ditulis tangan. Satu-satunya pengecualian byte adalah nilai acak di bawah. Untuk dokumen yang sudah berada di versi tujuan, pertahankan byte asli, termasuk komentar. Untuk input yang gagal, bandingkan teks error Go dan pastikan pemanggil masih memiliki body asli. Port Rust perlu membandingkan kedua arah sebelum menandai baris migrasi selesai.
+
+## Normalisasi nilai nondeterministik
+
+Terapkan hanya pada field berikut, pada keluaran Go dan Rust, lalu bandingkan sisanya byte demi byte.
+
+- Hash bcrypt hasil migrasi 4→5 (`users[].password`): verifikasi hash terhadap kata sandi masukan dan pastikan cost = 10 (`bcrypt.DefaultCost`), lalu ganti seluruh hash dengan `<bcrypt>`.
+- Token sesi (`steps[].token` dan `records[].key` untuk sesi baru): pastikan panjang 16 byte dan unik, lalu ganti dengan `<token:N>` menurut urutan pembuatan. Karena `records` terurut menurut token acak, urutkan `records` menurut `value` setelah penggantian. Token yang diberikan pemanggil tidak diganti.
+- `db_file`: tata letak halaman bbolt dan token di dalamnya tidak dibandingkan. Bandingkan `records`, dan uji silang dengan membuka `db_file` Go dari Rust serta sebaliknya.
+- Sertifikat yang dibuat test (serial, tanggal) berbeda per jalan. Kirim byte masukan yang sama ke Go dan Rust; keluarannya tidak dinormalisasi.
+
+Record bbolt yang valid dengan kunci lebih pendek dari 16 byte membuat Go panic saat memuat. Kasus itu tidak diuji oracle.
 
 ## Bukti yang belum tersedia
 

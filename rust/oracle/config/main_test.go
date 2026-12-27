@@ -25,6 +25,24 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// TestMain lets the test binary serve as the home_config child process.
+func TestMain(m *testing.M) {
+	if runHomeChild() {
+		return
+	}
+
+	os.Exit(m.Run())
+}
+
+// requireDefaultCost asserts that hash uses the cost Go migrations write.
+func requireDefaultCost(t *testing.T, hash string) {
+	t.Helper()
+
+	cost, err := bcrypt.Cost([]byte(hash))
+	require.NoError(t, err)
+	require.Equal(t, bcrypt.DefaultCost, cost)
+}
+
 func ask[T any](t *testing.T, req request) (res answer[T]) {
 	t.Helper()
 
@@ -69,6 +87,7 @@ func TestMigrations(t *testing.T) {
 				require.NoError(t, yaml.Unmarshal(want, &wantTree))
 				gotUser := gotTree["users"].([]any)[0].(map[string]any)
 				wantUser := wantTree["users"].([]any)[0].(map[string]any)
+				requireDefaultCost(t, gotUser["password"].(string))
 				require.NoError(t, bcrypt.CompareHashAndPassword(
 					[]byte(gotUser["password"].(string)),
 					[]byte(wantUser["password"].(string)),
@@ -512,6 +531,7 @@ func assertMigrationBodiesEqual(t *testing.T, direct, stepped []byte, generatedP
 			password, ok := user["password"].(string)
 			require.True(t, ok)
 			require.NoError(t, bcrypt.CompareHashAndPassword([]byte(password), []byte("testpassword")))
+			requireDefaultCost(t, password)
 			user["password"] = "<valid bcrypt hash for fixture password>"
 		}
 	}
@@ -683,7 +703,7 @@ func TestHostsLocalOracle(t *testing.T) {
 	oneFile := newContainer["one_file"].(map[string]any)
 	require.Empty(t, oneFile["error"])
 	require.Equal(t, true, oneFile["has_update"])
-	require.Equal(t, float64(1), oneFile["watch_count"])
+	require.Equal(t, []any{"/dir/file1"}, oneFile["watched"])
 	require.Equal(t, []any{"127.0.0.1"}, oneFile["snapshot"].(map[string]any)["by_name"].(map[string]any)["localhost"])
 
 	for _, name := range []string{"no_files", "non_existent_file"} {
@@ -691,8 +711,30 @@ func TestHostsLocalOracle(t *testing.T) {
 		require.Contains(t, errText, "no valid paths to hosts files provided")
 	}
 	require.Contains(t, newContainer["err_watcher"].(map[string]any)["error"], "adding path: error")
+	require.Equal(t, []any{"/dir/file1"}, newContainer["err_watcher"].(map[string]any)["watched"])
+	require.Equal(t, []any{"/dir"}, newContainer["whole_dir"].(map[string]any)["watched"])
+	require.Equal(t, []any{"/dir/file2", "/dir/file1"}, newContainer["partly_missing"].(map[string]any)["watched"])
+	require.Equal(t, []any{}, newContainer["no_files"].(map[string]any)["watched"])
 	require.Equal(t, true, newContainer["nil_fs_panics"])
 	require.Equal(t, true, newContainer["nil_watcher_panics"])
+
+	order := got["order"].(map[string]any)
+	require.Empty(t, order["error"])
+	require.Equal(t, []any{"/dir/b", "/dir/a", "/dir"}, order["watched"])
+	require.Equal(t, map[string]any{
+		"by_addr": map[string]any{
+			"192.0.2.1":   []any{"zulu.test", "ALPHA.test"},
+			"192.0.2.5":   []any{"zulu.test"},
+			"192.0.2.9":   []any{"bravo.test", "Zulu.test", "alpha.test", "mike.test"},
+			"2001:db8::2": []any{"zulu.test"},
+		},
+		"by_name": map[string]any{
+			"alpha.test": []any{"192.0.2.9", "192.0.2.1"},
+			"bravo.test": []any{"192.0.2.9"},
+			"mike.test":  []any{"192.0.2.9"},
+			"zulu.test":  []any{"192.0.2.5", "192.0.2.9", "2001:db8::2", "192.0.2.1"},
+		},
+	}, order["snapshot"])
 
 	pathPatterns := got["path_patterns"].(map[string]any)
 	require.Contains(t, pathPatterns["no_paths"].(map[string]any)["error"], "no valid paths to hosts files provided")
@@ -725,7 +767,7 @@ func TestHostsLocalOracle(t *testing.T) {
 	second := refresh[1].(map[string]any)
 	require.Equal(t, []any{"1.2.3.4"}, second["by_name"].(map[string]any)["alias"])
 	third := refresh[2].(map[string]any)
-	require.Equal(t, []any{"1.2.3.4", "127.0.0.1"}, third["by_name"].(map[string]any)["alias"])
+	require.Equal(t, []any{"127.0.0.1", "1.2.3.4"}, third["by_name"].(map[string]any)["alias"])
 	fourth := refresh[3].(map[string]any)
 	require.Equal(t, []any{"127.0.0.1"}, fourth["by_name"].(map[string]any)["hostname"])
 }

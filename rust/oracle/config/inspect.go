@@ -100,6 +100,8 @@ func inspectValue(req request) (v any, err error) {
 		}
 
 		return runTLSValidation(*req.TLSValidate)
+	case "home_config":
+		return runHomeConfig(req.Body)
 	case "user_db":
 		return runUserDB()
 	case "aghnet_local":

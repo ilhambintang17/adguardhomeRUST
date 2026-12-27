@@ -30,6 +30,8 @@ type request struct {
 	SessionSteps     []sessionStep  `json:"session_steps,omitempty"`
 	TLSReload        *tlsReloadIn   `json:"tls_reload,omitempty"`
 	TLSValidate      *tlsValidateIn `json:"tls_validate,omitempty"`
+	Now              int64          `json:"now_unix,omitempty"`
+	RawRecords       []dbRecord     `json:"raw_records,omitempty"`
 }
 
 type result struct {
@@ -124,6 +126,10 @@ func run(ctx context.Context, in io.Reader, out io.Writer) (err error) {
 }
 
 func main() {
+	if runHomeChild() {
+		return
+	}
+
 	if err := run(context.Background(), os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "config oracle:", err)
 		os.Exit(1)
