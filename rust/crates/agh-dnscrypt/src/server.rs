@@ -5,13 +5,13 @@ use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
 use agh_dnsmsg::{Msg, RCODE_SERVER_FAILURE, RData, Record, TYPE_TXT};
 use tokio::{
     net::{TcpListener, TcpStream, UdpSocket},
-    sync::oneshot,
+    sync::{oneshot, watch},
     task::{JoinHandle, JoinSet},
     time::timeout,
 };
 use x25519_dalek::{PublicKey, StaticSecret};
 
-use crate::{Certificate, Error, Transport, framing, packet};
+use crate::{Certificate, Error, Transport, framing, packet, udp};
 
 type Handler<F> = Arc<F>;
 
@@ -56,6 +56,9 @@ impl Resolver {
     }
 
     /// Binds a local UDP or TCP socket and starts serving DNSCrypt requests.
+    ///
+    /// The handler returns the response, `None` to send nothing (the TCP
+    /// connection stays open), or an error to answer SERVFAIL.
     pub async fn start<F, Fut>(
         self,
         address: SocketAddr,
@@ -64,7 +67,7 @@ impl Resolver {
     ) -> Result<RunningServer, Error>
     where
         F: Fn(Msg, SocketAddr) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<Msg, Error>> + Send + 'static,
+        Fut: Future<Output = Result<Option<Msg>, Error>> + Send + 'static,
     {
         let inner = Arc::new(self);
         let handler = Arc::new(handler);
@@ -77,6 +80,10 @@ impl Resolver {
                 let local_addr = socket
                     .local_addr()
                     .map_err(|e| Error::msg(format!("getting udp address: {e}")))?;
+                if local_addr.ip().is_unspecified() {
+                    udp::keep_destination(&socket, local_addr)
+                        .map_err(|e| Error::msg(format!("configuring udp socket: {e}")))?;
+                }
                 let task = tokio::spawn(serve_udp(Arc::new(socket), inner, handler, stopped));
                 (local_addr, task)
             }
@@ -99,7 +106,7 @@ impl Resolver {
     }
 }
 
-/// A running resolver. Dropping it stops the listener task.
+/// A running resolver. Dropping it stops the listener and aborts its handlers.
 pub struct RunningServer {
     local_addr: SocketAddr,
     stop: Option<oneshot::Sender<()>>,
@@ -112,7 +119,11 @@ impl RunningServer {
         self.local_addr
     }
 
-    /// Stops the listener and waits for its task to finish.
+    /// Stops reading, then waits for the handlers that are already running.
+    /// Their TCP replies are still sent; the UDP socket is closed at once, so
+    /// their UDP replies are lost, as in Go. Dropping the returned future
+    /// leaves the handlers to finish on their own, so a deadline can be set
+    /// with a timeout.
     pub async fn shutdown(mut self) -> Result<(), Error> {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
@@ -143,30 +154,37 @@ async fn serve_udp<F, Fut>(
     mut stopped: oneshot::Receiver<()>,
 ) where
     F: Fn(Msg, SocketAddr) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = Result<Msg, Error>> + Send + 'static,
+    Fut: Future<Output = Result<Option<Msg>, Error>> + Send + 'static,
 {
+    let Ok(bound) = socket.local_addr() else {
+        return;
+    };
+    let wildcard = bound.ip().is_unspecified();
     let mut workers = JoinSet::new();
     let mut buffer = vec![0; 1252];
     loop {
         tokio::select! {
             _ = &mut stopped => break,
             Some(_) = workers.join_next(), if !workers.is_empty() => {},
-            received = socket.recv_from(&mut buffer) => {
-                let Ok((size, peer)) = received else { break };
+            received = udp::receive(&socket, &mut buffer, wildcard) => {
+                let Ok((size, peer, source)) = received else { break };
                 if size < 17 { continue; }
                 let packet = buffer[..size].to_vec();
-                let socket = socket.clone();
+                // Workers must not keep the socket open after a shutdown.
+                let socket = Arc::downgrade(&socket);
                 let resolver = resolver.clone();
                 let handler = handler.clone();
                 workers.spawn(async move {
-                    if let Ok(Some(response)) = process_packet(&resolver, &*handler, packet, peer, Transport::Udp).await {
-                        let _ = socket.send_to(&response, peer).await;
+                    if let Ok(Some(response)) = process_packet(&resolver, &*handler, packet, peer, Transport::Udp).await
+                        && let Some(socket) = socket.upgrade()
+                    {
+                        let _ = udp::send(&socket, &response, peer, source).await;
                     }
                 });
             }
         }
     }
-    workers.abort_all();
+    drop(socket);
     while workers.join_next().await.is_some() {}
 }
 
@@ -177,9 +195,10 @@ async fn serve_tcp<F, Fut>(
     mut stopped: oneshot::Receiver<()>,
 ) where
     F: Fn(Msg, SocketAddr) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = Result<Msg, Error>> + Send + 'static,
+    Fut: Future<Output = Result<Option<Msg>, Error>> + Send + 'static,
 {
     let mut workers = JoinSet::new();
+    let (stop, stopping) = watch::channel(false);
     loop {
         tokio::select! {
             _ = &mut stopped => break,
@@ -188,11 +207,13 @@ async fn serve_tcp<F, Fut>(
                 let Ok((stream, peer)) = accepted else { break };
                 let resolver = resolver.clone();
                 let handler = handler.clone();
-                workers.spawn(async move { serve_tcp_connection(stream, peer, resolver, handler).await; });
+                let stopping = stopping.clone();
+                workers.spawn(serve_tcp_connection(stream, peer, resolver, handler, stopping));
             }
         }
     }
-    workers.abort_all();
+    drop(listener);
+    stop.send_replace(true);
     while workers.join_next().await.is_some() {}
 }
 
@@ -201,15 +222,20 @@ async fn serve_tcp_connection<F, Fut>(
     peer: SocketAddr,
     resolver: Arc<Resolver>,
     handler: Handler<F>,
+    mut stopping: watch::Receiver<bool>,
 ) where
     F: Fn(Msg, SocketAddr) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = Result<Msg, Error>> + Send + 'static,
+    Fut: Future<Output = Result<Option<Msg>, Error>> + Send + 'static,
 {
     let mut read_timeout = DEFAULT_READ_TIMEOUT;
     loop {
-        let request = match timeout(read_timeout, framing::read_tcp_frame(&mut stream)).await {
-            Ok(Ok(packet)) => packet,
-            Ok(Err(_)) | Err(_) => return,
+        let request = tokio::select! {
+            biased;
+            _ = stopping.wait_for(|stopping| *stopping) => return,
+            request = timeout(read_timeout, framing::read_tcp_frame(&mut stream)) => match request {
+                Ok(Ok(packet)) => packet,
+                Ok(Err(_)) | Err(_) => return,
+            },
         };
         if request.len() < 17 {
             return;
@@ -219,6 +245,7 @@ async fn serve_tcp_connection<F, Fut>(
                 if framing::write_tcp_frame(&mut stream, &response)
                     .await
                     .is_ok() => {}
+            Ok(None) => {}
             _ => return,
         }
         read_timeout = DEFAULT_TCP_IDLE_TIMEOUT;
@@ -234,10 +261,12 @@ async fn process_packet<F, Fut>(
 ) -> Result<Option<Vec<u8>>, Error>
 where
     F: Fn(Msg, SocketAddr) -> Fut,
-    Fut: Future<Output = Result<Msg, Error>>,
+    Fut: Future<Output = Result<Option<Msg>, Error>>,
 {
     if packet_bytes.len() < 8 || packet_bytes[..8] != resolver.certificate.client_magic {
-        return Ok(plain_handshake(resolver, &packet_bytes));
+        return plain_handshake(resolver, &packet_bytes)
+            .map(Some)
+            .ok_or_else(invalid_query);
     }
     let (query_packet, context) = packet::decrypt_query(
         resolver.certificate.construction,
@@ -248,10 +277,11 @@ where
     let query = Msg::unpack(&query_packet)
         .map_err(|e| Error::msg(format!("unpacking dns message: {e}")))?;
     if query.response || query.question.len() != 1 {
-        return Ok(None);
+        return Err(invalid_query());
     }
     let response = match handler(query.clone(), peer).await {
-        Ok(response) => response,
+        Ok(Some(response)) => response,
+        Ok(None) => return Ok(None),
         Err(_) => {
             let mut response = Msg::default();
             response.set_rcode(&query, RCODE_SERVER_FAILURE);
@@ -265,17 +295,21 @@ where
     packet::encrypt_response(resolver.certificate.construction, context, &response).map(Some)
 }
 
+fn invalid_query() -> Error {
+    Error::msg("dnscrypt query is invalid and cannot be decrypted")
+}
+
 fn plain_handshake(resolver: &Resolver, packet_bytes: &[u8]) -> Option<Vec<u8>> {
     let query = Msg::unpack(packet_bytes).ok()?;
     if query.response || query.question.len() != 1 {
         return None;
     }
     let question = &query.question[0];
-    let provider = resolver.provider.trim_end_matches('.');
-    let qname = std::str::from_utf8(&question.name)
-        .ok()?
-        .trim_end_matches('.');
-    if question.qtype != TYPE_TXT || !qname.eq_ignore_ascii_case(provider) {
+    // Go lowercases the queried name but not the configured provider name.
+    let provider = resolver.provider.as_bytes();
+    let provider = provider.strip_suffix(b".").unwrap_or(provider);
+    let name = question.name.to_ascii_lowercase();
+    if question.qtype != TYPE_TXT || name.strip_suffix(b".") != Some(provider) {
         return None;
     }
     let mut response = Msg::default();
@@ -468,7 +502,7 @@ mod tests {
                 |query, _| async move {
                     let mut response = Msg::default();
                     response.set_reply(&query);
-                    Ok(response)
+                    Ok(Some(response))
                 },
             )
             .await
@@ -577,5 +611,163 @@ mod tests {
         assert!(result.is_err() || result.unwrap() == 0);
         assert!(started.elapsed() >= Duration::from_secs(7));
         server.shutdown().await.unwrap();
+    }
+
+    fn answer(response: Msg) -> Option<Msg> {
+        Some(response)
+    }
+
+    const SLOW: Duration = Duration::from_millis(500);
+
+    async fn slow_server(
+        transport: Transport,
+        address: &str,
+    ) -> (RunningServer, Arc<std::sync::atomic::AtomicBool>) {
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let secret = [0x31; 32];
+        let certificate = test_certificate(secret, crate::Construction::XSalsa20Poly1305);
+        let flag = done.clone();
+        let server = Resolver::new("2.dnscrypt-cert.example.test", certificate, secret)
+            .unwrap()
+            .start(address.parse().unwrap(), transport, move |query, _| {
+                let flag = flag.clone();
+                async move {
+                    tokio::time::sleep(SLOW).await;
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let mut response = Msg::default();
+                    response.set_reply(&query);
+                    Ok(answer(response))
+                }
+            })
+            .await
+            .unwrap();
+        (server, done)
+    }
+
+    fn encrypted_query() -> Vec<u8> {
+        let resolver_public = PublicKey::from(&StaticSecret::from([0x31; 32])).to_bytes();
+        let client_secret = [0x23; 32];
+        let client_public = PublicKey::from(&StaticSecret::from(client_secret)).to_bytes();
+        let mut query = Msg::default();
+        query.set_question(b"slow.example.test.".to_vec(), agh_dnsmsg::TYPE_A);
+        crate::packet::encrypt_query(
+            crate::Construction::XSalsa20Poly1305,
+            b"test-onl",
+            &client_secret,
+            &client_public,
+            &resolver_public,
+            &query.pack().unwrap(),
+        )
+        .unwrap()
+        .0
+    }
+
+    #[tokio::test]
+    async fn shutdown_lets_an_in_flight_tcp_handler_reply() {
+        let (server, _) = slow_server(Transport::Tcp, "127.0.0.1:0").await;
+        let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
+        framing::write_tcp_frame(&mut stream, &encrypted_query())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let (shutdown, reply) = tokio::join!(
+            timeout(Duration::from_secs(3), server.shutdown()),
+            framing::read_tcp_frame(&mut stream)
+        );
+        shutdown.unwrap().unwrap();
+        assert!(!reply.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn shutdown_closes_idle_tcp_connections_at_once() {
+        let (server, _) = slow_server(Transport::Tcp, "127.0.0.1:0").await;
+        let _idle = TcpStream::connect(server.local_addr()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        timeout(Duration::from_millis(500), server.shutdown())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn shutdown_waits_for_udp_handlers_and_frees_the_port() {
+        let (server, done) = slow_server(Transport::Udp, "127.0.0.1:0").await;
+        let address = server.local_addr();
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        socket.send_to(&encrypted_query(), address).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let shutdown = tokio::spawn(server.shutdown());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Go closes the socket first and then waits for the handlers.
+        UdpSocket::bind(address).await.unwrap();
+        assert!(!done.load(std::sync::atomic::Ordering::SeqCst));
+        shutdown.await.unwrap().unwrap();
+        assert!(done.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn handler_without_a_response_sends_nothing_and_keeps_the_connection() {
+        let secret = [0x31; 32];
+        let certificate = test_certificate(secret, crate::Construction::XSalsa20Poly1305);
+        let server = Resolver::new("2.dnscrypt-cert.example.test", certificate, secret)
+            .unwrap()
+            .start(
+                "127.0.0.1:0".parse().unwrap(),
+                Transport::Tcp,
+                |_, _| async { Ok(None) },
+            )
+            .await
+            .unwrap();
+        let mut stream = TcpStream::connect(server.local_addr()).await.unwrap();
+        framing::write_tcp_frame(&mut stream, &encrypted_query())
+            .await
+            .unwrap();
+        // The next reply on the connection is the certificate one.
+        let mut query = Msg::default();
+        query.set_question(b"2.dnscrypt-cert.example.test.".to_vec(), TYPE_TXT);
+        query.id = 0x1234;
+        framing::write_tcp_frame(&mut stream, &query.pack().unwrap())
+            .await
+            .unwrap();
+        let response = framing::read_tcp_frame(&mut stream).await.unwrap();
+        assert_eq!(Msg::unpack(&response).unwrap().id, 0x1234);
+        server.shutdown().await.unwrap();
+    }
+
+    async fn udp_source(bind: &str) {
+        let (server, _) = slow_server(Transport::Udp, bind).await;
+        let target = SocketAddr::from(([127, 0, 0, 2], server.local_addr().port()));
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut query = Msg::default();
+        query.set_question(b"2.dnscrypt-cert.example.test.".to_vec(), TYPE_TXT);
+        for packet in [query.pack().unwrap(), encrypted_query()] {
+            socket.send_to(&packet, target).await.unwrap();
+            let mut buffer = [0; 1536];
+            let (_, source) = timeout(Duration::from_secs(2), socket.recv_from(&mut buffer))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(source, target, "bound to {bind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn wildcard_udp_replies_from_the_queried_address() {
+        udp_source("0.0.0.0:0").await;
+        udp_source("[::]:0").await;
+    }
+
+    #[test]
+    fn provider_name_is_not_lowercased_as_in_go() {
+        let secret = [0x31; 32];
+        let resolver = Resolver::new(
+            "2.DNSCrypt-cert.example.test",
+            test_certificate(secret, crate::Construction::XSalsa20Poly1305),
+            secret,
+        )
+        .unwrap();
+        let mut query = Msg::default();
+        query.set_question(b"2.DNSCrypt-cert.example.test.".to_vec(), TYPE_TXT);
+        assert!(plain_handshake(&resolver, &query.pack().unwrap()).is_none());
     }
 }

@@ -37,6 +37,7 @@ dependencies = [
  "crypto_secretbox",
  "ed25519-dalek",
  "getrandom 0.4.4",
+ "nix",
  "salsa20",
  "serde_json",
  "tokio",

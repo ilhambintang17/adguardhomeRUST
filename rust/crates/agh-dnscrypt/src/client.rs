@@ -11,6 +11,8 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::{Certificate, Error, Stamp, StampProtocol, Transport, framing, packet};
 
+const MIN_UDP_SIZE: usize = 512;
+
 /// An established DNSCrypt client session.
 #[derive(Clone, Debug)]
 pub struct Client {
@@ -25,6 +27,9 @@ pub struct Client {
 
 impl Client {
     /// Fetches and verifies the resolver certificate from a DNSCrypt stamp.
+    ///
+    /// `udp_size` limits encrypted UDP queries and responses; 0 means 512, as
+    /// does Go's DNSCrypt upstream.
     pub async fn connect(
         stamp: &Stamp,
         transport: Transport,
@@ -68,13 +73,15 @@ impl Client {
 
         let mut query = Msg::default();
         query.set_question(provider_name.as_bytes().to_vec(), TYPE_TXT);
+        let mut id = [0; 2];
+        getrandom::fill(&mut id).map_err(|e| Error::msg(format!("generating query id: {e}")))?;
+        query.id = u16::from_ne_bytes(id);
+        query.recursion_desired = true;
         let query = query
             .pack()
             .map_err(|e| Error::msg(format!("packing dns query: {e}")))?;
         let (resolver_address, response) =
             exchange_plain_any(resolver_addresses, transport, &query, 1252).await?;
-        let response = Msg::unpack(&response)
-            .map_err(|e| Error::msg(format!("unpacking certificate response: {e}")))?;
         if response.rcode != 0 {
             return Err(Error::msg("failed to fetch dnscrypt certificate"));
         }
@@ -102,7 +109,11 @@ impl Client {
             shared_key,
             resolver_address,
             transport,
-            udp_size: udp_size.clamp(512, u16::MAX as usize),
+            udp_size: if udp_size == 0 {
+                MIN_UDP_SIZE
+            } else {
+                udp_size.min(u16::MAX as usize)
+            },
             request_timeout,
         })
     }
@@ -124,6 +135,15 @@ impl Client {
             &self.shared_key,
             &dns_packet,
         )?;
+        let max_query_size = match self.transport {
+            Transport::Udp => self.udp_size,
+            Transport::Tcp => u16::MAX as usize,
+        };
+        if encrypted.len() > max_query_size {
+            return Err(Error::msg(
+                "exchanging: encrypting: dnscrypt query is too large",
+            ));
+        }
         let response = timeout(
             self.request_timeout,
             exchange_encrypted(
@@ -243,30 +263,44 @@ async fn connect_plain(
     }
 }
 
+/// Sends the certificate query and returns the response carrying its ID. As
+/// `miekg/dns`, UDP skips other IDs and TCP fails on them.
 async fn exchange_plain(
     connection: PlainConnection,
     query: &[u8],
     udp_size: usize,
-) -> Result<Vec<u8>, Error> {
+) -> Result<Msg, Error> {
     match connection {
         PlainConnection::Udp(socket) => {
             socket
                 .send(query)
                 .await
                 .map_err(|e| Error::msg(format!("sending dns query: {e}")))?;
-            let mut response = vec![0; udp_size.clamp(512, u16::MAX as usize)];
-            let size = socket
-                .recv(&mut response)
-                .await
-                .map_err(|e| Error::msg(format!("reading dns response: {e}")))?;
-            response.truncate(size);
-            Ok(response)
+            let mut response = vec![0; udp_size];
+            loop {
+                let size = socket
+                    .recv(&mut response)
+                    .await
+                    .map_err(|e| Error::msg(format!("reading dns response: {e}")))?;
+                let message = unpack_response(&response[..size])?;
+                if message.id.to_be_bytes() == query[..2] {
+                    return Ok(message);
+                }
+            }
         }
         PlainConnection::Tcp(mut stream) => {
             framing::write_tcp_frame(&mut stream, query).await?;
-            framing::read_tcp_frame(&mut stream).await
+            let message = unpack_response(&framing::read_tcp_frame(&mut stream).await?)?;
+            if message.id.to_be_bytes() != query[..2] {
+                return Err(Error::msg("dns: id mismatch"));
+            }
+            Ok(message)
         }
     }
+}
+
+fn unpack_response(packet: &[u8]) -> Result<Msg, Error> {
+    Msg::unpack(packet).map_err(|e| Error::msg(format!("unpacking certificate response: {e}")))
 }
 
 async fn exchange_plain_any(
@@ -274,7 +308,7 @@ async fn exchange_plain_any(
     transport: Transport,
     query: &[u8],
     udp_size: usize,
-) -> Result<(SocketAddr, Vec<u8>), Error> {
+) -> Result<(SocketAddr, Msg), Error> {
     let mut last_error = None;
     for address in addresses {
         match connect_plain(address, transport).await {
@@ -312,7 +346,7 @@ async fn exchange_encrypted(
                 .send(query)
                 .await
                 .map_err(|e| Error::msg(format!("writing query: {e}")))?;
-            let mut response = vec![0; udp_size.clamp(512, u16::MAX as usize)];
+            let mut response = vec![0; udp_size];
             let size = socket
                 .recv(&mut response)
                 .await
@@ -485,7 +519,7 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(selected, address);
-        assert!(Msg::unpack(&response).unwrap().response);
+        assert!(response.response);
         server.await.unwrap();
     }
 
@@ -569,5 +603,107 @@ mod tests {
         );
         assert!(started.elapsed() < Duration::from_millis(500));
         server.abort();
+    }
+
+    const SEED: [u8; 32] = [0x23; 32];
+    const RESOLVER_SECRET: [u8; 32] = [0x31; 32];
+
+    /// A UDP resolver that answers the certificate query, first with a reply
+    /// carrying a foreign ID when `spoof` is set.
+    async fn cert_server(spoof: bool, only_spoof: bool) -> Stamp {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let mut certificate = Certificate {
+            construction: Construction::XSalsa20Poly1305,
+            signature: [0; 64],
+            resolver_public: PublicKey::from(&StaticSecret::from(RESOLVER_SECRET)).to_bytes(),
+            client_magic: *b"test-onl",
+            serial: 1,
+            not_before: 1,
+            not_after: u32::MAX,
+        };
+        let public_key = certificate.sign(&SEED);
+        tokio::spawn(async move {
+            let mut buffer = [0; 1536];
+            loop {
+                let (size, peer) = socket.recv_from(&mut buffer).await.unwrap();
+                let Ok(query) = Msg::unpack(&buffer[..size]) else {
+                    continue;
+                };
+                assert!(query.recursion_desired);
+                let mut response = Msg::default();
+                response.set_reply(&query);
+                response.answer.push(Record::new(
+                    query.question[0].name.clone(),
+                    TYPE_TXT,
+                    60,
+                    RData::Txt(vec![pack_txt_string(&certificate.encode())]),
+                ));
+                if spoof {
+                    let mut foreign = response.clone();
+                    foreign.id = query.id.wrapping_add(1);
+                    foreign.rcode = 2;
+                    socket
+                        .send_to(&foreign.pack().unwrap(), peer)
+                        .await
+                        .unwrap();
+                }
+                if !only_spoof {
+                    socket
+                        .send_to(&response.pack().unwrap(), peer)
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+        Stamp {
+            protocol: StampProtocol::DnsCrypt,
+            properties: 0,
+            address: address.to_string().into_bytes(),
+            provider: b"2.dnscrypt-cert.example.test".to_vec(),
+            public_key: public_key.to_vec(),
+            hashes: vec![],
+            path: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn certificate_reply_with_a_foreign_id_is_ignored() {
+        let stamp = cert_server(true, false).await;
+        Client::connect(&stamp, Transport::Udp, 0, Duration::from_secs(1))
+            .await
+            .unwrap();
+        let stamp = cert_server(true, true).await;
+        let error = Client::connect(&stamp, Transport::Udp, 0, Duration::from_millis(200))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "connecting to dnscrypt resolver: timed out"
+        );
+    }
+
+    #[tokio::test]
+    async fn query_over_the_udp_size_is_too_large() {
+        let stamp = cert_server(false, false).await;
+        let mut query = Msg::default();
+        query.set_question(b"large.example.test.".to_vec(), agh_dnsmsg::TYPE_A);
+        // The smallest encrypted query is above 300 bytes; Go uses the
+        // configured size as is, and 512 only when it is zero.
+        for udp_size in [300, 0] {
+            let client =
+                Client::connect(&stamp, Transport::Udp, udp_size, Duration::from_millis(200))
+                    .await
+                    .unwrap();
+            if udp_size == 0 {
+                query.question[0].name = [b"abcdefgh.".repeat(27), b"test.".to_vec()].concat();
+                query.question = vec![query.question[0].clone(); 2];
+            }
+            assert_eq!(
+                client.exchange(&query).await.unwrap_err().to_string(),
+                "exchanging: encrypting: dnscrypt query is too large",
+                "udp_size {udp_size}"
+            );
+        }
     }
 }

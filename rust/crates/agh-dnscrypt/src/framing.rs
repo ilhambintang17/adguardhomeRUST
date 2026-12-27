@@ -59,12 +59,12 @@ pub(crate) async fn write_tcp_frame<W: AsyncWrite + Unpin>(
 ) -> Result<(), Error> {
     let size =
         u16::try_from(packet.len()).map_err(|_| Error::msg("dnscrypt query is too large"))?;
+    // One write, so the length does not travel in a segment of its own.
+    let mut frame = Vec::with_capacity(2 + packet.len());
+    frame.extend_from_slice(&size.to_be_bytes());
+    frame.extend_from_slice(packet);
     writer
-        .write_u16(size)
-        .await
-        .map_err(|e| Error::msg(format!("writing to connection: {e}")))?;
-    writer
-        .write_all(packet)
+        .write_all(&frame)
         .await
         .map_err(|e| Error::msg(format!("writing to connection: {e}")))
 }
@@ -91,5 +91,45 @@ mod tests {
         for packet in [&[][..], &[0; 17][..], &[0x80; 17][..], &[0x80, 0][..]] {
             assert_eq!(unpad(packet).unwrap_err().to_string(), "invalid padding");
         }
+    }
+
+    #[derive(Default)]
+    struct CountingWriter {
+        writes: usize,
+        data: Vec<u8>,
+    }
+
+    impl AsyncWrite for CountingWriter {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            buffer: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            self.writes += 1;
+            self.data.extend_from_slice(buffer);
+            std::task::Poll::Ready(Ok(buffer.len()))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            self.poll_flush(cx)
+        }
+    }
+
+    #[tokio::test]
+    async fn frame_is_written_at_once() {
+        let mut writer = CountingWriter::default();
+        write_tcp_frame(&mut writer, b"abc").await.unwrap();
+        assert_eq!(writer.data, b"\x00\x03abc");
+        assert_eq!(writer.writes, 1);
     }
 }
