@@ -35,7 +35,7 @@ memchr = "=2.8.4"
 nix = "=0.32.0"
 notify = "=9.0.1"
 parking_lot = "=0.13.0"
-quinn = "=0.11.12"
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 regex = "=1.13.2"
 rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 saphyr = "=0.4.1"
