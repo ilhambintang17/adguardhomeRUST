@@ -1,13 +1,19 @@
 //! DNS proxy core and Linux UDP, TCP, DoT, and DoH listeners.
 
 mod cache;
+mod constructor;
 mod ecs;
 mod fastest;
 mod https;
+mod https3;
 mod ratelimit;
 mod route;
 mod server;
+mod stats;
 mod upstream;
+mod upstream_config;
+mod upstream_quic;
+mod upstream_tls;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -19,20 +25,31 @@ use std::time::{Duration, Instant};
 use agh_base::netip::{Addr, Prefix};
 use agh_base::netutil::{extract_reversed_addr, ip_from_reversed_addr, is_locally_served};
 use agh_dnsmsg::{
-    CLASS_INET, MAX_MSG_SIZE, MIN_MSG_SIZE, Msg, RCODE_FORMAT_ERROR, RCODE_NAME_ERROR,
-    RCODE_NOT_IMPLEMENTED, RCODE_SERVER_FAILURE, RCODE_SUCCESS, RData, TYPE_A, TYPE_AAAA, TYPE_ANY,
-    TYPE_DS, TYPE_NS, TYPE_PTR, TYPE_SOA,
+    CLASS_INET, MAX_MSG_SIZE, MIN_MSG_SIZE, Msg, RCODE_NAME_ERROR, RCODE_SUCCESS, RData, TYPE_A,
+    TYPE_AAAA, TYPE_ANY, TYPE_DS, TYPE_NS, TYPE_PTR, TYPE_SOA,
 };
+use http::{HeaderMap, HeaderValue};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
 use cache::{Cache, ClientFlags};
+use constructor::DefaultMessages;
+use stats::{Measured, Wrapped};
 
 pub use cache::OptimisticCache;
+pub use constructor::MessageConstructor;
 pub use ratelimit::RateLimitConfig;
 pub use route::Routes;
 pub use server::{ListenerConfig, Listeners};
-pub use upstream::{Error, Exchange, PlainUpstream, Upstream};
+pub use stats::{QueryStatistics, UpstreamStatistics};
+pub use upstream::{DnsCryptUpstream, Error, Exchange, PlainUpstream, Upstream};
+pub use upstream_config::{
+    BootstrapFuture, BootstrapResolver, DohRaceUpstream, dot_upstream_with_owned_bootstrap,
+    upstream_from_address, upstream_from_address_with_bootstrap, upstream_from_stamp,
+    upstream_from_stamp_with_bootstrap,
+};
+pub use upstream_quic::{Doh3Upstream, DoqUpstream};
+pub use upstream_tls::{DohUpstream, DohVersion, DotUpstream};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum UpstreamMode {
@@ -67,12 +84,26 @@ pub enum Protocol {
     Dnscrypt,
 }
 
+/// What the listener knows about an encrypted connection, from which the
+/// application reads the ClientID.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConnectionInfo {
+    /// The server name of the TLS or QUIC handshake, empty if the client sent
+    /// none. `None` without TLS.
+    pub tls_server_name: Option<String>,
+    /// The authority or `Host` header of a DoH request.
+    pub http_host: String,
+    /// The path of a DoH request, still percent-encoded.
+    pub http_path: String,
+}
+
 /// DNS payload and addresses shared by plain and encrypted listeners.
 pub struct Request {
     pub message: Msg,
     pub protocol: Protocol,
     pub peer: SocketAddr,
     pub local: SocketAddr,
+    pub connection: ConnectionInfo,
     /// Client-specific routes and cache for this request, when configured.
     pub custom_upstream: Option<Arc<CustomUpstreamConfig>>,
 }
@@ -114,6 +145,8 @@ pub struct Resolution {
     pub message: Msg,
     pub upstream: Option<Arc<dyn Upstream>>,
     pub cached: bool,
+    /// For a cached answer, one entry with the upstream that gave it.
+    pub statistics: QueryStatistics,
 }
 
 pub type Handling<'a> = Pin<Box<dyn Future<Output = Option<Msg>> + Send + 'a>>;
@@ -146,6 +179,12 @@ pub struct Config {
     pub fastest_probe_timeout: Duration,
     pub fastest_probe_ports: Option<[u16; 2]>,
     pub handler: Option<Arc<dyn Handler>>,
+    /// Builds the answers of the proxy itself; `None` uses dnsproxy's.
+    pub messages: Option<Arc<dyn MessageConstructor>>,
+    /// Networks of HTTP proxies whose real-address headers are believed.
+    pub trusted_proxies: Vec<Prefix>,
+    /// The `Server` header of DoH answers, if not empty.
+    pub http_server_header: String,
 }
 
 type PendingResult = watch::Sender<Option<Resolution>>;
@@ -207,6 +246,29 @@ impl Proxy {
         }
     }
 
+    pub(crate) fn messages(&self) -> &dyn MessageConstructor {
+        self.config.messages.as_deref().unwrap_or(&DefaultMessages)
+    }
+
+    /// The client address of a DoH request from `remote`: the one the headers
+    /// name, with port 0, if `remote` is a trusted proxy.
+    pub fn doh_client_address(&self, headers: &HeaderMap, remote: SocketAddr) -> SocketAddr {
+        let Some(real) = real_ip(headers) else {
+            return remote;
+        };
+        let proxy = Addr::from(remote.ip()).unmap();
+        if self
+            .config
+            .trusted_proxies
+            .iter()
+            .any(|net| net.contains(proxy.clone()))
+        {
+            SocketAddr::new(real, 0)
+        } else {
+            remote
+        }
+    }
+
     /// Applies proxy validation and invokes an optional application handler.
     /// A zero result means the client must receive no answer.
     pub async fn handle(self: &Arc<Self>, request: Request) -> Option<Msg> {
@@ -215,16 +277,14 @@ impl Proxy {
             return None;
         }
         let [question] = message.question.as_slice() else {
-            return Some(reply(message, RCODE_FORMAT_ERROR));
+            return Some(self.messages().format_error(message));
         };
         if self.config.refuse_any && question.qtype == TYPE_ANY {
-            let mut response = reply(message, RCODE_NOT_IMPLEMENTED);
-            response.set_edns0(1452, false);
-            return Some(response);
+            return Some(self.messages().not_implemented(message));
         }
         let client = Addr::from(request.peer.ip()).unmap();
         if self.private_request(message) && !self.is_private(client) {
-            return Some(reply(message, RCODE_NAME_ERROR));
+            return Some(self.messages().nxdomain(message));
         }
         if request.protocol == Protocol::Udp
             && self
@@ -251,9 +311,10 @@ impl Proxy {
         } = request;
         if message.question.len() != 1 {
             return Resolution {
-                message: reply(&message, RCODE_FORMAT_ERROR),
+                message: self.messages().format_error(&message),
                 upstream: None,
                 cached: false,
+                statistics: QueryStatistics::default(),
             };
         }
 
@@ -327,7 +388,7 @@ impl Proxy {
         }
 
         if let (Some(cache), Some(key)) = (cache, key.as_deref())
-            && let Some((mut response, expired)) = if let Some(subnet) = subnet {
+            && let Some((mut response, expired, address)) = if let Some(subnet) = subnet {
                 (0..=subnet.bits()).rev().find_map(|bits| {
                     let network = Prefix::from_addr(subnet.addr(), bits).masked();
                     cache.load(&message, &ecs::subnet_key(key, network))
@@ -345,6 +406,7 @@ impl Proxy {
                 message: response,
                 upstream: None,
                 cached: true,
+                statistics: QueryStatistics::cached(address),
             };
             if let Some(leader) = pending {
                 leader.finish(&result);
@@ -352,16 +414,17 @@ impl Proxy {
             return result;
         }
 
-        let (mut response, upstream, edns) = match self
+        let outcome = self
             .query_upstreams(
                 &message,
                 private,
                 client_private,
                 custom_upstream.as_deref(),
             )
-            .await
-        {
-            Ok((mut response, upstream)) if response.question.len() == 1 => {
+            .await;
+        let (answered, statistics) = (outcome.answered, outcome.statistics);
+        let (mut response, upstream, edns) = match answered {
+            Ok(Some((mut response, upstream))) if response.question.len() == 1 => {
                 response.authoritative = false;
                 override_ttl(
                     &mut response,
@@ -385,14 +448,10 @@ impl Proxy {
                 }
                 (response, Some(upstream), flags.edns)
             }
-            _ if private && (!client_private || self.config.private_routes.is_none()) => {
-                return Resolution {
-                    message: reply(&message, RCODE_NAME_ERROR),
-                    upstream: None,
-                    cached: false,
-                };
-            }
-            _ => (reply(&message, RCODE_SERVER_FAILURE), None, None),
+            // No upstreams for the name, as for a private name that may not
+            // be resolved.
+            Err(NoUpstreams) => (self.messages().nxdomain(&message), None, flags.edns),
+            _ => (self.messages().servfail(&message), None, None),
         };
 
         cache::filter(&mut response, flags, 0);
@@ -406,6 +465,7 @@ impl Proxy {
             message: response,
             upstream,
             cached: false,
+            statistics,
         };
         if let Some(leader) = pending {
             leader.finish(&result);
@@ -431,8 +491,10 @@ impl Proxy {
         let proxy = Arc::downgrade(self);
         tokio::spawn(async move {
             let Some(proxy) = proxy.upgrade() else { return };
-            if let Ok((mut response, upstream)) =
-                proxy.query_upstreams(&request, false, false, None).await
+            if let Ok(Some((mut response, upstream))) = proxy
+                .query_upstreams(&request, false, false, None)
+                .await
+                .answered
             {
                 response.authoritative = false;
                 override_ttl(
@@ -493,7 +555,7 @@ impl Proxy {
         private: bool,
         client_private: bool,
         custom_upstream: Option<&CustomUpstreamConfig>,
-    ) -> Result<(Msg, Arc<dyn Upstream>), Error> {
+    ) -> Queried {
         let q = &request.question[0];
         let upstreams = if private {
             self.config
@@ -523,48 +585,97 @@ impl Proxy {
                 })
         };
         if upstreams.is_empty() {
-            return Err(Error::new("selecting upstream: no upstreams specified"));
+            return Queried {
+                answered: Err(NoUpstreams),
+                statistics: QueryStatistics::default(),
+            };
         }
-        match self.exchange(upstreams, request).await {
-            Ok((mut response, mut source)) => {
-                if let Some(prefix) = self.config.dns64.first().copied()
-                    && dns64_required(request, &mut response, &self.config.dns64)
-                {
-                    let mut ipv4_request = request.clone();
-                    ipv4_request.question[0].qtype = TYPE_A;
-                    if let Ok((ipv4_response, dns64_source)) =
-                        self.exchange(upstreams, &ipv4_request).await
-                        && synthesize_dns64(request, &mut response, ipv4_response, prefix)
-                    {
-                        source = dns64_source;
-                    }
-                }
-                Ok((response, source))
-            }
-            Err(err)
-                if private
-                    || (self.config.fallbacks.is_empty()
-                        && self.config.fallback_routes.default.is_empty()) =>
+        let mut main = Measured::wrap(upstreams);
+        let mut result = self.exchange(&main.shared, request).await;
+        if let Ok((response, source)) = &mut result
+            && let Some(prefix) = self.config.dns64.first().copied()
+            && dns64_required(request, response, &self.config.dns64)
+        {
+            let mut ipv4_request = request.clone();
+            ipv4_request.question[0].qtype = TYPE_A;
+            // The second exchange has its own statistics, which count only if
+            // it is the one that answers.
+            let again = Measured::wrap(upstreams);
+            if let Ok((ipv4_response, dns64_source)) =
+                self.exchange(&again.shared, &ipv4_request).await
+                && synthesize_dns64(request, response, ipv4_response, prefix)
             {
-                Err(err)
+                *source = dns64_source;
+                main = again;
             }
-            Err(_) => parallel(
-                self.config.fallback_routes.select_with_default(
-                    &q.name,
-                    false,
-                    if self.config.fallback_routes.default.is_empty() {
-                        &self.config.fallbacks
-                    } else {
-                        &self.config.fallback_routes.default
-                    },
-                ),
-                request,
+        }
+
+        let mut fallbacks = None;
+        if result.is_err()
+            && !private
+            && !(self.config.fallbacks.is_empty() && self.config.fallback_routes.default.is_empty())
+        {
+            let wrapped = Measured::wrap(self.config.fallback_routes.select_with_default(
+                &q.name,
                 false,
-            )
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::new("no upstreams specified")),
+                if self.config.fallback_routes.default.is_empty() {
+                    &self.config.fallbacks
+                } else {
+                    &self.config.fallback_routes.default
+                },
+            ));
+            result = parallel(&wrapped.shared, request, false)
+                .await
+                .and_then(|replies| {
+                    replies
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| Error::new("no upstreams specified"))
+                });
+            fallbacks = Some(wrapped);
+        }
+
+        self.collect_statistics(result, &main, fallbacks.as_ref())
+    }
+
+    /// `collectQueryStats`.
+    fn collect_statistics(
+        &self,
+        result: Result<(Msg, Arc<dyn Upstream>), Error>,
+        main: &Wrapped,
+        fallbacks: Option<&Wrapped>,
+    ) -> Queried {
+        let resolver = result.ok().and_then(|(response, source)| {
+            let measured = fallbacks.unwrap_or(main).find(&source)?;
+            Some((response, measured))
+        });
+        let Some((response, measured)) = resolver else {
+            return Queried {
+                answered: Ok(None),
+                statistics: QueryStatistics {
+                    main: main.all(),
+                    fallback: fallbacks.map_or_else(Vec::new, Wrapped::all),
+                },
+            };
+        };
+        let statistics = if fallbacks.is_some() {
+            QueryStatistics {
+                main: main.all(),
+                fallback: Wrapped::one(measured),
+            }
+        } else {
+            QueryStatistics {
+                main: if self.config.mode == UpstreamMode::FastestAddr {
+                    main.all()
+                } else {
+                    Wrapped::one(measured)
+                },
+                fallback: Vec::new(),
+            }
+        };
+        Queried {
+            answered: Ok(Some((response, measured.inner.clone()))),
+            statistics,
         }
     }
 
@@ -666,6 +777,18 @@ impl Proxy {
     }
 }
 
+/// Nothing is configured to resolve the name.
+struct NoUpstreams;
+
+/// A reply and the upstream that gave it.
+type Reply = (Msg, Arc<dyn Upstream>);
+
+struct Queried {
+    /// The reply and its upstream; `None` if every exchange failed.
+    answered: Result<Option<Reply>, NoUpstreams>,
+    statistics: QueryStatistics,
+}
+
 struct Pending<'a> {
     storage: &'a Mutex<HashMap<Vec<u8>, PendingResult>>,
     key: &'a [u8],
@@ -687,13 +810,30 @@ impl Drop for Pending<'_> {
     }
 }
 
-pub(crate) fn reply(request: &Msg, code: u16) -> Msg {
-    let mut response = Msg {
-        recursion_available: true,
-        ..Msg::default()
+/// `realIPFromHdrs`.
+fn real_ip(headers: &HeaderMap) -> Option<IpAddr> {
+    let parse = |value: &[u8]| {
+        let text = std::str::from_utf8(value).ok()?.trim();
+        Addr::try_parse(text)?
+            .without_zone()
+            .to_string()
+            .parse::<IpAddr>()
+            .ok()
     };
-    response.set_rcode(request, code);
-    response
+    let value = |name: &str| headers.get(name).map_or(&[][..], HeaderValue::as_bytes);
+    ["cf-connecting-ip", "true-client-ip", "x-real-ip"]
+        .into_iter()
+        .find_map(|name| parse(value(name)))
+        .or_else(|| {
+            let forwarded = value("x-forwarded-for");
+            // Only a comma after the first byte splits the list.
+            let end = forwarded
+                .iter()
+                .position(|&byte| byte == b',')
+                .filter(|&at| at > 0)
+                .unwrap_or(forwarded.len());
+            parse(&forwarded[..end])
+        })
 }
 
 fn scrub(response: &mut Msg, flags: ClientFlags, request: &Msg, protocol: Protocol) {

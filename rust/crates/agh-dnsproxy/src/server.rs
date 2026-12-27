@@ -1,4 +1,4 @@
-//! UDP, TCP, DNS-over-TLS, and DNS-over-HTTPS listeners.
+//! UDP, TCP, DNS-over-TLS, DNS-over-HTTPS, DoQ, and DNS-over-HTTP/3 listeners.
 
 use std::io::{self, IoSlice, IoSliceMut};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -9,26 +9,32 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use agh_dnsmsg::{MAX_MSG_SIZE, Msg, RCODE_FORMAT_ERROR};
+use agh_dnsmsg::{Edns0, MAX_MSG_SIZE, Msg, RData};
 use nix::libc::{in_addr, in_pktinfo, in6_addr, in6_pktinfo};
 use nix::sys::socket::{
     ControlMessage, ControlMessageOwned, MsgFlags, SockaddrStorage, recvmsg, sendmsg, setsockopt,
     sockopt,
 };
+use quinn::{Endpoint, ServerConfig as QuicServerConfig};
 use rustls::ServerConfig;
 use socket2::{Domain, Socket, Type};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Interest};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
 
 use crate::https::serve_https;
+use crate::https3::serve_https3;
 use crate::upstream::read_frame;
-use crate::{Protocol, Proxy, Request, reply};
+use crate::{ConnectionInfo, Protocol, Proxy, Request};
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a DoQ connection may go without a new stream.
+const DOQ_IDLE: Duration = Duration::from_secs(30);
+/// dnsproxy's `minDNSPacketSize`: a shorter DoQ stream is dropped.
+const MIN_DOQ_PACKET: usize = 17;
 pub(crate) const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Default)]
@@ -40,6 +46,11 @@ pub struct ListenerConfig {
     /// DNS-over-HTTPS addresses (HTTP/1.1 and HTTP/2). They need
     /// [`ListenerConfig::tls_config`].
     pub https: Vec<SocketAddr>,
+    /// DNS-over-QUIC addresses. They need [`ListenerConfig::tls_config`].
+    pub doq: Vec<SocketAddr>,
+    /// DNS-over-HTTP/3 addresses. An address also listed in `doq` shares one
+    /// QUIC endpoint and selects the protocol through its negotiated ALPN.
+    pub https3: Vec<SocketAddr>,
     /// The certificate for the encrypted listeners. Its ALPN list is used for
     /// DNS-over-TLS only; DNS-over-HTTPS always offers `h2` and `http/1.1`.
     pub tls_config: Option<Arc<ServerConfig>>,
@@ -55,13 +66,22 @@ pub struct Listeners {
     pub tcp: Vec<SocketAddr>,
     pub tls: Vec<SocketAddr>,
     pub https: Vec<SocketAddr>,
+    pub doq: Vec<SocketAddr>,
+    pub https3: Vec<SocketAddr>,
+    quic_endpoints: Vec<Endpoint>,
     tasks: JoinSet<()>,
 }
 
 impl Listeners {
     /// Stops the listeners and their outstanding connections and exchanges.
     pub async fn shutdown(mut self) {
+        for endpoint in &self.quic_endpoints {
+            endpoint.close(0u32.into(), b"listener shutdown");
+        }
         self.tasks.shutdown().await;
+        for endpoint in self.quic_endpoints {
+            endpoint.wait_idle().await;
+        }
     }
 }
 
@@ -72,13 +92,20 @@ impl Proxy {
             && config.tcp.is_empty()
             && config.tls.is_empty()
             && config.https.is_empty()
+            && config.doq.is_empty()
+            && config.https3.is_empty()
         {
             return invalid("no listen addresses configured");
         }
         if config.max_concurrent > Semaphore::MAX_PERMITS {
             return invalid("concurrency limit too high");
         }
-        if config.tls_config.is_none() && !(config.tls.is_empty() && config.https.is_empty()) {
+        if config.tls_config.is_none()
+            && !(config.tls.is_empty()
+                && config.https.is_empty()
+                && config.doq.is_empty()
+                && config.https3.is_empty())
+        {
             return invalid("encrypted listeners need a TLS configuration");
         }
         let semaphore =
@@ -88,6 +115,9 @@ impl Proxy {
             tcp: Vec::with_capacity(config.tcp.len()),
             tls: Vec::with_capacity(config.tls.len()),
             https: Vec::with_capacity(config.https.len()),
+            doq: Vec::with_capacity(config.doq.len()),
+            https3: Vec::with_capacity(config.https3.len()),
+            quic_endpoints: Vec::new(),
             tasks: JoinSet::new(),
         };
         // Bind every socket before beginning to accept traffic.
@@ -123,6 +153,24 @@ impl Proxy {
         let tls = bind_tcp(config.tls, &mut listeners.tls).await?;
         let https = bind_tcp(config.https, &mut listeners.https).await?;
 
+        let mut quic_groups: Vec<(SocketAddr, bool, bool)> = Vec::new();
+        for addr in config.doq {
+            if let Some((_, doq, _)) = quic_groups.iter_mut().find(|(group, _, _)| *group == addr) {
+                *doq = true;
+            } else {
+                quic_groups.push((addr, true, false));
+            }
+        }
+        for addr in config.https3 {
+            if let Some((_, _, https3)) =
+                quic_groups.iter_mut().find(|(group, _, _)| *group == addr)
+            {
+                *https3 = true;
+            } else {
+                quic_groups.push((addr, false, true));
+            }
+        }
+
         for (socket, wildcard) in udp_sockets {
             listeners
                 .tasks
@@ -143,17 +191,222 @@ impl Proxy {
                     semaphore.clone(),
                 ));
             }
-            let mut tls_config = ServerConfig::clone(&tls_config);
-            tls_config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-            let acceptor = TlsAcceptor::from(Arc::new(tls_config));
+            let mut https_config = ServerConfig::clone(&tls_config);
+            https_config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+            let acceptor = TlsAcceptor::from(Arc::new(https_config));
             for listener in https {
                 listeners
                     .tasks
                     .spawn(serve_https(self.clone(), listener, acceptor.clone()));
             }
+            for (addr, doq, https3) in quic_groups {
+                let mut quic_tls = ServerConfig::clone(&tls_config);
+                quic_tls.max_early_data_size = u32::MAX;
+                quic_tls.alpn_protocols.clear();
+                if doq {
+                    quic_tls.alpn_protocols.extend(
+                        [
+                            b"doq".as_slice(),
+                            b"doq-i02".as_slice(),
+                            b"doq-i00".as_slice(),
+                            b"dq".as_slice(),
+                        ]
+                        .into_iter()
+                        .map(<[u8]>::to_vec),
+                    );
+                }
+                if https3 {
+                    quic_tls.alpn_protocols.push(b"h3".to_vec());
+                }
+                let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(quic_tls)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+                let endpoint =
+                    Endpoint::server(QuicServerConfig::with_crypto(Arc::new(crypto)), addr)?;
+                let bound = endpoint.local_addr()?;
+                listeners.quic_endpoints.push(endpoint.clone());
+                if doq {
+                    listeners.doq.push(bound);
+                }
+                if https3 {
+                    listeners.https3.push(bound);
+                }
+                listeners.tasks.spawn(serve_quic(
+                    self.clone(),
+                    endpoint,
+                    bound,
+                    doq,
+                    https3,
+                    semaphore.clone(),
+                ));
+            }
         }
         Ok(listeners)
     }
+}
+
+async fn serve_quic(
+    proxy: Arc<Proxy>,
+    endpoint: Endpoint,
+    local: SocketAddr,
+    doq: bool,
+    https3: bool,
+    semaphore: Option<Arc<Semaphore>>,
+) {
+    let mut children = JoinSet::new();
+    loop {
+        tokio::select! {
+            biased;
+            _ = children.join_next(), if !children.is_empty() => {}
+            incoming = endpoint.accept() => match incoming {
+                Some(incoming) => {
+                    // Go makes a new DoQ client prove its address with a Retry
+                    // before anything is spent on it.
+                    if doq && !incoming.remote_address_validated() {
+                        let _ = incoming.retry();
+                        continue;
+                    }
+                    let proxy = proxy.clone();
+                    let semaphore = semaphore.clone();
+                    children.spawn(async move {
+                        let Ok(connection) = incoming.await else { return };
+                        let peer = connection.remote_address();
+                        let data = connection
+                            .handshake_data()
+                            .and_then(|data| data.downcast::<quinn::crypto::rustls::HandshakeData>().ok());
+                        let (protocol, server_name) = data
+                            .map_or((None, None), |data| (data.protocol, data.server_name));
+                        let server_name = server_name.unwrap_or_default();
+                        match protocol.as_deref() {
+                            Some(b"h3") if https3 => {
+                                serve_https3(proxy, connection, peer, local, server_name).await;
+                            }
+                            Some(b"doq" | b"doq-i02" | b"doq-i00" | b"dq") if doq => {
+                                // Like Go, a DoQ connection takes a request
+                                // slot, but only once its handshake is done:
+                                // a client that never finishes holds none.
+                                let _permit = tokio::select! {
+                                    permit = acquire(semaphore.as_ref()) => permit,
+                                    _ = connection.closed() => return,
+                                };
+                                serve_doq(proxy, connection, peer, local, server_name, semaphore).await;
+                            }
+                            _ => connection.close(0u32.into(), b"unsupported ALPN"),
+                        }
+                    });
+                }
+                None => break,
+            }
+        }
+    }
+}
+
+async fn serve_doq(
+    proxy: Arc<Proxy>,
+    connection: quinn::Connection,
+    peer: SocketAddr,
+    local: SocketAddr,
+    server_name: String,
+    semaphore: Option<Arc<Semaphore>>,
+) {
+    let mut streams = JoinSet::new();
+    let info = ConnectionInfo {
+        tls_server_name: Some(server_name),
+        ..ConnectionInfo::default()
+    };
+    let mut idle = Instant::now() + DOQ_IDLE;
+    loop {
+        tokio::select! {
+            biased;
+            _ = streams.join_next(), if !streams.is_empty() => {}
+            () = sleep_until(idle) => {
+                connection.close(0u32.into(), b"");
+                break;
+            }
+            accepted = connection.accept_bi() => match accepted {
+                Ok((mut send, mut receive)) => {
+                    // Go bounds reading and writing from the moment the stream
+                    // is accepted, then waits for a slot.
+                    let until = Instant::now() + CONNECTION_TIMEOUT;
+                    let permit = acquire(semaphore.as_ref()).await;
+                    idle = Instant::now() + DOQ_IDLE;
+                    let proxy = proxy.clone();
+                    let connection = connection.clone();
+                    let info = info.clone();
+                    streams.spawn(async move {
+                        let _permit = permit;
+                        let Ok(Ok(mut bytes)) =
+                            timeout_at(until, receive.read_to_end(MAX_MSG_SIZE + 2)).await
+                        else {
+                            return;
+                        };
+                        if bytes.len() < MIN_DOQ_PACKET {
+                            return;
+                        }
+                        let length_prefixed = bytes.len() >= 2
+                            && usize::from(u16::from_be_bytes([bytes[0], bytes[1]]))
+                                == bytes.len() - 2;
+                        let packet = if length_prefixed {
+                            let size = bytes.len() - 2;
+                            bytes.copy_within(2.., 0);
+                            bytes.truncate(size);
+                            bytes
+                        } else {
+                            if bytes.len() > MAX_MSG_SIZE {
+                                return;
+                            }
+                            bytes
+                        };
+                        let Ok(message) = Msg::unpack(&packet) else {
+                            connection.close(2u32.into(), b"invalid DNS message");
+                            return;
+                        };
+                        if has_tcp_keepalive(&message) {
+                            connection.close(2u32.into(), b"");
+                            return;
+                        }
+                        let Some(response) = proxy.handle(Request {
+                            message,
+                            protocol: Protocol::Quic,
+                            peer,
+                            local,
+                            connection: info,
+                            custom_upstream: None,
+                        }).await else {
+                            connection.close(1u32.into(), b"no DNS response");
+                            return;
+                        };
+                        let Ok(packet) = response.pack() else {
+                            connection.close(1u32.into(), b"failed to encode DNS response");
+                            return;
+                        };
+                        let Ok(size) = u16::try_from(packet.len()) else {
+                            connection.close(1u32.into(), b"DNS response is too large");
+                            return;
+                        };
+                        let written = timeout_at(until, async {
+                            if length_prefixed {
+                                send.write_all(&size.to_be_bytes()).await?;
+                            }
+                            send.write_all(&packet).await
+                        })
+                        .await;
+                        if matches!(written, Ok(Ok(()))) {
+                            let _ = send.finish();
+                        }
+                    });
+                }
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+/// RFC 9250 forbids the option, and Go closes the connection on it.
+fn has_tcp_keepalive(message: &Msg) -> bool {
+    message.edns0().is_some_and(|opt| {
+        matches!(&opt.data, RData::Opt(options)
+            if options.iter().any(|option| matches!(option, Edns0::TcpKeepalive(_))))
+    })
 }
 
 fn bind_udp(addr: SocketAddr, shared: bool) -> io::Result<UdpSocket> {
@@ -195,7 +448,7 @@ async fn serve_udp(
                 if size == 0 {
                     continue;
                 }
-                let Some(message) = parse_udp(&buffer[..size]) else { continue };
+                let Some(message) = parse_udp(&proxy, &buffer[..size]) else { continue };
                 let permit = acquire(semaphore.as_ref()).await;
                 let proxy = proxy.clone();
                 let socket = socket.clone();
@@ -208,6 +461,7 @@ async fn serve_udp(
                                 protocol: Protocol::Udp,
                                 peer,
                                 local,
+                                connection: ConnectionInfo::default(),
                                 custom_upstream: None,
                             })
                             .await,
@@ -241,14 +495,14 @@ fn poll_once(job: Pin<&mut impl Future<Output = ()>>) -> bool {
 }
 
 /// The message to handle, or the FORMERR reply to send, or nothing.
-fn parse_udp(packet: &[u8]) -> Option<Result<Msg, Msg>> {
+fn parse_udp(proxy: &Proxy, packet: &[u8]) -> Option<Result<Msg, Msg>> {
     let mut message = Msg::default();
     if message.unpack_from(packet).is_err() {
         // A failed parse with a nonzero header still gets FORMERR.
         if packet.len() < 12 || packet[..4] == [0; 4] {
             return None;
         }
-        return Some(Err(reply(&message, RCODE_FORMAT_ERROR)));
+        return Some(Err(proxy.messages().format_error(&message)));
     }
     Some(Ok(message))
 }
@@ -402,12 +656,19 @@ async fn connection(
         return;
     };
     match tls {
-        None => serve_stream(proxy, stream, Protocol::Tcp, peer, local).await,
+        None => {
+            let info = ConnectionInfo::default();
+            serve_stream(proxy, stream, Protocol::Tcp, peer, local, info).await;
+        }
         Some(acceptor) => {
             let Ok(Ok(stream)) = timeout(CONNECTION_TIMEOUT, acceptor.accept(stream)).await else {
                 return;
             };
-            serve_stream(proxy, stream, Protocol::Tls, peer, local).await;
+            let info = ConnectionInfo {
+                tls_server_name: Some(stream.get_ref().1.server_name().unwrap_or_default().into()),
+                ..ConnectionInfo::default()
+            };
+            serve_stream(proxy, stream, Protocol::Tls, peer, local, info).await;
         }
     }
 }
@@ -419,6 +680,7 @@ async fn serve_stream(
     protocol: Protocol,
     peer: SocketAddr,
     local: SocketAddr,
+    info: ConnectionInfo,
 ) {
     // Reads the length and the message with one system call.
     let mut stream = BufReader::with_capacity(1024, stream);
@@ -434,6 +696,7 @@ async fn serve_stream(
                 protocol,
                 peer,
                 local,
+                connection: info.clone(),
                 custom_upstream: None,
             })
             .await

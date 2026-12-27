@@ -1,0 +1,4 @@
+clients:
+  persistent:
+    - name: localhost
+schema_version: 18
