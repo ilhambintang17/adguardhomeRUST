@@ -41,6 +41,15 @@ Format berkas `go.etcd.io/bbolt` v1.5.1 dan nilai gob `unitDB` dari `stats.db`. 
   lalu menghentikannya saat pengguna meminta stop; tidak ada exit code akhir
   yang tercatat. Cuplikan output menunjukkan tes unit bbolt 9/9, DB 14/14,
   serta sebagian tes gob berhasil, tetapi jangan klaim workspace PASS.
+- Resource-safety regression added after review, pending all execution: the Go
+  oracle command `sparse` creates a 512 MiB sparse file with valid meta pages
+  and an empty root leaf spanning 131,073 pages; it then opens the file
+  read-only with bbolt and confirms the root has no buckets. The Rust test
+  opens that same file in a child limited to 256 MiB virtual address space. A
+  full overflow-span `Vec` must fail in the child before it can threaten host
+  memory; a reader that only loads the page header and actual payload should
+  pass while retaining the logical overflow-page count. This is not run yet,
+  so RED and Go baseline are unverified. Keep `reads_and_writes_go_database_with_17_mib_pages` unchanged. No fixed size cap is introduced: Go v1.5.1 maps files and allows custom `u32` page sizes, so a cap could reject Go-readable data.
 - Audit upstream: `go test ./internal/common ./internal/freelist` dari modul cache `go.etcd.io/bbolt@v1.5.1` — 68 passed di 2 package.
 - Tes `internal/stats/unit_internal_test.go` menguji logika `stats` (scope 9) dan `sessionstorage_test.go` logika `aghuser` (scope 4), jadi belum di-port di sini.
 

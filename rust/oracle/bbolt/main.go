@@ -19,6 +19,7 @@ var funcs = map[string]func(a []string) (res []byte, err error){
 	"hold":    dbHold,
 	"nested":  dbNested,
 	"repage":  dbRepage,
+	"sparse":  dbSparseOverflow,
 	"release": dbRelease,
 	"dec":     gobDecode,
 	"enc":     gobEncode,

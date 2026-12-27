@@ -1,7 +1,11 @@
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
+	"hash/fnv"
+	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -179,6 +183,108 @@ func dbRepage(a []string) (res []byte, err error) {
 	})
 
 	return nil, err
+}
+
+// dbSparseOverflow writes a Go-readable database whose empty root leaf claims
+// a sparse overflow span.  It exercises readers without allocating that span.
+func dbSparseOverflow(a []string) (res []byte, err error) {
+	path := string(unhex(a[0]))
+	overflow, err := strconv.ParseUint(string(unhex(a[1])), 10, 32)
+	if err != nil {
+		return nil, err
+	}
+	if overflow == 0 {
+		return nil, fmt.Errorf("overflow must be positive")
+	}
+
+	const pageSize = uint64(4096)
+	const rootPageID = uint64(2)
+	pgid := rootPageID + overflow + 1
+	if pgid > uint64(1<<63-1)/pageSize {
+		return nil, fmt.Errorf("sparse file is too large")
+	}
+	if err := writeSparseOverflow(path, pageSize, rootPageID, overflow, pgid); err != nil {
+		return nil, err
+	}
+
+	db, err := bbolt.Open(path, 0o600, &bbolt.Options{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := db.Close(); err == nil && closeErr != nil {
+			err = closeErr
+		}
+	}()
+
+	err = db.View(func(tx *bbolt.Tx) error {
+		count := 0
+		if err := tx.ForEach(func(_ []byte, _ *bbolt.Bucket) error {
+			count++
+			return nil
+		}); err != nil {
+			return err
+		}
+		if count != 0 {
+			return fmt.Errorf("expected an empty root, got %d buckets", count)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return []byte("empty root\n"), nil
+}
+
+func writeSparseOverflow(path string, pageSize, rootPageID, overflow, pgid uint64) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Truncate(int64(pgid * pageSize)); err != nil {
+		return err
+	}
+
+	writeAt := func(data []byte, offset int64) error {
+		n, err := f.WriteAt(data, offset)
+		if err == nil && n != len(data) {
+			return io.ErrShortWrite
+		}
+		return err
+	}
+
+	root := make([]byte, 16)
+	binary.LittleEndian.PutUint64(root[0:], rootPageID)
+	binary.LittleEndian.PutUint16(root[8:], 0x02) // Leaf page.
+	binary.LittleEndian.PutUint32(root[12:], uint32(overflow))
+	if err := writeAt(root, int64(rootPageID*pageSize)); err != nil {
+		return err
+	}
+
+	for id := uint64(0); id < 2; id++ {
+		page := make([]byte, pageSize)
+		binary.LittleEndian.PutUint64(page[0:], id)
+		binary.LittleEndian.PutUint16(page[8:], 0x04) // Meta page.
+		meta := page[16:]
+		binary.LittleEndian.PutUint32(meta[0:], 0xED0CDAED)
+		binary.LittleEndian.PutUint32(meta[4:], 2)
+		binary.LittleEndian.PutUint32(meta[8:], uint32(pageSize))
+		binary.LittleEndian.PutUint64(meta[16:], rootPageID)
+		binary.LittleEndian.PutUint64(meta[32:], ^uint64(0)) // No freelist.
+		binary.LittleEndian.PutUint64(meta[40:], pgid)
+		binary.LittleEndian.PutUint64(meta[48:], id)
+
+		h := fnv.New64a()
+		_, _ = h.Write(meta[:56])
+		binary.LittleEndian.PutUint64(meta[56:], h.Sum64())
+		if err := writeAt(page, int64(id*pageSize)); err != nil {
+			return err
+		}
+	}
+
+	return f.Sync()
 }
 
 // held is the database of dbHold.

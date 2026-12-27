@@ -298,6 +298,49 @@ fn reads_go_database_with_minimum_meta_page_size() {
     );
 }
 
+/// A sparse Go-readable overflow span must not force a whole-span allocation.
+#[test]
+fn sparse_go_overflow_opens_under_a_bounded_address_space() {
+    const CHILD_PATH: &str = "AGH_BBOLT_SPARSE_OVERFLOW_CHILD_PATH";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let db = common::open(Path::new(&path)).unwrap();
+        let tx = db.begin().unwrap();
+        assert!(tx.buckets().unwrap().is_empty());
+        return;
+    }
+
+    let dir = TempDir::new("sparse-overflow");
+    let path = dir.file("go-sparse-overflow.db");
+    let mut go = Oracle::start();
+    assert_eq!(
+        go.call(
+            "sparse",
+            &[path.as_os_str().as_encoded_bytes(), b"131072"]
+        )
+        .unwrap(),
+        b"empty root\n"
+    );
+    drop(go);
+
+    // The sparse file is 512 MiB, while only its small root-page prefix carries
+    // content.  Under this child-only limit the old full-span read fails fast.
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 262144 || exit 97; exec \"$@\"")
+        .arg("sh")
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sparse_go_overflow_opens_under_a_bounded_address_space",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(CHILD_PATH, &path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "bounded sparse overflow child exited {status}");
+}
+
 #[test]
 fn open_errors() {
     let dir = TempDir::new("open");
