@@ -39,6 +39,7 @@ type script struct {
 	Mode           string   `json:"mode"`
 	Address        string   `json:"address"`
 	Bootstrap      []string `json:"bootstrap,omitempty"`
+	TimeoutMillis  int      `json:"timeout_millis,omitempty"`
 	Wire           string   `json:"wire,omitempty"`
 	CacheSize      uint64   `json:"cache_size"`
 	MinTTL         uint32   `json:"min_ttl"`
@@ -167,6 +168,91 @@ func realIP(s script) (res result, err error) {
 	}
 	p.ServeHTTP(httptest.NewRecorder(), req)
 	return res, nil
+}
+
+type delayedBootstrapResolver struct {
+	delay   time.Duration
+	address netip.Addr
+}
+
+func (r delayedBootstrapResolver) LookupNetIP(
+	ctx context.Context,
+	_ string,
+	_ string,
+) ([]netip.Addr, error) {
+	timer := time.NewTimer(r.delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return []netip.Addr{r.address}, nil
+	}
+}
+
+// bootstrapTimeout checks that upstream exchanges bound a delayed bootstrap
+// resolver stub.  It uses no external or host DNS.
+func bootstrapTimeout(timeoutMillis int) (res result, err error) {
+	timeout := time.Duration(timeoutMillis) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 100 * time.Millisecond
+	}
+
+	logger := slog.New(slog.DiscardHandler)
+	u, err := upstream.AddressToUpstream("tls://bootstrap-timeout.invalid", &upstream.Options{
+		Logger: logger,
+		Bootstrap: delayedBootstrapResolver{
+			delay:   2 * timeout,
+			address: netip.MustParseAddr("127.0.0.1"),
+		},
+		Timeout: timeout,
+	})
+	if err != nil {
+		return res, err
+	}
+	defer func() { err = errors.Join(err, u.Close()) }()
+
+	const count = 10
+	res.Replies = make([]string, count)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for i := range count {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			request := new(dns.Msg).SetQuestion(
+				dns.Fqdn(fmt.Sprintf("timeout-%d.example.test", index)),
+				dns.TypeA,
+			)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*timeout)
+			defer cancel()
+			started := time.Now()
+			_, exchangeErr := u.Exchange(ctx, request)
+			elapsed := time.Since(started)
+			if exchangeErr == nil {
+				mu.Lock()
+				firstErr = errors.Join(firstErr, fmt.Errorf("bootstrap exchange %d unexpectedly succeeded", index))
+				mu.Unlock()
+				return
+			}
+			if elapsed > 3*timeout {
+				mu.Lock()
+				firstErr = errors.Join(firstErr, fmt.Errorf(
+					"bootstrap exchange %d took %s for a %s timeout",
+					index,
+					elapsed,
+					timeout,
+				))
+				mu.Unlock()
+				return
+			}
+			res.Replies[index] = "timeout"
+		}(i)
+	}
+	wg.Wait()
+
+	return res, firstErr
 }
 
 type upstreamBehavior struct {
@@ -370,6 +456,9 @@ func exchange(ctx context.Context, addr string, q query) (reply string, err erro
 func runScript(s script) (res result, err error) {
 	if s.Mode == "realip" {
 		return realIP(s)
+	}
+	if s.Mode == "bootstrap_timeout" {
+		return bootstrapTimeout(s.TimeoutMillis)
 	}
 	if s.Mode == "address" {
 		log := slog.New(slog.DiscardHandler)
