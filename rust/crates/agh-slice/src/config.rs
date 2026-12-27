@@ -17,6 +17,8 @@ pub(crate) struct Config {
     pub(crate) tls: Option<Tls>,
     /// IDs of the enabled filter lists.
     pub(crate) filters: Vec<u64>,
+    /// IDs of the enabled allowlists.
+    pub(crate) allow_filters: Vec<u64>,
     pub(crate) filtering: bool,
     pub(crate) blocked_response_ttl: u32,
 }
@@ -76,6 +78,16 @@ fn strings(node: Option<&Yaml>, key: &str) -> Result<Vec<String>, Error> {
         .collect()
 }
 
+fn enabled_ids(root: Option<&Yaml>, key: &str) -> Result<Vec<u64>, Error> {
+    let mut ids = Vec::new();
+    for filter in list(root, key)? {
+        if flag(Some(filter), "enabled")? {
+            ids.push(number(Some(filter), "id")?);
+        }
+    }
+    Ok(ids)
+}
+
 impl Config {
     pub(crate) fn parse(source: &str) -> Result<Self, Error> {
         let documents = Yaml::load_from_str(source)?;
@@ -99,11 +111,11 @@ impl Config {
         } else {
             0
         };
-        let mut filters = Vec::new();
-        for filter in list(root, "filters")? {
-            if flag(Some(filter), "enabled")? {
-                filters.push(number(Some(filter), "id")?);
-            }
+        // The slice has only the default mode; another would be answered
+        // wrongly.
+        let mode = text(filtering, "blocking_mode")?;
+        if !matches!(mode, "" | "default") {
+            return Err(format!("blocking_mode: {mode:?} is not supported").into());
         }
         let tls = if flag(tls, "enabled")? {
             Some(Tls {
@@ -122,7 +134,8 @@ impl Config {
             upstreams: strings(dns, "upstream_dns")?,
             cache_size,
             tls,
-            filters,
+            filters: enabled_ids(root, "filters")?,
+            allow_filters: enabled_ids(root, "whitelist_filters")?,
             filtering: flag(filtering, "protection_enabled")?
                 && flag(filtering, "filtering_enabled")?,
             blocked_response_ttl: number(filtering, "blocked_response_ttl")?,
@@ -141,6 +154,7 @@ mod tests {
              cache_enabled: true}\n\
              tls: {enabled: true, port_https: 8443, port_dns_over_tls: 8853}\n\
              filters: [{enabled: true, id: 3}, {enabled: false, id: 4}]\n\
+             whitelist_filters: [{enabled: true, id: 5}]\n\
              filtering: {protection_enabled: true, filtering_enabled: true}\nusers: []\n",
         )
         .unwrap_or_else(|err| panic!("{err}"));
@@ -148,6 +162,7 @@ mod tests {
         assert_eq!(config.upstreams, ["127.0.0.1:5301"]);
         assert_eq!(config.cache_size, 64 * 1024);
         assert_eq!(config.filters, [3]);
+        assert_eq!(config.allow_filters, [5]);
         assert!(config.filtering);
         assert_eq!(config.tls.map(|t| t.port_dns_over_tls), Some(8853));
     }

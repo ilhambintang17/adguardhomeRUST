@@ -42,9 +42,9 @@ fn args(mut raw: impl Iterator<Item = String>) -> Result<Args, Error> {
     Ok(args)
 }
 
-fn engine(config: &config::Config, work: &Path) -> Result<DnsEngine, Error> {
+fn engine(ids: &[u64], work: &Path) -> Result<DnsEngine, Error> {
     let mut lists = Vec::new();
-    for &id in &config.filters {
+    for &id in ids {
         let path = work.join("data/filters").join(format!("{id}.txt"));
         let text = std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))?;
         lists.push(RuleList::new(id, text));
@@ -80,7 +80,8 @@ async fn run(args: Args, workers: usize) -> Result<(), Error> {
         upstreams.push(Arc::new(upstream));
     }
     let handler = block::Blocker {
-        engine: engine(&config, &args.work)?,
+        block: engine(&config.filters, &args.work)?,
+        allow: engine(&config.allow_filters, &args.work)?,
         enabled: config.filtering,
         ttl: config.blocked_response_ttl,
     };

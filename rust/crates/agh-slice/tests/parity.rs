@@ -1,5 +1,6 @@
 //! Runs `agh-slice` and the Go `goslice` side by side against one stub
-//! upstream and compares their replies over UDP, TCP, DoT, and DoH.
+//! upstream and compares their replies over UDP, TCP, DoT, and DoH. Replies
+//! that filtering decides are also compared with AdGuard Home itself.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -7,6 +8,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use agh_dnsmsg::{
@@ -24,6 +26,7 @@ use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 
+const BLOCKED_TTL: u32 = 10;
 const WAIT: Duration = Duration::from_secs(5);
 /// How long to wait before deciding that a server will not answer.
 const SILENCE: Duration = Duration::from_millis(400);
@@ -67,11 +70,17 @@ impl Drop for Server {
     }
 }
 
+/// A port that is free for TCP and UDP. It comes from below the ephemeral
+/// range and is handed out once, so that tests running together cannot get the
+/// same one.
 fn free_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
     loop {
-        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = tcp.local_addr().unwrap().port();
-        if std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok() {
+        let step = NEXT.fetch_add(1, Ordering::Relaxed);
+        let port = 20000 + (std::process::id() as u16 % 100) * 100 + step % 2000;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+            && std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok()
+        {
             return port;
         }
     }
@@ -84,7 +93,27 @@ const LIST: &str = "||blocked.example^\n\
 0.0.0.0 hosts.example\n\
 ||wild*.example^\n\
 /^re[0-9]+\\.example$/\n\
-||typed.example^$dnstype=AAAA\n";
+||typed.example^$dnstype=AAAA\n\
+127.0.0.2 multi.example\n\
+127.0.0.3 multi.example\n\
+127.0.0.2 multi.example\n\
+::1 multi.example\n\
+2001:db8::5 multi.example\n\
+10.0.0.1 v4only.example\n\
+:: v6only.example\n\
+192.0.2.7 alias1.example alias2.example # comment\n\
+0.0.0.0 Upper.Example\n\
+::ffff:192.0.2.9 mapped.example\n\
+bare.example\n\
+10.0.0.2 allowed-host.example\n\
+@@||allowed-host.example^\n\
+10.0.0.3 both.example\n\
+||both.example^\n\
+10.0.0.4 listed.example\n\
+||unlisted.example^\n";
+
+/// An allowlist filter, which outranks every block list.
+const ALLOW_LIST: &str = "||listed.example^\n||unlisted.example^\n";
 
 fn start(binary: &Path, label: &str, stub: SocketAddr, cache: bool, filtering: bool) -> Server {
     start_limited(binary, label, stub, cache, filtering, None)
@@ -102,17 +131,25 @@ fn start_limited(
     let dir = Dir::new(label);
     std::fs::create_dir_all(dir.0.join("data/filters")).unwrap();
     std::fs::write(dir.0.join("data/filters/1.txt"), LIST).unwrap();
-    let (dns, dot, doh) = (free_port(), free_port(), free_port());
+    std::fs::write(dir.0.join("data/filters/3.txt"), ALLOW_LIST).unwrap();
+    let (dns, dot, doh, web) = (free_port(), free_port(), free_port(), free_port());
     let inputs = root().join("rust/app-inputs");
     let conf = format!(
         "schema_version: 35\n\
+         http: {{address: \"127.0.0.1:{web}\"}}\n\
+         users: []\n\
+         querylog: {{enabled: false}}\n\
+         statistics: {{enabled: false}}\n\
          dns:\n  bind_hosts: [\"127.0.0.1\"]\n  port: {dns}\n  upstream_dns: [\"{stub}\"]\n  \
-         cache_enabled: {cache}\n  cache_size: 4194304\n\
-         tls:\n  enabled: true\n  port_https: {doh}\n  port_dns_over_tls: {dot}\n  \
+         cache_enabled: {cache}\n  cache_size: 4194304\n  \
+         bootstrap_dns: [\"{stub}\"]\n  use_private_ptr_resolvers: false\n  ratelimit: 0\n\
+         tls:\n  enabled: true\n  server_name: dns.example.com\n  port_dns_over_quic: 0\n  port_https: {doh}\n  port_dns_over_tls: {dot}\n  \
          certificate_path: {cert}\n  private_key_path: {key}\n\
          filters: [{{enabled: true, url: \"https://example.org/1.txt\", name: l1, id: 1}}, \
          {{enabled: false, url: \"https://example.org/2.txt\", name: l2, id: 2}}]\n\
-         filtering: {{protection_enabled: true, filtering_enabled: {filtering}, blocked_response_ttl: 10}}\n",
+         whitelist_filters: [{{enabled: true, url: \"https://example.org/3.txt\", name: a3, id: 3}}]\n\
+         filtering: {{protection_enabled: true, filtering_enabled: {filtering}, blocking_mode: default, \
+         filters_update_interval: 0, blocked_response_ttl: {BLOCKED_TTL}}}\n",
         cert = inputs.join("cert.pem").display(),
         key = inputs.join("key.pem").display(),
     );
@@ -398,7 +435,6 @@ fn cases() -> Vec<(&'static str, Vec<u8>)> {
         ("dnstype other", "typed.example.", TYPE_A),
         ("dnstype match", "typed.example.", TYPE_AAAA),
         ("allowlisted", "allowed.example.", TYPE_A),
-        ("hosts rule is forwarded", "hosts.example.", TYPE_A),
         ("root", ".", TYPE_A),
         ("nxdomain", "nx.example.", TYPE_A),
         ("nxdomain hit", "nx.example.", TYPE_A),
@@ -449,6 +485,48 @@ fn cases() -> Vec<(&'static str, Vec<u8>)> {
     add("response bit", msg);
     cases.push(("short garbage", vec![1, 2, 3]));
     cases.push(("bad body", vec![0, 9, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xff]));
+    cases
+}
+
+/// Questions whose answer the filter rules decide or must leave alone.
+fn filtered_cases() -> Vec<(String, Vec<u8>)> {
+    let names = [
+        "hosts.example.",
+        "sub.hosts.example.",
+        "multi.example.",
+        "MuLtI.Example.",
+        "v4only.example.",
+        "v6only.example.",
+        "alias1.example.",
+        "alias2.example.",
+        "upper.example.",
+        "mapped.example.",
+        "bare.example.",
+        "allowed-host.example.",
+        "both.example.",
+        "listed.example.",
+        "unlisted.example.",
+        "blocked.example.",
+        "a.blocked.example.",
+        "allowed.example.",
+        "typed.example.",
+        "wildcard.example.",
+        "re7.example.",
+        "plain.example.",
+    ];
+    let types = [
+        TYPE_A, TYPE_AAAA, TYPE_HTTPS, TYPE_MX, TYPE_TXT, TYPE_CNAME, TYPE_SOA, TYPE_PTR,
+    ];
+    let mut cases = Vec::new();
+    for name in names {
+        for qtype in types {
+            let mut msg = query(cases.len() as u16 + 1, name, qtype);
+            cases.push((format!("{name} {qtype}"), msg.pack().unwrap()));
+            msg.set_edns0(1232, qtype % 2 == 0);
+            msg.checking_disabled = true;
+            cases.push((format!("{name} {qtype} edns"), msg.pack().unwrap()));
+        }
+    }
     cases
 }
 
@@ -720,6 +798,76 @@ async fn same_replies_as_goslice() {
         diffs.len(),
         diffs.join("\n")
     );
+}
+
+/// The AdGuard Home binary that the coordinator builds.
+fn agh_go() -> PathBuf {
+    let paths = ["bin/agh-go", "../../bin/agh-go"];
+    paths
+        .iter()
+        .map(|path| root().join(path))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| panic!("build bin/agh-go first, see rust/HANDOFF.md"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filters_as_adguard_home() {
+    compare_filtered(&agh_go()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filters_as_goslice() {
+    let work = Dir::new("filter-work");
+    compare_filtered(&goslice(&work)).await;
+}
+
+/// Compares what the filter rules decide with a Go server.
+async fn compare_filtered(other: &Path) {
+    let upstream = stub().await;
+    for filtering in [true, false] {
+        let name = other.file_name().unwrap().to_str().unwrap();
+        let go = start(other, &format!("other-{name}"), upstream, false, filtering);
+        let rust = start(
+            Path::new(env!("CARGO_BIN_EXE_agh-slice")),
+            &format!("filter-rust-{name}"),
+            upstream,
+            false,
+            filtering,
+        );
+        let tls13 = &rustls::version::TLS13;
+        let mut dot_go = tls(go.dot, &[], tls13).await.unwrap();
+        let mut dot_rust = tls(rust.dot, &[], tls13).await.unwrap();
+        let mut diffs = Vec::new();
+        for (label, packet) in filtered_cases() {
+            // Forwarded replies differ in how AdGuard Home sets up its proxy
+            // (DNSSEC, EDNS), which is not what this test is about.
+            let replies = [
+                (
+                    "udp",
+                    over_udp(&rust, &packet).await.unwrap(),
+                    over_udp(&go, &packet).await.unwrap(),
+                ),
+                (
+                    "dot",
+                    over_stream(&mut dot_rust, &packet).await,
+                    over_stream(&mut dot_go, &packet).await,
+                ),
+            ];
+            for (transport, a, b) in replies {
+                let forwarded = |reply: &str| reply.contains("ttl: 3600,");
+
+                if a != b && !(forwarded(&a) && forwarded(&b)) {
+                    diffs.push(format!("{transport} {label}:\n  rust: {a}\n  go:   {b}"));
+                }
+            }
+        }
+        assert!(
+            diffs.is_empty(),
+            "filtering={filtering}: {} differences:\n{}",
+            diffs.len(),
+            diffs.join("\n")
+        );
+    }
 }
 
 /// Neither server may stop answering after hostile input.

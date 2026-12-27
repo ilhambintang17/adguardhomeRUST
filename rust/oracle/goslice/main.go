@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -42,19 +43,47 @@ type sliceConfig struct {
 		CertificatePath string `yaml:"certificate_path"`
 		PrivateKeyPath  string `yaml:"private_key_path"`
 	} `yaml:"tls"`
-	Filters []struct {
-		ID      int64 `yaml:"id"`
-		Enabled bool  `yaml:"enabled"`
-	} `yaml:"filters"`
-	Filtering struct {
+	Filters          []filterConfig `yaml:"filters"`
+	WhitelistFilters []filterConfig `yaml:"whitelist_filters"`
+	Filtering        struct {
 		ProtectionEnabled  bool   `yaml:"protection_enabled"`
 		FilteringEnabled   bool   `yaml:"filtering_enabled"`
 		BlockedResponseTTL uint32 `yaml:"blocked_response_ttl"`
+		BlockingMode       string `yaml:"blocking_mode"`
 	} `yaml:"filtering"`
+}
+
+type filterConfig struct {
+	ID      int64 `yaml:"id"`
+	Enabled bool  `yaml:"enabled"`
+}
+
+// newEngine loads the enabled lists from the work directory.
+func newEngine(workDir string, filters []filterConfig) (engine *urlfilter.DNSEngine) {
+	var lists []filterlist.Interface
+	for _, f := range filters {
+		if !f.Enabled {
+			continue
+		}
+
+		fl, err := filterlist.NewFile(&filterlist.FileConfig{
+			Path:           filepath.Join(workDir, "data", "filters", fmt.Sprintf("%d.txt", f.ID)),
+			ID:             rules.ListID(f.ID),
+			IgnoreCosmetic: true,
+		})
+		must(err)
+		lists = append(lists, fl)
+	}
+
+	storage, err := filterlist.NewRuleStorage(lists)
+	must(err)
+
+	return urlfilter.NewDNSEngine(storage)
 }
 
 type sliceHandler struct {
 	engine  *urlfilter.DNSEngine
+	allow   *urlfilter.DNSEngine
 	enabled bool
 	ttl     uint32
 }
@@ -62,17 +91,122 @@ type sliceHandler struct {
 func (h *sliceHandler) ServeDNS(ctx context.Context, p *proxy.Proxy, dctx *proxy.DNSContext) error {
 	req := dctx.Req
 	if h.enabled && len(req.Question) > 0 {
-		q := req.Question[0]
-		host := strings.TrimSuffix(strings.ToLower(q.Name), ".")
-		if res, matched := h.engine.MatchRequest(&urlfilter.DNSRequest{
-			Hostname: host,
-			DNSType:  q.Qtype,
-		}); matched && res.NetworkRule != nil && !res.NetworkRule.Whitelist {
-			dctx.Res = defaultBlockReply(req, q, h.ttl)
+		if res := h.filtered(req); res != nil {
+			dctx.Res = res
+
 			return nil
 		}
 	}
+
 	return p.Resolve(ctx, dctx)
+}
+
+// filtered returns the reply for a filtered question in the default blocking
+// mode, as CheckHost and genDNSFilterMessage of AdGuard Home decide it, or nil.
+func (h *sliceHandler) filtered(req *dns.Msg) (resp *dns.Msg) {
+	q := req.Question[0]
+	ufReq := &urlfilter.DNSRequest{
+		Hostname: strings.ToLower(strings.TrimSuffix(q.Name, ".")),
+		DNSType:  q.Qtype,
+	}
+	if ufReq.Hostname == "" {
+		return nil
+	}
+
+	if _, ok := h.allow.MatchRequest(ufReq); ok {
+		return nil
+	}
+
+	res, ok := h.engine.MatchRequest(ufReq)
+	if !ok {
+		return nil
+	}
+
+	// Only hosts-file rules of the asked family give addresses.
+	var hostRules []*rules.HostRule
+	switch {
+	case res.NetworkRule != nil:
+		if res.NetworkRule.Whitelist {
+			return nil
+		}
+	case len(res.HostRulesV4) == 0 && len(res.HostRulesV6) == 0:
+		return nil
+	case q.Qtype == dns.TypeA:
+		hostRules = res.HostRulesV4
+	case q.Qtype == dns.TypeAAAA:
+		hostRules = res.HostRulesV6
+	}
+
+	var ips []netip.Addr
+	for _, r := range hostRules {
+		if !slices.Contains(ips, r.IP) {
+			ips = append(ips, r.IP)
+		}
+	}
+
+	return h.blockReply(req, ips)
+}
+
+// blockReply builds the reply of AdGuard Home's default blocking mode.
+func (h *sliceHandler) blockReply(req *dns.Msg, ips []netip.Addr) (resp *dns.Msg) {
+	q := req.Question[0]
+	resp = (&dns.Msg{}).SetReply(req)
+	resp.RecursionAvailable = true
+	resp.Compress = true
+	if opt := req.IsEdns0(); opt != nil {
+		resp.SetEdns0(opt.UDPSize(), opt.Do())
+	}
+
+	hdr := dns.RR_Header{Name: q.Name, Rrtype: q.Qtype, Class: dns.ClassINET, Ttl: h.ttl}
+	switch q.Qtype {
+	case dns.TypeA:
+		if len(ips) == 0 {
+			ips = []netip.Addr{netip.IPv4Unspecified()}
+		}
+
+		for _, ip := range ips {
+			resp.Answer = append(resp.Answer, &dns.A{Hdr: hdr, A: ip.AsSlice()})
+		}
+	case dns.TypeAAAA:
+		if len(ips) == 0 {
+			ips = []netip.Addr{netip.IPv6Unspecified()}
+		}
+
+		for _, ip := range ips {
+			resp.Answer = append(resp.Answer, &dns.AAAA{Hdr: hdr, AAAA: ip.AsSlice()})
+		}
+	case dns.TypeHTTPS:
+		// An empty answer, without an authority section.
+	default:
+		resp.Ns = []dns.RR{h.soa(q.Name)}
+	}
+
+	return resp
+}
+
+// soa is the authority record of AdGuard Home's negative replies.
+func (h *sliceHandler) soa(zone string) (rr dns.RR) {
+	const defaultTTL = 3600
+
+	soa := &dns.SOA{
+		Refresh: 1800,
+		Retry:   900,
+		Expire:  604800,
+		Minttl:  86400,
+		Ns:      "fake-for-negative-caching.adguard.com.",
+		Serial:  100500,
+		Hdr:     dns.RR_Header{Name: zone, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: h.ttl},
+		Mbox:    "hostmaster.",
+	}
+	if soa.Hdr.Ttl == 0 {
+		soa.Hdr.Ttl = defaultTTL
+	}
+
+	if zone != "." {
+		soa.Mbox += zone
+	}
+
+	return soa
 }
 
 func main() {
@@ -87,25 +221,10 @@ func main() {
 	var cfg sliceConfig
 	must(yaml.Unmarshal(data, &cfg))
 
-	var lists []filterlist.Interface
-	for _, f := range cfg.Filters {
-		if !f.Enabled {
-			continue
-		}
-		p := filepath.Join(*workDir, "data", "filters", fmt.Sprintf("%d.txt", f.ID))
-		fl, err := filterlist.NewFile(&filterlist.FileConfig{
-			Path:           p,
-			ID:             rules.ListID(f.ID),
-			IgnoreCosmetic: true,
-		})
-		must(err)
-		defer func() { _ = fl.Close() }()
-		lists = append(lists, fl)
+	// The slice has only the default mode; another would be answered wrongly.
+	if m := cfg.Filtering.BlockingMode; m != "" && m != "default" {
+		must(fmt.Errorf("blocking_mode: %q is not supported", m))
 	}
-
-	storage, err := filterlist.NewRuleStorage(lists)
-	must(err)
-	engine := urlfilter.NewDNSEngine(storage)
 
 	var ups []upstream.Upstream
 	for _, u := range cfg.DNS.UpstreamDNS {
@@ -120,7 +239,8 @@ func main() {
 		CacheEnabled:   cfg.DNS.CacheEnabled,
 		CacheSizeBytes: datasize.ByteSize(cfg.DNS.CacheSize),
 		RequestHandler: &sliceHandler{
-			engine:  engine,
+			engine:  newEngine(*workDir, cfg.Filters),
+			allow:   newEngine(*workDir, cfg.WhitelistFilters),
 			enabled: cfg.Filtering.ProtectionEnabled && cfg.Filtering.FilteringEnabled,
 			ttl:     cfg.Filtering.BlockedResponseTTL,
 		},
@@ -163,25 +283,6 @@ func main() {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
 	must(prx.Shutdown(ctx))
-}
-
-func defaultBlockReply(req *dns.Msg, q dns.Question, ttl uint32) *dns.Msg {
-	resp := new(dns.Msg)
-	resp.SetReply(req)
-	resp.RecursionAvailable = true
-	switch q.Qtype {
-	case dns.TypeA:
-		resp.Answer = []dns.RR{&dns.A{
-			Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ttl},
-			A:   net.IPv4zero,
-		}}
-	case dns.TypeAAAA:
-		resp.Answer = []dns.RR{&dns.AAAA{
-			Hdr:  dns.RR_Header{Name: q.Name, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: ttl},
-			AAAA: net.IPv6zero,
-		}}
-	}
-	return resp
 }
 
 func must(err error) {
