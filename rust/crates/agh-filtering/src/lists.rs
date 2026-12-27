@@ -62,6 +62,8 @@ pub struct FilteringStatus {
 pub enum ListError {
     /// Status 400 in the API.
     BadRequest(String),
+    /// Status 422 in the API.
+    Unprocessable(String),
     /// Status 500 in the API.
     Internal(String),
 }
@@ -69,7 +71,7 @@ pub enum ListError {
 impl std::fmt::Display for ListError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::BadRequest(s) | Self::Internal(s) => f.write_str(s),
+            Self::BadRequest(s) | Self::Unprocessable(s) | Self::Internal(s) => f.write_str(s),
         }
     }
 }

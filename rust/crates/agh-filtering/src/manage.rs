@@ -9,6 +9,7 @@ use agh_base::netip::Addr;
 use crate::blocked::BlockedServices;
 use crate::dnsfilter::{BlockingMode, DnsFilter};
 use crate::lists::ListError;
+use crate::result::FilterResult;
 use crate::rewrites::LegacyRewrite;
 use crate::safesearch::SafeSearchConfig;
 
@@ -169,10 +170,34 @@ impl DnsFilter {
     pub fn set_blocked_services(&self, services: BlockedServices) -> Result<(), ListError> {
         services
             .validate()
-            .map_err(|err| bad(format!("validating: {err}")))?;
+            .map_err(|err| ListError::Unprocessable(format!("validating: {err}")))?;
         self.conf.write().blocked_services = Some(services);
 
         Ok(())
+    }
+
+    /// The `check_host` operation: the result for a host with filtering and
+    /// protection on.  `client` is an address, a ClientID, or empty.
+    pub async fn check_host_as(
+        &self,
+        host: &str,
+        qtype: u16,
+        client: &str,
+    ) -> Result<FilterResult, ListError> {
+        let mut setts = self.settings();
+        setts.filtering_enabled = true;
+        setts.protection_enabled = true;
+        match Addr::try_parse(client.as_bytes()) {
+            Some(addr) => self.apply_additional_filtering(&addr, "", &mut setts),
+            None if !client.is_empty() => {
+                self.apply_additional_filtering(&Addr::default(), client, &mut setts);
+            }
+            None => self.apply_blocked_services(&mut setts),
+        }
+
+        self.check_host(host, qtype, &setts).await.map_err(|err| {
+            ListError::Internal(format!("couldn't apply filtering: {host}: {err}"))
+        })
     }
 
     pub fn safe_search_config(&self) -> SafeSearchConfig {

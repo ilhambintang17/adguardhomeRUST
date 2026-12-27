@@ -1,0 +1,818 @@
+//! The differential test of the operations on lists and settings against
+//! `rust/oracle/filtering/ops`, which runs the HTTP handlers of Go.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use agh_filtering::safesearch::{DefaultSafeSearch, SafeSearchConfig};
+use agh_filtering::{BlockedServices, Config, DnsFilter, LegacyRewrite, ListError};
+use agh_json::Value;
+use common::{StubClient, TempDir};
+
+fn parse(text: &str) -> Value {
+    let mut value = Value::Null;
+    agh_json::unmarshal(text.as_bytes(), &mut value).unwrap();
+
+    value
+}
+
+fn string(value: &str) -> Value {
+    Value::String(value.into())
+}
+
+fn number(n: impl Into<f64>) -> Value {
+    Value::Number(n.into())
+}
+
+fn object(fields: Vec<(&str, Value)>) -> Value {
+    Value::Object(
+        fields
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+    )
+}
+
+fn json(value: &Value) -> String {
+    String::from_utf8(agh_json::marshal(value).unwrap()).unwrap()
+}
+
+fn get<'a>(value: &'a Value, name: &str) -> &'a Value {
+    match value {
+        Value::Object(fields) => fields.get(name).unwrap_or(&Value::Null),
+        _ => &Value::Null,
+    }
+}
+
+fn text(value: &Value) -> &str {
+    match value {
+        Value::String(s) => s,
+        _ => "",
+    }
+}
+
+fn items(value: &Value) -> &[Value] {
+    match value {
+        Value::Array(a) => a,
+        _ => &[],
+    }
+}
+
+struct Go {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: BufReader<ChildStdout>,
+}
+
+impl Go {
+    fn start(dir: &TempDir) -> (Self, String) {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut child = Command::new("go")
+            .current_dir(root)
+            .args(["run", "./rust/oracle/filtering/ops"])
+            .arg(dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let mut go = Self {
+            child,
+            input,
+            output,
+        };
+        let base = text(&go.read()).to_owned();
+
+        (go, base)
+    }
+
+    fn read(&mut self) -> Value {
+        let mut line = String::new();
+        assert!(self.output.read_line(&mut line).unwrap() > 0, "oracle died");
+
+        parse(&line)
+    }
+
+    fn send(&mut self, value: &Value) -> Value {
+        let mut line = json(value);
+        line.push('\n');
+        self.input
+            .as_mut()
+            .unwrap()
+            .write_all(line.as_bytes())
+            .unwrap();
+
+        self.read()
+    }
+}
+
+impl Drop for Go {
+    fn drop(&mut self) {
+        self.input = None;
+        let _ = self.child.wait();
+    }
+}
+
+/// A request of the API: the method, the path, and the body.
+struct Request {
+    method: &'static str,
+    path: String,
+    body: Value,
+}
+
+struct Rust {
+    filter: DnsFilter,
+    client: Arc<StubClient>,
+    runtime: tokio::runtime::Runtime,
+}
+
+fn failure(err: ListError) -> (u16, String) {
+    let status = match err {
+        ListError::BadRequest(_) => 400,
+        ListError::Unprocessable(_) => 422,
+        ListError::Internal(_) => 500,
+    };
+
+    (status, format!("{err}\n"))
+}
+
+fn done(res: Result<(), ListError>, ok: &str) -> (u16, String) {
+    match res {
+        Ok(()) => (200, ok.into()),
+        Err(err) => failure(err),
+    }
+}
+
+fn entry(value: &Value) -> (&str, &str, Option<bool>) {
+    let enabled = match get(value, "enabled") {
+        Value::Bool(b) => Some(*b),
+        _ => None,
+    };
+
+    (
+        text(get(value, "domain")),
+        text(get(value, "answer")),
+        enabled,
+    )
+}
+
+fn list_json(flt: &agh_filtering::FilterYaml) -> Value {
+    object(vec![
+        ("url", string(&flt.url)),
+        ("name", string(&flt.name)),
+        ("enabled", Value::Bool(flt.enabled)),
+        ("rules_count", number(flt.rules_count as u32)),
+        ("id", number(flt.id as f64)),
+    ])
+}
+
+impl Rust {
+    fn new(dir: &TempDir) -> Self {
+        let client = Arc::new(StubClient::default());
+        let mut conf = Config::new(dir.path().join("rdata"), client.clone());
+        conf.safe_fs_patterns = vec![format!("{}/local/*", dir.path().display())];
+        conf.max_http_size = 4096;
+        conf.filtering_enabled = true;
+        conf.protection_enabled = true;
+        conf.safe_search = Some(Arc::new(
+            DefaultSafeSearch::new(
+                &SafeSearchConfig::default(),
+                4096,
+                Duration::from_secs(60),
+            )
+            .unwrap(),
+        ));
+        conf.blocked_services = Some(BlockedServices {
+            schedule: agh_json::schedule::Weekly::empty(),
+            ..BlockedServices::default()
+        });
+        let filter = DnsFilter::new(conf).unwrap();
+        filter.enable_filters(false);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        Self {
+            filter,
+            client,
+            runtime,
+        }
+    }
+
+    fn call(&self, request: &Request) -> (u16, String) {
+        let (path, query) = request
+            .path
+            .split_once('?')
+            .unwrap_or((&request.path, ""));
+        let body = &request.body;
+        let flag = |name: &str| get(body, name) == &Value::Bool(true);
+        let str_of = |name: &str| text(get(body, name));
+        let f = &self.filter;
+        match path {
+            "/control/filtering/add_url" => {
+                let res = self.runtime.block_on(f.add_url(
+                    str_of("url"),
+                    str_of("name"),
+                    flag("whitelist"),
+                ));
+                match res {
+                    Ok(n) => (200, format!("OK {n} rules\n")),
+                    Err(err) => failure(err),
+                }
+            }
+            "/control/filtering/remove_url" => {
+                let n = self
+                    .runtime
+                    .block_on(f.remove_url(str_of("url"), flag("whitelist")));
+                (200, format!("OK {n} rules\n"))
+            }
+            "/control/filtering/set_url" => {
+                let data = get(body, "data");
+                let res = self.runtime.block_on(f.set_url(
+                    str_of("url"),
+                    text(get(data, "url")),
+                    text(get(data, "name")),
+                    get(data, "enabled") == &Value::Bool(true),
+                    flag("whitelist"),
+                ));
+                done(res, "")
+            }
+            "/control/filtering/set_rules" => {
+                let rules = items(get(body, "rules"))
+                    .iter()
+                    .map(|r| text(r).to_owned())
+                    .collect();
+                f.set_user_rules(rules);
+                (200, String::new())
+            }
+            "/control/filtering/refresh" => {
+                match self.runtime.block_on(f.refresh(flag("whitelist"))) {
+                    Ok(n) => (200, json(&object(vec![("updated", number(n as u32))]))),
+                    Err(err) => failure(err),
+                }
+            }
+            "/control/filtering/config" => {
+                let Value::Number(interval) = get(body, "interval") else {
+                    unreachable!()
+                };
+                done(
+                    f.set_filtering_config(flag("enabled"), *interval as u32),
+                    "",
+                )
+            }
+            "/control/filtering/status" => {
+                let status = f.status();
+                let lists = |flts: &[agh_filtering::FilterYaml]| {
+                    if flts.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::Array(flts.iter().map(list_json).collect())
+                    }
+                };
+                let rules = status.user_rules.iter().map(|r| string(r)).collect();
+                (
+                    200,
+                    json(&object(vec![
+                        ("filters", lists(&status.filters)),
+                        ("whitelist_filters", lists(&status.whitelist_filters)),
+                        ("user_rules", Value::Array(rules)),
+                        ("interval", number(status.interval_hours)),
+                        ("enabled", Value::Bool(status.enabled)),
+                    ])),
+                )
+            }
+            "/control/filtering/check_host" => {
+                let mut name = "";
+                let mut qtype = 1;
+                let mut client = "";
+                for pair in query.split('&') {
+                    match pair.split_once('=') {
+                        Some(("name", v)) => name = v,
+                        Some(("qtype", "AAAA")) => qtype = 28,
+                        Some(("qtype", "HTTPS")) => qtype = 65,
+                        Some(("client", v)) => client = v,
+                        _ => {}
+                    }
+                }
+                match self.runtime.block_on(f.check_host_as(name, qtype, client)) {
+                    Ok(r) => (200, check_json(&r)),
+                    Err(err) => failure(err),
+                }
+            }
+            "/control/rewrite/list" => {
+                let list = f.rewrites().into_iter().map(|r| {
+                    object(vec![
+                        ("domain", string(&r.domain)),
+                        ("answer", string(&r.answer)),
+                        ("enabled", Value::Bool(r.enabled)),
+                    ])
+                });
+                (200, json(&Value::Array(list.collect())))
+            }
+            "/control/rewrite/add" => {
+                let (domain, answer, enabled) = entry(body);
+                let rewrite = LegacyRewrite::new(domain, answer, enabled.unwrap_or(true));
+                done(f.add_rewrite(rewrite), "")
+            }
+            "/control/rewrite/delete" => {
+                let (domain, answer, _) = entry(body);
+                f.delete_rewrite(domain, answer);
+                (200, String::new())
+            }
+            "/control/rewrite/update" => {
+                let (old_domain, old_answer, _) = entry(get(body, "target"));
+                let (domain, answer, enabled) = entry(get(body, "update"));
+                done(
+                    f.update_rewrite((old_domain, old_answer), domain, answer, enabled),
+                    "",
+                )
+            }
+            "/control/rewrite/settings" => (
+                200,
+                json(&object(vec![(
+                    "enabled",
+                    Value::Bool(f.rewrites_enabled()),
+                )])),
+            ),
+            "/control/rewrite/settings/update" => {
+                f.set_rewrites_enabled(flag("enabled"));
+                (200, String::new())
+            }
+            "/control/blocked_services/update" => {
+                let ids = items(get(body, "ids"))
+                    .iter()
+                    .map(|r| text(r).to_owned())
+                    .collect();
+                let services = BlockedServices {
+                    schedule: agh_json::schedule::Weekly::empty(),
+                    ids,
+                };
+                done(f.set_blocked_services(services), "")
+            }
+            "/control/safesearch/settings" => {
+                let conf = SafeSearchConfig {
+                    enabled: flag("enabled"),
+                    bing: flag("bing"),
+                    duckduckgo: flag("duckduckgo"),
+                    ecosia: flag("ecosia"),
+                    google: flag("google"),
+                    pixabay: flag("pixabay"),
+                    yandex: flag("yandex"),
+                    youtube: flag("youtube"),
+                };
+                done(f.set_safe_search_config(conf), "OK\n")
+            }
+            other => panic!("unknown path {other}"),
+        }
+    }
+}
+
+fn check_json(r: &agh_filtering::FilterResult) -> String {
+    let rules = r.rules.iter().map(|rule| {
+        object(vec![
+            ("text", string(&rule.text)),
+            ("filter_list_id", number(rule.filter_list_id as f64)),
+        ])
+    });
+    let ips = if r.ip_list.is_empty() {
+        Value::Null
+    } else {
+        Value::Array(r.ip_list.iter().map(|ip| string(&ip.to_string())).collect())
+    };
+
+    json(&object(vec![
+        ("reason", string(r.reason.api_name())),
+        ("rules", Value::Array(rules.collect())),
+        ("service_name", string(&r.service_name)),
+        ("cname", string(&r.canon_name)),
+        ("ip_addrs", ips),
+    ]))
+}
+
+/// Replaces the list IDs, which start at the current time, with the URL of the
+/// list, and drops the update times.
+fn normalize(body: &str, ids: &HashMap<u64, String>) -> String {
+    if !body.starts_with(['{', '[']) {
+        return body.to_owned();
+    }
+
+    fn walk(value: &mut Value, ids: &HashMap<u64, String>) {
+        match value {
+            Value::Array(a) => a.iter_mut().for_each(|v| walk(v, ids)),
+            Value::Object(fields) => {
+                fields.remove("last_updated");
+                for name in ["id", "filter_list_id"] {
+                    if let Some(Value::Number(n)) = fields.get(name)
+                        && let Some(url) = ids.get(&(*n as u64))
+                    {
+                        let url = url.clone();
+                        fields.insert(name.into(), Value::String(url));
+                    }
+                }
+                fields.values_mut().for_each(|v| walk(v, ids));
+            }
+            _ => {}
+        }
+    }
+
+    let mut value = parse(body);
+    walk(&mut value, ids);
+
+    json(&value)
+}
+
+/// The IDs of the lists in a status.
+fn ids(status: &str) -> HashMap<u64, String> {
+    let status = parse(status);
+    let mut ids = HashMap::new();
+    for key in ["filters", "whitelist_filters"] {
+        for flt in items(get(&status, key)) {
+            if let Value::Number(id) = get(flt, "id") {
+                ids.insert(*id as u64, format!("{key} {}", text(get(flt, "url"))));
+            }
+        }
+    }
+
+    ids
+}
+
+struct Both {
+    go: Go,
+    rust: Rust,
+    base: String,
+    history: Vec<String>,
+    dir: TempDir,
+}
+
+impl Both {
+    fn new() -> Self {
+        let dir = TempDir::new();
+        std::fs::create_dir_all(dir.path().join("local")).unwrap();
+        let (go, base) = Go::start(&dir);
+        let rust = Rust::new(&dir);
+
+        Self {
+            go,
+            rust,
+            base,
+            history: Vec::new(),
+            dir,
+        }
+    }
+
+    fn serve(&mut self, path: &str, status: u16, content: &str) {
+        self.history.push(format!("serve {path} {status} {content:?}"));
+        self.go.send(&object(vec![
+            ("serve", string(path)),
+            ("status", number(status)),
+            ("content", string(content)),
+        ]));
+        self.rust
+            .client
+            .set(&format!("{}{path}", self.base), status, content);
+    }
+
+    fn go_call(&mut self, method: &str, path: &str, body: &str) -> (u16, String) {
+        let resp = self.go.send(&object(vec![
+            ("method", string(method)),
+            ("path", string(path)),
+            ("body", string(body)),
+        ]));
+        let Value::Number(status) = get(&resp, "status") else {
+            panic!("no status")
+        };
+
+        (*status as u16, text(get(&resp, "body")).to_owned())
+    }
+
+    fn call(&mut self, request: &Request) -> (u16, String) {
+        let body = if request.body == Value::Null {
+            String::new()
+        } else {
+            json(&request.body)
+        };
+        self.history
+            .push(format!("{} {} {body}", request.method, request.path));
+
+        let want = self.go_call(request.method, &request.path, &body);
+        let got = self.rust.call(request);
+        if request.method != "GET" {
+            // As the oracle does: there is no updates loop here.
+            self.rust.filter.enable_filters(false);
+        }
+
+        let go_ids = ids(&self.go_call("GET", "/control/filtering/status", "").1);
+        let rust_status = self.rust.call(&Request {
+            method: "GET",
+            path: "/control/filtering/status".into(),
+            body: Value::Null,
+        });
+        let rust_ids = ids(&rust_status.1);
+        let want_norm = (want.0, normalize(&want.1, &go_ids));
+        let got_norm = (got.0, normalize(&got.1, &rust_ids));
+        assert!(
+            got_norm == want_norm,
+            "mismatch\nrust: {got_norm:?}\ngo:   {want_norm:?}\nhistory:\n{}",
+            self.history.join("\n"),
+        );
+
+        got
+    }
+
+    /// Compares the status and the checks of some hosts.
+    fn compare_state(&mut self) {
+        for path in ["/control/filtering/status", "/control/rewrite/list"] {
+            self.call(&Request {
+                method: "GET",
+                path: path.into(),
+                body: Value::Null,
+            });
+        }
+    }
+
+    fn check(&mut self, host: &str, qtype: &str, client: &str) {
+        self.call(&Request {
+            method: "GET",
+            path: format!(
+                "/control/filtering/check_host?name={host}&qtype={qtype}&client={client}"
+            ),
+            body: Value::Null,
+        });
+    }
+}
+
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+
+        (self.0 % n as u64) as usize
+    }
+
+    fn flag(&mut self) -> bool {
+        self.below(2) == 0
+    }
+
+    fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+        from[self.below(from.len())]
+    }
+}
+
+const PATHS: &[&str] = &["/a", "/b", "/c", "/d"];
+
+const CONTENTS: &[&str] = &[
+    "",
+    "# only a comment\n",
+    "||a.example^\n",
+    "||a.example^\n||b.example^\n",
+    "! Title: Named\n||b.example^\n0.0.0.0 c.example\n",
+    "! Title: Other\n@@||a.example^\n",
+    "<!DOCTYPE html>\n<html></html>",
+    "||c.example^\n\u{1}binary",
+    "||d.example^$dnsrewrite=NOERROR;A;192.0.2.1\n",
+    "  ||a.example^  \r\n\r\n! comment\r\n",
+];
+
+const HOSTS: &[&str] = &[
+    "a.example",
+    "b.example",
+    "c.example",
+    "d.example",
+    "r.example",
+    "www.google.com",
+    "youtube.com",
+    "yandex.ru",
+];
+
+const DOMAINS: &[&str] = &["r.example", "R.Example", "*.example", "a.example"];
+
+const ANSWERS: &[&str] = &[
+    "192.0.2.9",
+    "2001:db8::9",
+    "a.example",
+    "A",
+    "AAAA",
+    "",
+    "bad answer",
+];
+
+fn url(both: &Both, random: &mut Random) -> String {
+    let local = both.dir.path().join("local");
+    let local = local.display();
+    match random.below(12) {
+        0 => format!("{local}/one.txt"),
+        1 => format!("{local}/two.txt"),
+        2 => format!("{local}/missing.txt"),
+        3 => format!("{}/outside.txt", both.dir.path().display()),
+        4 => random
+            // "http://" passes validation in both, and the error then is the client's.
+            .pick(&["", "ftp://x/y", "notaurl", "http://[::1", "//x", "a b"])
+            .into(),
+        _ => format!("{}{}", both.base, random.pick(PATHS)),
+    }
+}
+
+fn rewrite_entry(random: &mut Random) -> Vec<(&'static str, Value)> {
+    let mut fields = vec![
+        ("domain", string(random.pick(DOMAINS))),
+        ("answer", string(random.pick(ANSWERS))),
+    ];
+    if random.flag() {
+        fields.push(("enabled", Value::Bool(random.flag())));
+    }
+
+    fields
+}
+
+fn operation(both: &mut Both, random: &mut Random) {
+    let kind = random.below(20);
+    match kind {
+        0 | 1 => {
+            let path = random.pick(PATHS);
+            let status = [200, 200, 200, 404, 500][random.below(5)];
+            let content = random.pick(CONTENTS);
+            both.serve(path, status, content);
+        }
+        2 => {
+            let name = random.pick(&["one.txt", "two.txt", "outside.txt"]);
+            let dir = match name {
+                "outside.txt" => both.dir.path().to_owned(),
+                _ => both.dir.path().join("local"),
+            };
+            let content = random.pick(CONTENTS);
+            both.history.push(format!("write {name} {content:?}"));
+            std::fs::write(dir.join(name), content).unwrap();
+        }
+        3..=5 => {
+            let body = object(vec![
+                ("url", string(&url(both, random))),
+                ("name", string(random.pick(&["", "", "mine"]))),
+                ("whitelist", Value::Bool(random.below(4) == 0)),
+            ]);
+            post_to(both, "POST", "/control/filtering/add_url", body);
+        }
+        6 => {
+            let body = object(vec![
+                ("url", string(&url(both, random))),
+                ("whitelist", Value::Bool(random.below(4) == 0)),
+            ]);
+            post_to(both, "POST", "/control/filtering/remove_url", body);
+        }
+        7 | 8 => {
+            let old = url(both, random);
+            let new = if random.flag() {
+                old.clone()
+            } else {
+                url(both, random)
+            };
+            let data = object(vec![
+                ("url", string(&new)),
+                ("name", string(random.pick(&["", "n"]))),
+                ("enabled", Value::Bool(random.below(3) != 0)),
+            ]);
+            let body = object(vec![
+                ("url", string(&old)),
+                ("data", data),
+                ("whitelist", Value::Bool(random.below(4) == 0)),
+            ]);
+            post_to(both, "POST", "/control/filtering/set_url", body);
+        }
+        9 => {
+            let body = object(vec![("whitelist", Value::Bool(random.below(4) == 0))]);
+            post_to(both, "POST", "/control/filtering/refresh", body);
+        }
+        10 => {
+            let rules = (0..random.below(3))
+                .map(|_| {
+                    string(random.pick(&[
+                        "||a.example^",
+                        "@@||b.example^",
+                        "||r.example^",
+                        "||a.example^$client=192.0.2.7",
+                    ]))
+                })
+                .collect();
+            let body = object(vec![("rules", Value::Array(rules))]);
+            post_to(both, "POST", "/control/filtering/set_rules", body);
+        }
+        11 => {
+            let body = object(vec![
+                ("enabled", Value::Bool(random.below(4) != 0)),
+                ("interval", number([0, 1, 24, 8760, 8761][random.below(5)])),
+            ]);
+            post_to(both, "POST", "/control/filtering/config", body);
+        }
+        12 | 13 => {
+            let body = object(rewrite_entry(random));
+            post_to(both, "POST", "/control/rewrite/add", body);
+        }
+        14 => {
+            let body = object(rewrite_entry(random));
+            post_to(both, "POST", "/control/rewrite/delete", body);
+        }
+        15 => {
+            let target = object(rewrite_entry(random));
+            let update = object(rewrite_entry(random));
+            let body = object(vec![("target", target), ("update", update)]);
+            post_to(both, "PUT", "/control/rewrite/update", body);
+        }
+        16 => {
+            let body = object(vec![("enabled", Value::Bool(random.below(4) != 0))]);
+            post_to(both, "PUT", "/control/rewrite/settings/update", body);
+        }
+        17 => {
+            let ids = (0..random.below(3))
+                .map(|_| string(random.pick(&["youtube", "facebook", "nope", "x y"])))
+                .collect();
+            let body = object(vec![("ids", Value::Array(ids))]);
+            post_to(both, "PUT", "/control/blocked_services/update", body);
+        }
+        18 => {
+            let fields = [
+                "enabled",
+                "bing",
+                "duckduckgo",
+                "ecosia",
+                "google",
+                "pixabay",
+                "yandex",
+                "youtube",
+            ];
+            let body = fields
+                .into_iter()
+                .map(|k| (k, Value::Bool(random.below(3) != 0)))
+                .collect();
+            post_to(both, "PUT", "/control/safesearch/settings", object(body));
+        }
+        _ => both.compare_state(),
+    }
+
+    let host = random.pick(HOSTS);
+    let qtype = random.pick(&["A", "AAAA", "HTTPS"]);
+    let client = random.pick(&["", "", "192.0.2.7", "kid"]);
+    both.check(host, qtype, client);
+}
+
+fn post_to(both: &mut Both, method: &'static str, path: &str, body: Value) {
+    both.call(&Request {
+        method,
+        path: path.into(),
+        body,
+    });
+}
+
+#[test]
+fn differential_operations() {
+    let seconds: u64 = std::env::var("AGH_FUZZ_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5);
+    let seed: u64 = std::env::var("AGH_FUZZ_SEED")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as u64
+        })
+        .max(1);
+    let mut random = Random(seed);
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let mut sequences = 0u32;
+    let mut operations = 0u32;
+    let mut statuses = BTreeMap::new();
+    while Instant::now() < deadline {
+        eprintln!("sequence {sequences} of seed {seed}");
+        let mut both = Both::new();
+        for path in PATHS {
+            let content = random.pick(CONTENTS);
+            both.serve(path, 200, content);
+        }
+        for _ in 0..80 {
+            operation(&mut both, &mut random);
+            operations += 1;
+        }
+        both.compare_state();
+        for line in &both.history {
+            if let Some(path) = line.strip_prefix("POST ") {
+                let path = path.split(' ').next().unwrap_or_default().to_owned();
+                *statuses.entry(path).or_insert(0u32) += 1;
+            }
+        }
+        sequences += 1;
+    }
+    eprintln!("operations fuzz: {sequences} sequences, {operations} operations, {statuses:?}");
+}
