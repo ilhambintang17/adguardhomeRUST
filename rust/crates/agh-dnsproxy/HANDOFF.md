@@ -3,9 +3,11 @@
 ## Current takeover state — 2026-12-27
 
 Branch `s3-dnsproxy`, worktree `.worktrees/s3-dnsproxy`. The latest scoped test
-commit is `a29af82` (`wip: add DoT and truncated DoQ cases`). It adds serial
-DoT reuse/restart, a stalled pooled DoT deadline, and truncated DoQ listener
-cases. They are not yet run because the Cargo slot is held by the DHCP agent.
+commit is `7d15969` (`wip: cover concurrent DoT exchanges`), following
+`a29af82` (`wip: add DoT and truncated DoQ cases`). Together they add serial
+and concurrent DoT reuse/restart, a stalled pooled DoT deadline, and truncated
+DoQ listener cases. They are not yet run because the Cargo slot is held by the
+DHCP agent.
 `rustfmt --edition 2024 --check` and `git diff --check` passed on the test
 changes; this does not establish compilation or behavior.
 
