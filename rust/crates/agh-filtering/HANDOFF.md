@@ -18,6 +18,13 @@ keeps Go's visible old fields and its checksum-reset behavior. New tests
 unverified. The exact Go HTML `bad_rules` case still lacks a Rust set-URL/API
 rollback test.
 
+Expected pre-fix outcomes (reasoned from `14582d68`, not yet run):
+`older_engine_snapshot_cannot_restore_disabled_rules` should fail because the
+old enabled snapshot is stored last and `old.example` remains filtered;
+`set_url_serializes_with_refresh` should fail because an overlapping forced
+refresh returns `Some((1, false))` instead of `None`. Do not mark either RED
+until the pre-fix source is actually tested after the slot is available.
+
 ## Next commands (after Cargo slot release)
 
 Run from `rust/`, with the worktree-unique temporary paths below:
