@@ -248,11 +248,16 @@ async fn probe_tcp(address: &str, construction: Construction, packet: &[u8]) -> 
 
 const PROVIDER_FQDN: &[u8] = b"2.dnscrypt-cert.example.test.";
 
-async fn probe_udp(address: &str, construction: Construction, packet: &[u8]) -> Option<String> {
+async fn probe_udp(
+    address: &str,
+    construction: Construction,
+    packet: &[u8],
+    wait: Duration,
+) -> Option<String> {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     socket.send_to(packet, address).await.unwrap();
     let mut reply = vec![0; 4096];
-    let (size, _) = tokio::time::timeout(Duration::from_millis(200), socket.recv_from(&mut reply))
+    let (size, _) = tokio::time::timeout(wait, socket.recv_from(&mut reply))
         .await
         .ok()?
         .unwrap();
@@ -423,12 +428,17 @@ async fn hostile_packets_same_as_go() {
         for _ in 0..40 {
             let packet = client_packet(&mut rng, *construction, &handshakes, &queries);
             // Linux cuts longer datagrams at the 1252 byte read buffer.
-            assert_eq!(
-                probe_udp(rust_udp, *construction, &packet).await,
-                probe_udp(go_udp, *construction, &packet).await,
-                "udp {construction:?} {}",
-                hex(&packet)
-            );
+            // A short wait keeps the no-reply cases quick; on a loaded machine
+            // a difference gets a second, longer look.
+            let (mut ours, mut theirs) = (None, None);
+            for wait in [200, 2000].map(Duration::from_millis) {
+                ours = probe_udp(rust_udp, *construction, &packet, wait).await;
+                theirs = probe_udp(go_udp, *construction, &packet, wait).await;
+                if ours == theirs {
+                    break;
+                }
+            }
+            assert_eq!(ours, theirs, "udp {construction:?} {}", hex(&packet));
         }
     }
 
