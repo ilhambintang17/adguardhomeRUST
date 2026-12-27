@@ -13,9 +13,10 @@ use agh_dnscrypt::{
 };
 use agh_dnsmsg::{Msg, RData, Record, TYPE_A, TYPE_TXT};
 use agh_dnsproxy::{
-    Config, ConnectionInfo, DnsCryptUpstream, Doh3Upstream, DohRaceUpstream, DohUpstream,
-    DohVersion, DoqUpstream, DotUpstream, Exchange, Handler, Handling, ListenerConfig, Protocol,
-    Proxy, Request, Upstream, upstream_from_address, upstream_from_stamp,
+    BootstrapFuture, BootstrapResolver, Config, ConnectionInfo, DnsCryptUpstream, Doh3Upstream,
+    DohRaceUpstream, DohUpstream, DohVersion, DoqUpstream, DotUpstream, Exchange, Handler,
+    Handling, ListenerConfig, Protocol, Proxy, Request, Upstream,
+    dot_upstream_with_owned_bootstrap, upstream_from_address, upstream_from_stamp,
 };
 use bytes::{Buf, Bytes};
 use quinn::{Endpoint, crypto::rustls::QuicClientConfig};
@@ -899,6 +900,65 @@ async fn dot_upstream_deadlines_a_stalled_pooled_exchange() -> Result<(), Box<dy
     Ok(())
 }
 
+/// Answers every bootstrap lookup with the same candidates.
+struct FixedCandidates(Vec<std::net::IpAddr>);
+
+impl BootstrapResolver for FixedCandidates {
+    fn resolve<'a>(&'a self, _host: &'a str) -> BootstrapFuture<'a> {
+        Box::pin(async move { Ok(self.0.clone()) })
+    }
+}
+
+// Loopback counterpart of Go's TestUpstreamDoTBootstrap and
+// TestUpstreamsInvalidBootstrap: real TCP and TLS to bootstrapped addresses,
+// where the first candidate has no listener.
+#[tokio::test]
+async fn dot_owned_bootstrap_dials_past_dead_candidates() -> Result<(), Box<dyn Error>> {
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        ..Config::default()
+    })?);
+    let listeners = proxy
+        .listen(ListenerConfig {
+            tls: vec!["127.0.0.1:0".parse()?],
+            tls_config: Some(Arc::new(server_tls()?)),
+            ..ListenerConfig::default()
+        })
+        .await?;
+    let address = format!("tls://dns.example.com:{}", listeners.tls[0].port());
+    let dead = "127.0.0.2".parse()?;
+    let mut request = Msg::default();
+    request.set_question(b"bootstrap.example.test.".to_vec(), TYPE_A);
+    request.id = 0x2468;
+
+    let upstream = dot_upstream_with_owned_bootstrap(
+        &address,
+        client_tls(b"")?,
+        std::time::Duration::from_secs(2),
+        Arc::new(FixedCandidates(vec![dead, "127.0.0.1".parse()?])),
+    )
+    .await?;
+    for _ in 0..2 {
+        let response = upstream.exchange(&request).await?;
+        assert_eq!(response.id, request.id);
+        assert_eq!(response.question, request.question);
+    }
+
+    let upstream = dot_upstream_with_owned_bootstrap(
+        &address,
+        client_tls(b"")?,
+        std::time::Duration::from_secs(2),
+        Arc::new(FixedCandidates(vec![dead])),
+    )
+    .await?;
+    let error = upstream.exchange(&request).await.unwrap_err().to_string();
+    let prefix = format!("getting conn to {address}: connecting to dns.example.com: ");
+    assert!(error.starts_with(&prefix), "{error}");
+
+    listeners.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn doh_auto_falls_back_to_http1_when_server_offers_only_http1() -> Result<(), Box<dyn Error>>
 {
@@ -1395,6 +1455,294 @@ async fn tcp_listener_handles_split_empty_and_partial_prefixes() -> Result<(), B
     )
     .await??;
     assert_eq!(read, 0);
+    listeners.shutdown().await;
+    Ok(())
+}
+
+type Failure = Box<dyn Error>;
+
+fn dnscrypt_config(ttl: u64) -> Result<ResolverConfig, Failure> {
+    Ok(ResolverConfig::from_signing_seed(
+        "example.test",
+        [0x27; 32],
+        Construction::XSalsa20Poly1305,
+        std::time::Duration::from_secs(ttl),
+    )?)
+}
+
+fn dnscrypt_resolver(config: &ResolverConfig) -> Result<Resolver, Failure> {
+    Ok(Resolver::new(
+        config.provider.clone(),
+        config.new_certificate()?,
+        config.resolver_secret,
+    )?)
+}
+
+async fn dnscrypt_upstream_at(
+    config: &ResolverConfig,
+    address: SocketAddr,
+    deadline: std::time::Duration,
+) -> Result<DnsCryptUpstream, Failure> {
+    let stamp = config.create_stamp(&address.to_string()).encode();
+    Ok(DnsCryptUpstream::from_stamp(&stamp, DnsCryptTransport::Udp, 512, deadline).await?)
+}
+
+/// Forwards one datagram at a time and delays each answer.
+async fn slow_relay(
+    target: SocketAddr,
+    delay: std::time::Duration,
+) -> Result<(SocketAddr, tokio::task::JoinHandle<()>), Failure> {
+    let front = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let back = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    back.connect(target).await?;
+    let address = front.local_addr()?;
+    let task = tokio::spawn(async move {
+        let mut buffer = vec![0; 65_535];
+        while let Ok((size, peer)) = front.recv_from(&mut buffer).await {
+            if back.send(&buffer[..size]).await.is_err() {
+                break;
+            }
+            let Ok(size) = back.recv(&mut buffer).await else {
+                break;
+            };
+            tokio::time::sleep(delay).await;
+            if front.send_to(&buffer[..size], peer).await.is_err() {
+                break;
+            }
+        }
+    });
+    Ok((address, task))
+}
+
+fn a_query(name: &[u8]) -> Msg {
+    let mut request = Msg::default();
+    request.set_question(name.to_vec(), TYPE_A);
+    request.id = 0x1357;
+    request
+}
+
+async fn echo_reply(query: Msg, _peer: SocketAddr) -> Result<Msg, agh_base::Error> {
+    let mut response = Msg::default();
+    response.set_reply(&query);
+    Ok(response)
+}
+
+#[tokio::test]
+async fn dnscrypt_upstream_fetches_a_new_certificate_after_expiry() -> Result<(), Failure> {
+    let old = dnscrypt_config(2)?;
+    let server = dnscrypt_resolver(&old)?
+        .start("127.0.0.1:0".parse()?, DnsCryptTransport::Udp, echo_reply)
+        .await?;
+    let address = server.local_addr();
+    let upstream =
+        dnscrypt_upstream_at(&old, address, std::time::Duration::from_millis(500)).await?;
+    let request = a_query(b"expiry.example.test.");
+    upstream.exchange(&request).await?;
+    server.shutdown().await?;
+
+    tokio::time::sleep(std::time::Duration::from_millis(3_100)).await;
+    let mut new = dnscrypt_config(3600)?;
+    new.resolver_secret = [0x55; 32];
+    let server = dnscrypt_resolver(&new)?
+        .start(address, DnsCryptTransport::Udp, echo_reply)
+        .await?;
+    assert_eq!(
+        upstream.exchange(&request).await?.question,
+        request.question
+    );
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn dnscrypt_upstream_rejects_a_mismatched_response_id() -> Result<(), Failure> {
+    let config = dnscrypt_config(3600)?;
+    let server = dnscrypt_resolver(&config)?
+        .start(
+            "127.0.0.1:0".parse()?,
+            DnsCryptTransport::Udp,
+            |query: Msg, peer| async move {
+                let mut response = echo_reply(query, peer).await?;
+                response.id = response.id.wrapping_add(1);
+                Ok(response)
+            },
+        )
+        .await?;
+    let upstream = dnscrypt_upstream_at(
+        &config,
+        server.local_addr(),
+        std::time::Duration::from_secs(2),
+    )
+    .await?;
+    let error = upstream
+        .exchange(&a_query(b"id.example.test."))
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "dns: id mismatch");
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn dnscrypt_upstream_wraps_errors_as_go_does() -> Result<(), Failure> {
+    let config = dnscrypt_config(3600)?;
+    let deadline = std::time::Duration::from_millis(300);
+    let request = a_query(b"errors.example.test.");
+
+    let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let upstream = dnscrypt_upstream_at(&config, silent.local_addr()?, deadline).await?;
+    let error = upstream.exchange(&request).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "fetching certificate info from {}: fetching cert: sending dns query: i/o timeout",
+            upstream.address()
+        )
+    );
+
+    let server = dnscrypt_resolver(&config)?
+        .start(
+            "127.0.0.1:0".parse()?,
+            DnsCryptTransport::Udp,
+            |query: Msg, peer| async move {
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                echo_reply(query, peer).await
+            },
+        )
+        .await?;
+    let upstream = dnscrypt_upstream_at(&config, server.local_addr(), deadline).await?;
+    let error = upstream.exchange(&request).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "exchanging: reading response: i/o timeout"
+    );
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn dnscrypt_upstream_has_one_deadline_per_exchange() -> Result<(), Failure> {
+    let config = dnscrypt_config(3600)?;
+    let server = dnscrypt_resolver(&config)?
+        .start("127.0.0.1:0".parse()?, DnsCryptTransport::Udp, echo_reply)
+        .await?;
+    // The certificate and the answer each arrive in time, but not both.
+    let (relay, task) =
+        slow_relay(server.local_addr(), std::time::Duration::from_millis(400)).await?;
+    let upstream =
+        dnscrypt_upstream_at(&config, relay, std::time::Duration::from_millis(600)).await?;
+    let error = upstream
+        .exchange(&a_query(b"deadline.example.test."))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "exchanging: reading response: i/o timeout"
+    );
+    task.abort();
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn dnscrypt_upstream_does_not_queue_exchanges_while_connecting() -> Result<(), Failure> {
+    let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let deadline = std::time::Duration::from_millis(500);
+    let upstream =
+        dnscrypt_upstream_at(&dnscrypt_config(3600)?, silent.local_addr()?, deadline).await?;
+    let request = a_query(b"queue.example.test.");
+    let started = tokio::time::Instant::now();
+    let (one, two) = tokio::join!(upstream.exchange(&request), upstream.exchange(&request));
+    assert!(one.is_err() && two.is_err());
+    assert!(
+        started.elapsed() < deadline * 8 / 5,
+        "{:?}",
+        started.elapsed()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn stamps_reject_a_host_name_as_server_address() -> Result<(), Failure> {
+    let config = dnscrypt_config(3600)?;
+    let address = "dns.example.test:5443";
+    let stamp = config.create_stamp(address).encode();
+    let expected = format!("invalid server stamp address {address}");
+    let error = DnsCryptUpstream::from_stamp(
+        &stamp,
+        DnsCryptTransport::Udp,
+        512,
+        std::time::Duration::from_secs(1),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.to_string(), expected);
+    let error = upstream_from_stamp(
+        &stamp,
+        client_tls(b"")?,
+        DnsCryptTransport::Udp,
+        512,
+        std::time::Duration::from_secs(1),
+    )
+    .await
+    .err()
+    .ok_or("a host name was accepted")?;
+    assert_eq!(error.to_string(), expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn encrypted_stamps_take_the_port_from_the_provider_name() -> Result<(), Failure> {
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        ..Config::default()
+    })?);
+    let listeners = proxy
+        .listen(ListenerConfig {
+            tls: vec!["127.0.0.1:0".parse()?],
+            https: vec!["127.0.0.1:0".parse()?],
+            doq: vec!["127.0.0.1:0".parse()?],
+            tls_config: Some(Arc::new(server_tls()?)),
+            ..ListenerConfig::default()
+        })
+        .await?;
+    let request = a_query(b"port.example.test.");
+    for (protocol, scheme, port, path) in [
+        (StampProtocol::Dot, "tls", listeners.tls[0].port(), ""),
+        (
+            StampProtocol::Doh,
+            "https",
+            listeners.https[0].port(),
+            "/dns-query",
+        ),
+        (StampProtocol::Doq, "quic", listeners.doq[0].port(), ""),
+    ] {
+        let stamp = Stamp {
+            protocol,
+            properties: 0,
+            address: b"127.0.0.1".to_vec(),
+            provider: format!("dns.example.com:{port}").into_bytes(),
+            public_key: Vec::new(),
+            hashes: Vec::new(),
+            path: path.as_bytes().to_vec(),
+        };
+        let upstream = upstream_from_stamp(
+            &stamp.encode(),
+            client_tls(b"")?,
+            DnsCryptTransport::Udp,
+            512,
+            std::time::Duration::from_secs(2),
+        )
+        .await?;
+        assert_eq!(
+            upstream.address(),
+            format!("{scheme}://dns.example.com:{port}{path}")
+        );
+        assert_eq!(
+            upstream.exchange(&request).await?.question,
+            request.question
+        );
+    }
     listeners.shutdown().await;
     Ok(())
 }

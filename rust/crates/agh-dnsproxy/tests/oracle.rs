@@ -630,6 +630,33 @@ async fn run_script(
     )
 }
 
+/// Runs one script against both proxies and returns Rust's and Go's results.
+///
+/// Both caches count the remaining TTL in whole wall-clock seconds, and the
+/// two sides run one after the other.  A cached answer's TTL can therefore
+/// differ when a second starts during either run.  Such a mismatch says
+/// nothing, so the script runs again; all other mismatches are returned.
+async fn compare_script(
+    input: &mut std::process::ChildStdin,
+    output: &mut impl std::io::BufRead,
+    options: Options,
+    queries: Vec<(bool, Msg)>,
+) -> (String, String) {
+    let second = || std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    let mut attempts = 0;
+    loop {
+        let start = second();
+        let rust = run_script(input, options, queries.clone()).await;
+        let mut go = String::new();
+        output.read_line(&mut go).unwrap();
+        go.truncate(go.trim_end().len());
+        attempts += 1;
+        if go == rust || options.cache_size == 0 || second() == start || attempts == 5 {
+            return (rust, go);
+        }
+    }
+}
+
 struct Oracle(std::path::PathBuf);
 
 impl Oracle {
@@ -943,15 +970,11 @@ async fn plain_proxy_go() {
             ],
         ));
     }
-    use std::io::BufRead as _;
-    let mut got = String::new();
     let mut exact = 0;
     for (opts, queries) in fixed {
         let details = format!("{opts:?} {queries:?}");
-        let expected = run_script(&mut oracle_input, opts, queries).await;
-        got.clear();
-        oracle_output.read_line(&mut got).unwrap();
-        assert_eq!(got.trim_end(), expected, "{details}");
+        let (rust, go) = compare_script(&mut oracle_input, &mut oracle_output, opts, queries).await;
+        assert_eq!(go, rust, "{details}");
         exact += 1;
     }
     let fuzz_secs: u64 = std::env::var("AGH_FUZZ_SECS")
@@ -963,6 +986,8 @@ async fn plain_proxy_go() {
         .unwrap_or(0x1829_3644_194b_715bu64);
     let mut seed = seed_start;
     while Instant::now() < deadline {
+        // AGH_FUZZ_SEED set to this value replays the script first.
+        let script_seed = seed;
         let mut queries = Vec::with_capacity(24);
         let opts = Options {
             use_tcp: seed & 4 != 0,
@@ -985,10 +1010,11 @@ async fn plain_proxy_go() {
             let edns = [0, 128, 512, 1232][(seed as usize >> 4) & 3];
             queries.push((seed & 8 != 0, question(i, name.as_bytes(), kind, edns)));
         }
-        let expected = run_script(&mut oracle_input, opts, queries).await;
-        got.clear();
-        oracle_output.read_line(&mut got).unwrap();
-        assert_eq!(got.trim_end(), expected, "seed {seed:#x}");
+        let (rust, go) = compare_script(&mut oracle_input, &mut oracle_output, opts, queries).await;
+        assert_eq!(
+            go, rust,
+            "script seed {script_seed} ({script_seed:#x}), script {exact} of run seed {seed_start}"
+        );
         exact += 1;
     }
     drop(oracle_input);

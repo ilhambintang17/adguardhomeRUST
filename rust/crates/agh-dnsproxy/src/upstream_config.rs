@@ -204,6 +204,7 @@ async fn upstream_from_stamp_inner(
     bootstrap: Option<&dyn BootstrapResolver>,
 ) -> Result<Box<dyn Upstream>, Error> {
     let stamp = decode_stamp(text)?;
+    let stamp_ip = check_stamp_address(&stamp)?;
     match stamp.protocol {
         StampProtocol::DnsCrypt => Ok(Box::new(
             DnsCryptUpstream::from_stamp(text, dnscrypt_transport, dnscrypt_udp_size, deadline)
@@ -214,8 +215,8 @@ async fn upstream_from_stamp_inner(
             Ok(Box::new(PlainUpstream::udp(target, deadline)))
         }
         StampProtocol::Dot => {
-            let target = resolve_stamp_address(&stamp, 853, bootstrap).await?;
-            let server_name = provider_name(&stamp)?;
+            let (target, server_name) =
+                resolve_stamp_target(&stamp, stamp_ip, 853, bootstrap).await?;
             Ok(Box::new(DotUpstream::new(
                 target,
                 server_name,
@@ -224,8 +225,8 @@ async fn upstream_from_stamp_inner(
             )))
         }
         StampProtocol::Doh => {
-            let target = resolve_stamp_address(&stamp, 443, bootstrap).await?;
-            let server_name = provider_name(&stamp)?;
+            let (target, server_name) =
+                resolve_stamp_target(&stamp, stamp_ip, 443, bootstrap).await?;
             let path = std::str::from_utf8(&stamp.path)
                 .map_err(|error| Error::new(format!("invalid stamp path: {error}")))?;
             Ok(Box::new(DohUpstream::new(
@@ -238,8 +239,8 @@ async fn upstream_from_stamp_inner(
             )))
         }
         StampProtocol::Doq => {
-            let target = resolve_stamp_address(&stamp, 853, bootstrap).await?;
-            let server_name = provider_name(&stamp)?;
+            let (target, server_name) =
+                resolve_stamp_target(&stamp, stamp_ip, 853, bootstrap).await?;
             Ok(Box::new(DoqUpstream::new(
                 target,
                 server_name,
@@ -496,43 +497,54 @@ fn provider_name(stamp: &Stamp) -> Result<String, Error> {
         .map_err(|error| Error::new(format!("invalid stamp provider name: {error}")))
 }
 
-async fn resolve_stamp_address(
+/// Go's `parseStamp` check for every protocol: a stamp's server address, if
+/// any, must be an IP address.  Its port is not used.
+pub(crate) fn check_stamp_address(stamp: &Stamp) -> Result<Option<IpAddr>, Error> {
+    if stamp.address.is_empty() {
+        return Ok(None);
+    }
+    let address = std::str::from_utf8(&stamp.address)
+        .map_err(|error| Error::new(format!("invalid stamp address: {error}")))?;
+    let host = match authority_port(address) {
+        Some(port)
+            if port.bytes().all(|byte| byte.is_ascii_digit()) && port.parse::<u16>().is_ok() =>
+        {
+            address[..address.len() - port.len() - 1].trim_matches(['[', ']'])
+        }
+        _ => address,
+    };
+    host.parse()
+        .map(Some)
+        .map_err(|_| Error::new(format!("invalid server stamp address {address}")))
+}
+
+/// The server address and name of an encrypted stamp.  Go takes the port from
+/// the provider name, which may be `host:port`.
+async fn resolve_stamp_target(
     stamp: &Stamp,
+    stamp_ip: Option<IpAddr>,
     default_port: u16,
     bootstrap: Option<&dyn BootstrapResolver>,
-) -> Result<SocketAddr, Error> {
+) -> Result<(SocketAddr, String), Error> {
     let provider = provider_name(stamp)?;
-    if !stamp.address.is_empty() {
-        let address = std::str::from_utf8(&stamp.address)
-            .map_err(|error| Error::new(format!("invalid stamp address: {error}")))?;
-        let ip = match address.parse::<IpAddr>() {
-            Ok(ip) => ip,
-            Err(_) => address
-                .parse::<http::uri::Authority>()
-                .ok()
-                .and_then(|authority| {
-                    authority
-                        .host()
-                        .trim_matches(['[', ']'])
-                        .parse::<IpAddr>()
-                        .ok()
-                })
-                .ok_or_else(|| Error::new(format!("invalid server stamp address {address}")))?,
-        };
-        return Ok(SocketAddr::new(ip, default_port));
-    }
-
-    resolve_ip_addresses(&provider, bootstrap)
-        .await
-        .map_err(|error| Error::new(format!("resolving stamp address {provider:?}: {error}")))?
-        .into_iter()
-        .next()
-        .ok_or_else(|| {
-            Error::new(format!(
-                "resolving stamp address {provider:?}: no addresses"
-            ))
-        })
-        .map(|ip| SocketAddr::new(ip, default_port))
+    let (host, port) = match authority_port(&provider) {
+        Some(port) => (
+            &provider[..provider.len() - port.len() - 1],
+            parse_port(port)?,
+        ),
+        None => (provider.as_str(), default_port),
+    };
+    let host = host.trim_matches(['[', ']']).to_owned();
+    let ip = match stamp_ip {
+        Some(ip) => ip,
+        None => resolve_ip_addresses(&host, bootstrap)
+            .await
+            .map_err(|error| Error::new(format!("resolving stamp address {host:?}: {error}")))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::new(format!("resolving stamp address {host:?}: no addresses")))?,
+    };
+    Ok((SocketAddr::new(ip, port), host))
 }
 
 fn validate_upstream_host(host: &str) -> Result<(), Error> {

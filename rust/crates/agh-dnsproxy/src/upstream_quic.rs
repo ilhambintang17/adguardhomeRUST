@@ -25,6 +25,9 @@ use crate::{Error, Exchange, Upstream};
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 const DOQ_ALPN_COMPATIBILITY: &[&[u8]] = &[b"doq", b"doq-i00", b"dq", b"doq-i02"];
 
+/// A connection, whether it was already cached, and its 0-RTT verdict.
+type Acquired<C, E> = Result<(C, bool, Option<E>), Error>;
+
 /// The retry loop depends only on connection acquisition, an exchange, and
 /// invalidation. Keeping those operations behind this private seam lets unit
 /// tests model a server closing a cached connection without binding a socket.
@@ -35,7 +38,7 @@ trait DoqRequestOps: Sync {
     fn get_connection<'a>(
         &'a self,
         allow_0rtt: bool,
-    ) -> impl Future<Output = Result<(Self::Connection, bool, Option<Self::EarlyData>), Error>> + Send + 'a;
+    ) -> impl Future<Output = Acquired<Self::Connection, Self::EarlyData>> + Send + 'a;
 
     fn exchange_connection<'a>(
         &'a self,
@@ -247,12 +250,11 @@ impl DoqRequestOps for DoqUpstream {
     type Connection = quinn::Connection;
     type EarlyData = quinn::ZeroRttAccepted;
 
-    fn get_connection(
+    async fn get_connection(
         &self,
         allow_0rtt: bool,
-    ) -> impl Future<Output = Result<(Self::Connection, bool, Option<Self::EarlyData>), Error>> + Send + '_
-    {
-        async move { DoqUpstream::connection(self, allow_0rtt).await }
+    ) -> Acquired<Self::Connection, Self::EarlyData> {
+        DoqUpstream::connection(self, allow_0rtt).await
     }
 
     fn exchange_connection<'a>(
@@ -596,6 +598,7 @@ pub(crate) fn encode_base64url(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::upstream_quic::Acquired;
     use std::{
         path::Path,
         sync::{
@@ -687,29 +690,24 @@ mod tests {
         type Connection = Arc<FakeDoqSession>;
         type EarlyData = std::future::Ready<bool>;
 
-        fn get_connection(
+        async fn get_connection(
             &self,
             _allow_0rtt: bool,
-        ) -> impl Future<
-            Output = Result<(Self::Connection, bool, Option<Self::EarlyData>), Error>,
-        > + Send
-        + '_ {
-            async move {
-                let mut current = self.current.lock().await;
-                if let Some(connection) = current.as_ref() {
-                    return Ok((Arc::clone(connection), true, None));
-                }
-
-                let generation = self.connection_count.fetch_add(1, Ordering::Relaxed) + 1;
-                let connection = Arc::new(FakeDoqSession {
-                    generation,
-                    server_closed: Arc::clone(&self.server_closed),
-                    stale_exchange_barrier: Arc::clone(&self.stale_exchange_barrier),
-                    stale_exchange_count: Arc::clone(&self.stale_exchange_count),
-                });
-                *current = Some(Arc::clone(&connection));
-                Ok((connection, false, None))
+        ) -> Acquired<Self::Connection, Self::EarlyData> {
+            let mut current = self.current.lock().await;
+            if let Some(connection) = current.as_ref() {
+                return Ok((Arc::clone(connection), true, None));
             }
+
+            let generation = self.connection_count.fetch_add(1, Ordering::Relaxed) + 1;
+            let connection = Arc::new(FakeDoqSession {
+                generation,
+                server_closed: Arc::clone(&self.server_closed),
+                stale_exchange_barrier: Arc::clone(&self.stale_exchange_barrier),
+                stale_exchange_count: Arc::clone(&self.stale_exchange_count),
+            });
+            *current = Some(Arc::clone(&connection));
+            Ok((connection, false, None))
         }
 
         fn exchange_connection<'a>(
@@ -723,18 +721,13 @@ mod tests {
 
         fn close_connection(&self, _connection: &Self::Connection) {}
 
-        fn clear_connection<'a>(
-            &'a self,
-            failed: &'a Self::Connection,
-        ) -> impl Future<Output = ()> + Send + 'a {
-            async move {
-                let mut current = self.current.lock().await;
-                if current
-                    .as_ref()
-                    .is_some_and(|connection| connection.generation == failed.generation)
-                {
-                    *current = None;
-                }
+        async fn clear_connection<'a>(&'a self, failed: &'a Self::Connection) {
+            let mut current = self.current.lock().await;
+            if current
+                .as_ref()
+                .is_some_and(|connection| connection.generation == failed.generation)
+            {
+                *current = None;
             }
         }
     }

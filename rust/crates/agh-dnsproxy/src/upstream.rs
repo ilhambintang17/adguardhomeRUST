@@ -1,11 +1,13 @@
 //! Plain DNS transport and the shared upstream interface.
 
+use crate::upstream_config::check_stamp_address;
 use std::fmt::{self, Display, Formatter};
 use std::future::Future;
 use std::io::{self, IoSlice};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, UNIX_EPOCH};
 
 use agh_dnscrypt::{
     Client as DnsCryptClient, Stamp, StampProtocol, Transport as DnsCryptTransport,
@@ -13,7 +15,7 @@ use agh_dnscrypt::{
 use agh_dnsmsg::{MAX_MSG_SIZE, MIN_MSG_SIZE, Msg, type_text};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error(String);
@@ -219,13 +221,13 @@ pub struct DnsCryptUpstream {
     transport: DnsCryptTransport,
     udp_size: usize,
     deadline: Duration,
-    client: std::sync::Arc<tokio::sync::Mutex<Option<DnsCryptClient>>>,
+    client: std::sync::Arc<Mutex<Option<DnsCryptClient>>>,
     address: String,
 }
 
 impl DnsCryptUpstream {
-    /// Connects to a DNSCrypt `sdns://` stamp and verifies its resolver
-    /// certificate before the upstream can be used.
+    /// Creates an upstream from a DNSCrypt `sdns://` stamp.  The resolver
+    /// certificate is fetched and verified on the first exchange.
     pub async fn from_stamp(
         text: &str,
         transport: DnsCryptTransport,
@@ -233,6 +235,7 @@ impl DnsCryptUpstream {
         deadline: Duration,
     ) -> Result<Self, Error> {
         let stamp = Stamp::decode(text).map_err(|error| Error::new(error.to_string()))?;
+        check_stamp_address(&stamp)?;
         if stamp.protocol != StampProtocol::DnsCrypt {
             return Err(Error::new("invalid stamp"));
         }
@@ -245,56 +248,125 @@ impl DnsCryptUpstream {
             } else {
                 deadline
             },
-            client: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
+            client: std::sync::Arc::default(),
             address: text.to_owned(),
         })
     }
 
+    /// The cached session, unless its certificate has expired.
+    fn cached_client(&self) -> Option<DnsCryptClient> {
+        let now = UNIX_EPOCH.elapsed().map_or(0, |elapsed| elapsed.as_secs());
+        self.client
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|client| u64::from(client.certificate().not_after) >= now)
+            .cloned()
+    }
+
+    async fn connect(
+        &self,
+        transport: DnsCryptTransport,
+        until: Instant,
+    ) -> Result<DnsCryptClient, Error> {
+        let connecting =
+            DnsCryptClient::connect(&self.stamp, transport, self.udp_size, self.deadline);
+        timeout_at(until, connecting)
+            .await
+            .map_err(|_| "connecting to dnscrypt resolver: timed out".to_owned())
+            .and_then(|result| result.map_err(|error| error.to_string()))
+            .map_err(|error| dnscrypt_fetch_error(&self.address, &error))
+    }
+
+    /// One deadline covers the certificate fetch and the query, as in Go.  The
+    /// TCP retry of a truncated answer gets its own.
     async fn request(&self, request: &Msg) -> Result<Msg, Error> {
-        let client = {
-            let mut cached = self.client.lock().await;
-            if cached.is_none() {
-                *cached = Some(
-                    DnsCryptClient::connect(
-                        &self.stamp,
-                        self.transport,
-                        self.udp_size,
-                        self.deadline,
-                    )
-                    .await
-                    .map_err(|error| Error::new(error.to_string()))?,
-                );
+        let mut until = Instant::now() + self.deadline;
+        // No lock is held while connecting: a stalled resolver must not queue
+        // the other exchanges behind this one.
+        let client = match self.cached_client() {
+            Some(client) => client,
+            None => {
+                let connected = self.connect(self.transport, until).await;
+                *self.client.lock().unwrap_or_else(PoisonError::into_inner) =
+                    connected.as_ref().ok().cloned();
+                connected?
             }
-            cached
-                .as_ref()
-                .cloned()
-                .ok_or_else(|| Error::new("DNSCrypt client initialization failed"))?
         };
-        let mut response = client
-            .exchange(request)
-            .await
-            .map_err(|error| Error::new(error.to_string()))?;
+        let mut response = dnscrypt_exchange(&client, request, until).await?;
         if response.truncated {
-            let tcp = DnsCryptClient::connect(
-                &self.stamp,
-                DnsCryptTransport::Tcp,
-                self.udp_size,
-                self.deadline,
-            )
-            .await
-            .map_err(|error| Error::new(error.to_string()))?;
-            response = tcp
-                .exchange(request)
-                .await
-                .map_err(|error| Error::new(error.to_string()))?;
+            until = Instant::now() + self.deadline;
+            // Go reuses the certificate here; `agh-dnscrypt` cannot yet switch
+            // the transport of a session, so it is fetched again over TCP.
+            let tcp = self.connect(DnsCryptTransport::Tcp, until).await?;
+            response = dnscrypt_exchange(&tcp, request, until).await?;
         }
-        if !response.response {
-            return Err(Error::new("dns: upstream returned a query"));
+        if response.id != request.id {
+            return Err(Error::new("dns: id mismatch"));
         }
-        validate_question(request, &response)?;
-        response.id = request.id;
         Ok(response)
     }
+}
+
+async fn dnscrypt_exchange(
+    client: &DnsCryptClient,
+    request: &Msg,
+    until: Instant,
+) -> Result<Msg, Error> {
+    timeout_at(until, client.exchange(request))
+        .await
+        .map_err(|_| "exchanging: timed out".to_owned())
+        .and_then(|result| result.map_err(|error| error.to_string()))
+        .map_err(|error| dnscrypt_exchange_error(&error))
+}
+
+/// Adds the wrappers that dnsproxy and the Go DNSCrypt client put around an
+/// error of the certificate fetch.
+fn dnscrypt_fetch_error(address: &str, error: &str) -> Error {
+    let cause = if error == "connecting to dnscrypt resolver: timed out" {
+        "sending dns query: i/o timeout".to_owned()
+    } else if error == "failed to fetch dnscrypt certificate"
+        || error.starts_with("no valid txt records")
+    {
+        error.to_owned()
+    } else {
+        let inner = [
+            "reading dns response: ",
+            "sending dns query: ",
+            "unpacking certificate response: ",
+        ]
+        .iter()
+        .find_map(|prefix| error.strip_prefix(prefix))
+        .unwrap_or(error);
+        format!("sending dns query: {inner}")
+    };
+    Error::new(format!(
+        "fetching certificate info from {address}: fetching cert: {cause}"
+    ))
+}
+
+/// The same for an error of the encrypted exchange.
+fn dnscrypt_exchange_error(error: &str) -> Error {
+    let has = |prefixes: &[&str]| prefixes.iter().any(|prefix| error.starts_with(prefix));
+    Error::new(if error == "exchanging: timed out" {
+        "exchanging: reading response: i/o timeout".to_owned()
+    } else if has(&["dialing: "]) {
+        error.to_owned()
+    } else if has(&["binding udp socket: ", "connecting udp socket: "]) {
+        format!("dialing: {error}")
+    } else if has(&["writing query: ", "reading response: "]) {
+        format!("exchanging: {error}")
+    } else if has(&["writing to connection: "]) {
+        format!("exchanging: writing query: {error}")
+    } else if has(&["reading msg len: ", "reading full message: "]) {
+        format!("exchanging: reading response: {error}")
+    } else if has(&["packing dns message: "]) {
+        format!("exchanging: encrypting: {error}")
+    } else if let Some(cause) = error.strip_prefix("unpacking dns response: ") {
+        format!("exchanging: decrypting response: unpacking dns message: {cause}")
+    } else {
+        format!("exchanging: decrypting response: decrypting server response: {error}")
+    })
 }
 
 impl Upstream for DnsCryptUpstream {
