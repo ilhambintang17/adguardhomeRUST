@@ -27,6 +27,7 @@ use crate::upstream_quic::encode_base64url;
 use crate::{Error, Exchange, Upstream};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
+const DOT_DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 const DNS_MESSAGE: &str = "application/dns-message";
 
 type DotDialFuture<'a> =
@@ -42,6 +43,8 @@ trait DotDialer: Send + Sync {
         target: SocketAddr,
         server_name: &'a str,
         tls: Arc<ClientConfig>,
+        tcp_timeout: Duration,
+        tls_timeout: Duration,
     ) -> DotDialFuture<'a>;
 }
 
@@ -53,9 +56,11 @@ impl DotDialer for TlsDotDialer {
         target: SocketAddr,
         server_name: &'a str,
         tls: Arc<ClientConfig>,
+        tcp_timeout: Duration,
+        tls_timeout: Duration,
     ) -> DotDialFuture<'a> {
         Box::pin(async move {
-            let stream = connect(target, server_name, &tls, "TLS").await?;
+            let stream = connect_dot(target, server_name, &tls, tcp_timeout, tls_timeout).await?;
             Ok(Box::new(TlsDotConnection { stream }) as Box<dyn DotConnection>)
         })
     }
@@ -99,6 +104,7 @@ pub struct DotUpstream {
     address: String,
     tls: Arc<ClientConfig>,
     deadline: Duration,
+    dial_timeout: Duration,
     dialer: Arc<dyn DotDialer>,
     /// Idle connections, the most recently used last.
     idle: Mutex<Vec<Box<dyn DotConnection>>>,
@@ -121,6 +127,7 @@ impl DotUpstream {
             server_name,
             tls: Arc::new(tls),
             deadline: effective_timeout(deadline),
+            dial_timeout: DOT_DIAL_TIMEOUT,
             dialer: Arc::new(TlsDotDialer),
             idle: Mutex::default(),
         }
@@ -133,7 +140,15 @@ impl DotUpstream {
         deadline: Duration,
         resolver: Arc<dyn BootstrapResolver>,
     ) -> Self {
-        Self::with_bootstrap_and_dialer(host, port, tls, deadline, resolver, Arc::new(TlsDotDialer))
+        Self::with_bootstrap_and_dialer(
+            host,
+            port,
+            tls,
+            deadline,
+            DOT_DIAL_TIMEOUT,
+            resolver,
+            Arc::new(TlsDotDialer),
+        )
     }
 
     fn with_bootstrap_and_dialer(
@@ -141,6 +156,7 @@ impl DotUpstream {
         port: u16,
         mut tls: ClientConfig,
         deadline: Duration,
+        dial_timeout: Duration,
         resolver: Arc<dyn BootstrapResolver>,
         dialer: Arc<dyn DotDialer>,
     ) -> Self {
@@ -157,6 +173,7 @@ impl DotUpstream {
             server_name,
             tls: Arc::new(tls),
             deadline: effective_timeout(deadline),
+            dial_timeout,
             dialer,
             idle: Mutex::default(),
         }
@@ -165,8 +182,12 @@ impl DotUpstream {
     async fn request(&self, request: &Msg) -> Result<Msg, Error> {
         // Go obtains a fresh bootstrap dial handler before checking its pool.
         // Keep that ordering while preserving this upstream's idle sockets.
-        let targets = self.resolve_targets().await?;
+        let targets = self
+            .resolve_targets()
+            .await
+            .map_err(|error| Error::new(format!("getting conn to {}: {error}", self.address)))?;
         let pooled = lock(&self.idle).pop();
+        let had_pooled = pooled.is_some();
         if let Some(mut stream) = pooled {
             let attempt = stream.exchange(request);
             if let Ok(Ok(response)) = timeout(self.deadline, attempt).await {
@@ -175,21 +196,43 @@ impl DotUpstream {
             }
             // The server may have closed it; dnsproxy dials a new one.
         }
-        timeout(self.deadline, async {
-            let mut connection = self.dial(&targets).await?;
-            let response = connection.exchange(request).await?;
-            lock(&self.idle).push(connection);
-            Ok(response)
-        })
-        .await
-        .map_err(|_| Error::new("exchanging over tls: i/o timeout"))?
+        let mut connection = self.dial(&targets).await.map_err(|error| {
+            if had_pooled {
+                Error::new(format!(
+                    "dialing {}: connecting to {}: {error}",
+                    self.address, self.server_name
+                ))
+            } else {
+                Error::new(format!(
+                    "getting conn to {}: connecting to {}: {error}",
+                    self.address, self.server_name
+                ))
+            }
+        })?;
+        let response = timeout(self.deadline, connection.exchange(request))
+            .await
+            .map_err(|_| Error::new("exchanging over tls: i/o timeout"))??;
+        lock(&self.idle).push(connection);
+        Ok(response)
     }
 
     async fn resolve_targets(&self) -> Result<Vec<SocketAddr>, Error> {
         if let Some(bootstrap) = &self.bootstrap {
-            let addresses = timeout(self.deadline, bootstrap.resolver.resolve(&bootstrap.host))
-                .await
-                .map_err(|_| Error::new("i/o timeout"))??;
+            let authority = authority(&bootstrap.host, bootstrap.port);
+            let addresses =
+                match timeout(self.deadline, bootstrap.resolver.resolve(&bootstrap.host)).await {
+                    Ok(Ok(addresses)) => addresses,
+                    Ok(Err(error)) => {
+                        return Err(Error::new(format!(
+                            "dialing {authority:?}: resolving hostname: {error}"
+                        )));
+                    }
+                    Err(_) => {
+                        return Err(Error::new(format!(
+                            "dialing {authority:?}: resolving hostname: context deadline exceeded"
+                        )));
+                    }
+                };
             Ok(addresses
                 .into_iter()
                 .map(|address| SocketAddr::new(address, bootstrap.port))
@@ -200,18 +243,28 @@ impl DotUpstream {
     }
 
     async fn dial(&self, targets: &[SocketAddr]) -> Result<Box<dyn DotConnection>, Error> {
-        let mut last_error = None;
+        let mut errors = Vec::with_capacity(targets.len());
         for &target in targets {
             match self
                 .dialer
-                .dial(target, &self.server_name, self.tls.clone())
+                .dial(
+                    target,
+                    &self.server_name,
+                    self.tls.clone(),
+                    self.deadline,
+                    self.dial_timeout,
+                )
                 .await
             {
                 Ok(connection) => return Ok(connection),
-                Err(error) => last_error = Some(error),
+                Err(error) => errors.push(error.to_string()),
             }
         }
-        Err(last_error.unwrap_or_else(|| Error::new("no bootstrap addresses")))
+        if errors.is_empty() {
+            Err(Error::new("no addresses"))
+        } else {
+            Err(Error::new(errors.join("\n")))
+        }
     }
 }
 
@@ -245,12 +298,15 @@ mod dot_bootstrap_tests {
 
     struct FakeConnection {
         exchanges: Arc<AtomicUsize>,
+        delay: Duration,
     }
 
     impl DotConnection for FakeConnection {
         fn exchange<'a>(&'a mut self, request: &'a Msg) -> Exchange<'a> {
             let exchange = self.exchanges.fetch_add(1, Ordering::Relaxed);
+            let delay = self.delay;
             Box::pin(async move {
+                sleep(delay).await;
                 if exchange == 2 {
                     Err(Error::new("stale pooled connection"))
                 } else {
@@ -264,6 +320,10 @@ mod dot_bootstrap_tests {
         dials: AtomicUsize,
         exchanges: Arc<AtomicUsize>,
         targets: Mutex<Vec<SocketAddr>>,
+        timeouts: Mutex<Vec<(Duration, Duration)>>,
+        delay: Duration,
+        connection_delay: Duration,
+        failures: Vec<String>,
     }
 
     impl DotDialer for FakeDialer {
@@ -272,14 +332,86 @@ mod dot_bootstrap_tests {
             target: SocketAddr,
             _server_name: &'a str,
             _tls: Arc<ClientConfig>,
+            tcp_timeout: Duration,
+            tls_timeout: Duration,
         ) -> DotDialFuture<'a> {
-            self.dials.fetch_add(1, Ordering::Relaxed);
+            let dial_index = self.dials.fetch_add(1, Ordering::Relaxed);
             lock(&self.targets).push(target);
+            lock(&self.timeouts).push((tcp_timeout, tls_timeout));
+            let delay = self.delay;
+            let connection_delay = self.connection_delay;
+            if let Some(error) = self.failures.get(dial_index).cloned() {
+                return Box::pin(async move { Err(Error::new(error)) });
+            }
             let exchanges = self.exchanges.clone();
-            Box::pin(
-                async move { Ok(Box::new(FakeConnection { exchanges }) as Box<dyn DotConnection>) },
-            )
+            Box::pin(async move {
+                timeout(tls_timeout, sleep(delay))
+                    .await
+                    .map_err(|_| Error::new("i/o timeout"))?;
+                Ok(Box::new(FakeConnection {
+                    exchanges,
+                    delay: connection_delay,
+                }) as Box<dyn DotConnection>)
+            })
         }
+    }
+
+    struct FixedResolver {
+        calls: AtomicUsize,
+        result: Result<Vec<IpAddr>, String>,
+    }
+
+    impl crate::upstream_config::BootstrapResolver for FixedResolver {
+        fn resolve<'a>(&'a self, _host: &'a str) -> crate::upstream_config::BootstrapFuture<'a> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let result = self.result.clone();
+            Box::pin(async move { result.map_err(Error::new) })
+        }
+    }
+
+    fn fake_dialer(
+        delay: Duration,
+        connection_delay: Duration,
+        failures: Vec<String>,
+    ) -> Arc<FakeDialer> {
+        Arc::new(FakeDialer {
+            dials: AtomicUsize::new(0),
+            exchanges: Arc::new(AtomicUsize::new(0)),
+            targets: Mutex::default(),
+            delay,
+            connection_delay,
+            failures,
+            timeouts: Mutex::default(),
+        })
+    }
+
+    fn fixed_resolver(result: Result<Vec<IpAddr>, String>) -> Arc<FixedResolver> {
+        Arc::new(FixedResolver {
+            calls: AtomicUsize::new(0),
+            result,
+        })
+    }
+
+    fn upstream_with_fake(
+        deadline: Duration,
+        resolver: Arc<dyn crate::upstream_config::BootstrapResolver>,
+        dialer: Arc<dyn DotDialer>,
+    ) -> DotUpstream {
+        DotUpstream::with_bootstrap_and_dialer(
+            "bootstrap.test",
+            853,
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .expect("supported TLS protocol versions")
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth(),
+            deadline,
+            DOT_DIAL_TIMEOUT,
+            resolver,
+            dialer,
+        )
     }
 
     #[tokio::test]
@@ -293,6 +425,10 @@ mod dot_bootstrap_tests {
             dials: AtomicUsize::new(0),
             exchanges: Arc::new(AtomicUsize::new(0)),
             targets: Mutex::default(),
+            timeouts: Mutex::default(),
+            delay: Duration::ZERO,
+            connection_delay: Duration::ZERO,
+            failures: Vec::new(),
         });
         let upstream = DotUpstream::with_bootstrap_and_dialer(
             "bootstrap-timeout.invalid",
@@ -305,6 +441,7 @@ mod dot_bootstrap_tests {
             .with_root_certificates(rustls::RootCertStore::empty())
             .with_no_client_auth(),
             deadline,
+            DOT_DIAL_TIMEOUT,
             resolver.clone(),
             dialer.clone(),
         );
@@ -348,6 +485,82 @@ mod dot_bootstrap_tests {
             ]
         );
     }
+
+    #[tokio::test]
+    async fn dot_bootstrap_resolver_errors_match_go_wrapping() {
+        let resolver = fixed_resolver(Err("resolver refused".to_owned()));
+        let dialer = fake_dialer(Duration::ZERO, Duration::ZERO, Vec::new());
+        let upstream = upstream_with_fake(Duration::from_millis(50), resolver, dialer);
+
+        let error = upstream.exchange(&Msg::default()).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "getting conn to tls://bootstrap.test:853: dialing \"bootstrap.test:853\": resolving hostname: resolver refused"
+        );
+    }
+
+    #[tokio::test]
+    async fn dot_bootstrap_empty_and_candidate_errors_match_go() {
+        let empty = upstream_with_fake(
+            Duration::from_millis(50),
+            fixed_resolver(Ok(Vec::new())),
+            fake_dialer(Duration::ZERO, Duration::ZERO, Vec::new()),
+        );
+        let error = empty.exchange(&Msg::default()).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "getting conn to tls://bootstrap.test:853: connecting to bootstrap.test: no addresses"
+        );
+
+        let candidates = upstream_with_fake(
+            Duration::from_millis(50),
+            fixed_resolver(Ok(vec![
+                IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+                IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)),
+            ])),
+            fake_dialer(
+                Duration::ZERO,
+                Duration::ZERO,
+                vec![
+                    "first candidate failed".to_owned(),
+                    "second candidate failed".to_owned(),
+                ],
+            ),
+        );
+        let error = candidates.exchange(&Msg::default()).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "getting conn to tls://bootstrap.test:853: connecting to bootstrap.test: first candidate failed\nsecond candidate failed"
+        );
+    }
+
+    #[tokio::test]
+    async fn dot_tls_dial_is_not_capped_by_exchange_deadline() {
+        let deadline = Duration::from_millis(40);
+        let dialer = fake_dialer(deadline * 2, Duration::ZERO, Vec::new());
+        let upstream = upstream_with_fake(
+            deadline,
+            fixed_resolver(Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)])),
+            dialer.clone(),
+        );
+        let started = tokio::time::Instant::now();
+
+        assert!(upstream.exchange(&Msg::default()).await.is_ok());
+        assert!(started.elapsed() >= deadline * 2);
+        assert_eq!(
+            lock(&dialer.timeouts).as_slice(),
+            &[(deadline, DOT_DIAL_TIMEOUT)]
+        );
+
+        let exchange_deadline = upstream_with_fake(
+            deadline,
+            fixed_resolver(Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)])),
+            fake_dialer(Duration::ZERO, deadline * 4, Vec::new()),
+        );
+        let started = tokio::time::Instant::now();
+        assert!(exchange_deadline.exchange(&Msg::default()).await.is_err());
+        assert!(started.elapsed() < deadline * 3);
+    }
 }
 
 async fn connect(
@@ -368,6 +581,31 @@ async fn connect(
         .connect(server_name, stream)
         .await
         .map_err(|error| Error::new(format!("TLS handshake: {error}")))
+}
+
+async fn connect_dot(
+    target: SocketAddr,
+    server_name: &str,
+    tls: &Arc<ClientConfig>,
+    tcp_timeout: Duration,
+    tls_timeout: Duration,
+) -> Result<TlsStream<TcpStream>, Error> {
+    let stream = timeout(tcp_timeout, TcpStream::connect(target))
+        .await
+        .map_err(|_| Error::new("i/o timeout"))?
+        .map_err(|error| Error::new(format!("dialing TLS upstream: {error}")))?;
+    stream
+        .set_nodelay(true)
+        .map_err(|error| Error::new(format!("setting TLS socket: {error}")))?;
+    let server_name = ServerName::try_from(server_name.to_owned())
+        .map_err(|error| Error::new(format!("invalid TLS server name: {error}")))?;
+    timeout(
+        tls_timeout,
+        TlsConnector::from(tls.clone()).connect(server_name, stream),
+    )
+    .await
+    .map_err(|_| Error::new("i/o timeout"))?
+    .map_err(|error| Error::new(format!("TLS handshake: {error}")))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

@@ -321,9 +321,11 @@ pub async fn upstream_from_address_with_bootstrap(
     .await
 }
 
-/// Builds a DNS-over-TLS upstream whose owned resolver is called only for a
-/// new connection. Healthy pooled connections remain reusable across resolver
-/// answer changes, and reconnect lookup is bounded by `deadline`.
+/// Builds a DNS-over-TLS upstream with an owned bootstrap resolver.
+///
+/// The resolver runs before the connection-pool check on each exchange. A
+/// healthy pooled connection remains reusable across resolver-answer changes;
+/// reconnects use the targets resolved for that exchange.
 pub async fn dot_upstream_with_owned_bootstrap(
     address: &str,
     tls: ClientConfig,
