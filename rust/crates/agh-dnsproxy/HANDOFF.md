@@ -50,7 +50,11 @@ Open work for this scope:
   returns an owned `Box<dyn Upstream>`, so it cannot retain that borrow for a
   lazy exchange. Smallest compatible change: add an owned
   `Arc<dyn BootstrapResolver>` entry point plus a lazy upstream wrapper, and
-  keep the current borrowed constructor eager for existing callers.
+  keep the current borrowed constructor eager for existing callers. The
+  current Rust test is staged as a RED demonstration on the borrowed API and
+  has not been run. After Cargo confirms that mismatch, the final Go-parity
+  test must use the owned API and separately verify that the borrowed
+  constructor remains eager.
 - The Go `bootstrap_timeout` oracle case uses a delayed in-process
   `upstream.Resolver` stub; `TestBootstrapTimeout` passed in 0.106 seconds when
   rerun by the coordinator. The Rust test expects constructor return before
