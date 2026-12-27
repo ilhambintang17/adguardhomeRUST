@@ -1,52 +1,91 @@
 # agh-filtering handoff
 
-Status: scope 7 ported; production fixes are committed as WIP `511da99` and
-need Cargo verification. Go source: `internal/filtering` with `hashprefix`,
-`rewrite`, `rulelist`, `safesearch`. Regression commits `140a4ec` and `0dda045`
-add cancellation and Yandex-cache coverage. Before the production fix,
-`yandex_result_is_cached` passed and `cancelled_set_url_keeps_previous_list`
-failed as intended: the canceled operation exposed URL `/pending`, name `new`,
-and rules count 0 instead of the original URL/name/count 1. The current fix has
-not been compiled or rerun because the shared Cargo slot is occupied.
+Status: Scope 7 implementation remains WIP. Production changes are in
+`511da99`; current focused tests pass, while the full crate suite and aarch64
+check are blocked by local socket and cross-toolchain restrictions. Go source:
+`internal/filtering` with `hashprefix`, `rewrite`, `rulelist`, `safesearch`.
+Regression commit `140a4ec` proved
+`cancelled_set_url_keeps_previous_list` RED before the staged-state fix: the
+canceled operation exposed URL `/pending`, name `new`, and rule count 0 instead
+of the original URL/name/count 1. Current focused result is green.
 
 Current WIP in `src/dnsfilter.rs` and `src/lists.rs` stages `set_url` state
 until the download finishes, holds `refresh_lock` across that operation, and
 uses engine generations to reject stale builds at publication. Error rollback
 keeps Go's visible old fields and its checksum-reset behavior. New tests
 `set_url_serializes_with_refresh` and
-`lists::tests::older_engine_snapshot_cannot_restore_disabled_rules` are
-unverified. `lists::tests::set_url_bad_rules_rolls_back_properties_and_resets_checksum`
-now maps the Go HTML `bad_rules` set-URL case and is also unverified.
+`lists::tests::older_engine_snapshot_cannot_restore_disabled_rules` pass on the
+current WIP; their expected RED behavior against pre-fix source is reasoned but
+not demonstrated. `lists::tests::set_url_bad_rules_rolls_back_properties_and_resets_checksum`
+passes and maps the Go HTML `bad_rules` case; its pre-fix result is unverified.
 
-Expected pre-fix outcomes (reasoned from `14582d68`, not yet run):
-`older_engine_snapshot_cannot_restore_disabled_rules` should fail because the
-old enabled snapshot is stored last and `old.example` remains filtered;
-`set_url_serializes_with_refresh` should fail because an overlapping forced
-refresh returns `Some((1, false))` instead of `None`. Do not mark either RED
-until the pre-fix source is actually tested after the slot is available.
-The bad-rules rollback test is expected to pass on both revisions because the
-previous implementation already restored visible fields and retained the
-candidate's zero checksum after a URL change; verify this rather than assume it.
+## Current validation evidence
 
-## Next commands (after Cargo slot release)
-
-Run from `rust/`, with the worktree-unique temporary paths below:
+Commands ran from `rust/` with `RUSTUP_TOOLCHAIN=1.97`,
+`CARGO_BUILD_JOBS=2`, `TMPDIR=/tmp/agh-filtering-prep-runtime-tmp`,
+`GOCACHE=/tmp/agh-filtering-prep-runtime-gocache`, and the shared slot wrapper.
+Each focused command selected exactly one test and passed:
 
 ```sh
-rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering cancelled_set_url_keeps_previous_list -- --exact
-rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering --test updates set_url_serializes_with_refresh -- --exact
-rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering lists::tests::older_engine_snapshot_cannot_restore_disabled_rules -- --exact
-rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering lists::tests::set_url_bad_rules_rolls_back_properties_and_resets_checksum -- --exact
-rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering safesearch::tests::yandex_result_is_cached -- --exact
-rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-filtering cancelled_set_url_keeps_previous_list -- --exact
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-filtering --test updates set_url_serializes_with_refresh -- --exact
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-filtering lists::tests::older_engine_snapshot_cannot_restore_disabled_rules -- --exact
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-filtering lists::tests::set_url_bad_rules_rolls_back_properties_and_resets_checksum -- --exact
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-filtering safesearch::tests::yandex_result_is_cached -- --exact
 ```
 
-Preserve the first regression failure output if any. Then run `cargo fmt`,
-`cargo clippy -p agh-filtering --all-targets -- -D warnings`,
-`cargo test --workspace`, and
-`cargo check --workspace --target aarch64-unknown-linux-gnu` through the same
-slot wrapper and environment. Fuzz 600 seconds after the source changes and
-review; no post-fix fuzz has run yet.
+The unaffected targets passed: lib 14/14, filtering 15/15, oracle 4/4,
+rewrite 4/4, rulelist 9/9, updates 11/11, using:
+
+```sh
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-filtering --lib --test filtering --test rewrite --test rulelist --test updates --test oracle
+```
+
+The full package command `cargo test --offline -p agh-filtering` failed in
+`tests/ops.rs::differential_operations` because the Go oracle's default
+`httptest.NewServer` could not bind `[::1]:0` (`socket: operation not
+permitted`). The oracle listener now explicitly uses `127.0.0.1:0` (same
+handler, assertions, and fixtures). The focused retry
+`cargo test --offline -p agh-filtering --test ops` still fails because IPv4
+socket creation is also denied: `listen tcp4 127.0.0.1:0: socket: operation
+not permitted` at seed `1798384771070955822`. No assertion or fixture was
+changed; the full package suite remains blocked on this environment.
+
+These formatting commands pass; `cargo fmt --all` corrected the existing
+assertion layout in `src/safesearch.rs`:
+
+```sh
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo fmt --all
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo fmt --check --all
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo clippy --offline -p agh-filtering --all-targets -- -D warnings
+```
+
+Clippy passes. The default aarch64 check is BLOCKED because
+`aarch64-linux-gnu-gcc` is absent. Its command was
+`cargo check --offline -p agh-filtering --all-targets --target aarch64-unknown-linux-gnu`.
+The exact clang/llvm-ar retry was:
+
+```sh
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache CC_aarch64_unknown_linux_gnu=/usr/bin/clang AR_aarch64_unknown_linux_gnu=/usr/lib/llvm-21/bin/llvm-ar CFLAGS_aarch64_unknown_linux_gnu=--target=aarch64-unknown-linux-gnu sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo check --offline -p agh-filtering --all-targets --target aarch64-unknown-linux-gnu
+```
+
+It reaches `aws-lc-sys` but fails because the aarch64 libc/kernel headers and
+sysroot are missing
+(`bits/libc-header-start.h`, `asm/types.h`). `rustup target list
+--installed` contains only `x86_64-unknown-linux-gnu`.
+
+Parser differential fuzz PASS using `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601`:
+600.01 seconds, 4,436,071 cases, 0 differences/crashes. It uses only the Go
+oracle's stdin/stdout pipe. Test command:
+`cargo test --offline -p agh-filtering --lib download::tests::differential_parser_fuzz -- --exact --nocapture`.
+
+Still pending: rerun full package and workspace tests when loopback binding is
+available; rerun aarch64 with the Rust target and an aarch64 libc/toolchain;
+run the generation and refresh-lock regression tests against the pre-fix
+implementation to substantiate their expected RED results; address the
+executor-responsiveness test and the large-list RSS design in their owning
+scopes. No package PASS claim is made while `ops::differential_operations` is
+blocked.
 
 ## Review findings to close
 
@@ -61,16 +100,13 @@ review; no post-fix fuzz has run yet.
 - `refresh_lists` calls synchronous engine construction from the async refresh
   path. Move the file reads and engine build off the Tokio worker after adding
   a regression test for executor responsiveness.
-- Engine publication ordering has an unverified implementation: generation
-  tickets are assigned with the list snapshot, and publication rejects stale
-  tickets. Run `lists::tests::older_engine_snapshot_cannot_restore_disabled_rules`
-  against the pre-fix source (expected RED) and fixed source (expected PASS).
-- `set_url` now has an unverified staged-state implementation and holds the
-  refresh lock while updating the candidate and publishing it. Rerun the
-  cancellation test and `set_url_serializes_with_refresh`.
+- Engine publication generation and the refresh-lock tests pass on current WIP;
+  neither new test's RED result has been verified against pre-fix source.
+- `set_url` stages properties, holds `refresh_lock`, and passes the focused
+  cancellation and serialization tests. The Go bad-rules regression passes on
+  patched source; its expected old-source result has not been rerun.
 - The Go bad-rules set-URL case now has a test for the response error, restored
   URL/name/enabled/LastUpdated/rules_count, and zero checksum after URL change.
-  Run it on the old and patched source when the slot is free.
 - `refresh_lists` still builds engines synchronously on the Tokio task. Add an
   executor-responsiveness regression before moving file reads and engine build
   to `spawn_blocking`.

@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -66,7 +67,11 @@ func main() {
 
 	mu := &sync.Mutex{}
 	pages := map[string]page{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 
@@ -78,6 +83,8 @@ func main() {
 		w.WriteHeader(p.status)
 		_, _ = io.WriteString(w, p.content)
 	}))
+	srv.Listener = listener
+	srv.Start()
 	defer srv.Close()
 
 	ssConf := filtering.SafeSearchConfig{}

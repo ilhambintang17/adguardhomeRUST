@@ -260,10 +260,12 @@ mod tests {
         let search = DefaultSafeSearch::new(&conf, 5000, Duration::from_secs(1800)).unwrap();
         let _ = search.check_host("yandex.ru", TYPE_A).unwrap();
 
-        assert!(search
-            .cache
-            .lock()
-            .entries
-            .contains_key(&(TYPE_A, "yandex.ru".to_owned())));
+        assert!(
+            search
+                .cache
+                .lock()
+                .entries
+                .contains_key(&(TYPE_A, "yandex.ru".to_owned()))
+        );
     }
 }
