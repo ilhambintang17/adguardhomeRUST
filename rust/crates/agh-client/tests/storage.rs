@@ -2,11 +2,37 @@ use agh_base::{
     Error,
     netip::{Addr, Prefix},
 };
-use agh_client::{DhcpMacByIp, FindParams, PersistentClient, Storage};
+use agh_client::{ClientDhcp, FindParams, PersistentClient, Storage, StorageConfig};
+
+mod replay;
+
+fn new_storage() -> Result<Storage, Error> {
+    Storage::new(StorageConfig::new(std::sync::Arc::new(replay::Factory)))
+}
+
+fn with_dhcp(ip: &Addr, mac: Vec<u8>) -> Result<Storage, Error> {
+    let mut config = StorageConfig::new(std::sync::Arc::new(replay::Factory));
+    config.dhcp = std::sync::Arc::new(StaticDhcp {
+        ip: ip.clone(),
+        mac,
+    });
+    Storage::new(config)
+}
+
+fn name(client: Option<PersistentClient>) -> Option<String> {
+    client.map(|c| c.name().to_owned())
+}
+
+fn by_ip(ip: &Addr) -> FindParams {
+    FindParams {
+        remote_ip: Some(ip.clone()),
+        ..FindParams::default()
+    }
+}
 
 #[test]
 fn add_conflict_update_and_remove_match_go_storage() -> Result<(), Error> {
-    let mut storage = Storage::default();
+    let storage = new_storage()?;
     let mut original = PersistentClient::new("kid-tablet", "uid-kid");
     original.set_ids(["kid-id", "192.0.2.10"])?;
     storage.add(original)?;
@@ -21,18 +47,12 @@ fn add_conflict_update_and_remove_match_go_storage() -> Result<(), Error> {
 
     assert!(
         storage
-            .find(FindParams {
-                remote_ip: Some(&Addr::parse("192.0.2.10")?),
-                ..FindParams::default()
-            })
+            .find(&by_ip(&Addr::parse("192.0.2.10")?))
             .is_none()
     );
-    let found = storage.find(FindParams {
-        client_id: Some("kid-new-id"),
-        ..FindParams::default()
-    });
-    assert_eq!(found.map(PersistentClient::name), Some("kid-updated"));
-    assert_eq!(found.map(PersistentClient::uid), Some("uid-kid"));
+    let found = storage.find(&FindParams::parse("kid-new-id")?);
+    assert_eq!(found.as_ref().map(PersistentClient::name), Some("kid-updated"));
+    assert_eq!(found.as_ref().map(PersistentClient::uid), Some("uid-kid"));
 
     assert!(storage.remove_by_name("kid-updated"));
     assert!(!storage.remove_by_name("kid-updated"));
@@ -43,7 +63,7 @@ fn add_conflict_update_and_remove_match_go_storage() -> Result<(), Error> {
 
 #[test]
 fn find_ip_uses_longest_subnet_and_find_params_priority() -> Result<(), Error> {
-    let mut storage = Storage::default();
+    let storage = new_storage()?;
     let mut broad = PersistentClient::new("broad", "uid-broad");
     broad.set_ids(["192.0.2.0/24", "shared-id"])?;
     storage.add(broad)?;
@@ -52,14 +72,14 @@ fn find_ip_uses_longest_subnet_and_find_params_priority() -> Result<(), Error> {
     storage.add(narrow)?;
 
     let remote_ip = Addr::parse("192.0.2.200")?;
-    let found = storage.find(FindParams {
-        client_id: Some("shared-id"),
-        remote_ip: Some(&remote_ip),
+    let found = storage.find(&FindParams {
+        client_id: Some("shared-id".to_owned()),
+        remote_ip: Some(remote_ip.clone()),
         ..FindParams::default()
     });
-    assert_eq!(found.map(PersistentClient::name), Some("broad"));
+    assert_eq!(name(found).as_deref(), Some("broad"));
     assert_eq!(
-        storage.find_by_ip(&remote_ip).map(PersistentClient::name),
+        name(storage.find(&by_ip(&remote_ip))).as_deref(),
         Some("narrow")
     );
 
@@ -72,7 +92,15 @@ struct StaticDhcp {
     mac: Vec<u8>,
 }
 
-impl DhcpMacByIp for StaticDhcp {
+impl ClientDhcp for StaticDhcp {
+    fn leases(&self) -> Vec<(Addr, String)> {
+        Vec::new()
+    }
+
+    fn host_by_ip(&self, _ip: &Addr) -> Option<String> {
+        None
+    }
+
     fn mac_by_ip(&self, ip: &Addr) -> Option<Vec<u8>> {
         (ip == &self.ip).then(|| self.mac.clone())
     }
@@ -80,28 +108,16 @@ impl DhcpMacByIp for StaticDhcp {
 
 #[test]
 fn find_uses_dhcp_mac_and_loose_zone_fallback() -> Result<(), Error> {
-    let mut storage = Storage::default();
+    let leased_ip = Addr::parse("192.0.2.77")?;
+    let storage = with_dhcp(&leased_ip, vec![0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x10])?;
     let mut by_mac = PersistentClient::new("mac-laptop", "uid-mac");
     by_mac.set_ids(["aa:bb:cc:dd:ee:10"])?;
     storage.add(by_mac)?;
 
-    let leased_ip = Addr::parse("192.0.2.77")?;
-    let dhcp = StaticDhcp {
-        ip: leased_ip.clone(),
-        mac: vec![0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x10],
-    };
-    let found = storage.find_with_dhcp(
-        FindParams {
-            remote_ip: Some(&leased_ip),
-            ..FindParams::default()
-        },
-        &dhcp,
-    );
-    assert_eq!(found.map(PersistentClient::name), Some("mac-laptop"));
+    let found = storage.find(&by_ip(&leased_ip));
+    assert_eq!(name(found).as_deref(), Some("mac-laptop"));
     assert_eq!(
-        storage
-            .find_loose_with_dhcp(&leased_ip, "not-a-client-id", &dhcp)
-            .map(PersistentClient::name),
+        name(storage.find_loose(&leased_ip, "not-a-client-id")).as_deref(),
         Some("mac-laptop")
     );
 
@@ -110,16 +126,7 @@ fn find_uses_dhcp_mac_and_loose_zone_fallback() -> Result<(), Error> {
     storage.add(zoned)?;
     let no_zone = Addr::parse("fe80::1")?;
     assert_eq!(
-        storage
-            .find_loose_with_dhcp(
-                &no_zone,
-                "",
-                &StaticDhcp {
-                    ip: Addr::parse("192.0.2.200")?,
-                    mac: vec![],
-                }
-            )
-            .map(PersistentClient::name),
+        name(storage.find_loose(&no_zone, "")).as_deref(),
         Some("zoned")
     );
 
@@ -128,7 +135,7 @@ fn find_uses_dhcp_mac_and_loose_zone_fallback() -> Result<(), Error> {
 
 #[test]
 fn subnet_conflicts_are_exact_and_cidr_lookup_is_exact() -> Result<(), Error> {
-    let mut storage = Storage::default();
+    let storage = new_storage()?;
     let mut first = PersistentClient::new("first", "uid-first");
     first.set_ids(["198.51.100.0/24"])?;
     storage.add(first)?;
@@ -142,10 +149,11 @@ fn subnet_conflicts_are_exact_and_cidr_lookup_is_exact() -> Result<(), Error> {
     assert!(storage.add(duplicate).is_err());
 
     let exact = Prefix::parse("198.51.100.0/24")?;
-    assert_eq!(
-        storage.find_by_subnet(exact).map(PersistentClient::name),
-        Some("first")
-    );
+    let found = storage.find(&FindParams {
+        subnet: Some(exact),
+        ..FindParams::default()
+    });
+    assert_eq!(name(found).as_deref(), Some("first"));
 
     Ok(())
 }
@@ -158,7 +166,7 @@ fn index_clashes_cover_ip_subnet_mac_and_client_id() -> Result<(), Error> {
         ("mac", "11:11:11:11:11:11"),
         ("client_id", "client-id"),
     ] {
-        let mut storage = Storage::default();
+        let storage = new_storage()?;
         let mut existing = PersistentClient::new(format!("existing-{name}"), "uid-existing");
         existing.set_ids([id])?;
         storage.add(existing)?;
@@ -176,14 +184,14 @@ fn index_clashes_cover_ip_subnet_mac_and_client_id() -> Result<(), Error> {
 
 #[test]
 fn subnet_lookup_strips_zone_for_link_local_addresses() -> Result<(), Error> {
-    let mut storage = Storage::default();
+    let storage = new_storage()?;
     let mut link_local = PersistentClient::new("link-local", "uid-link-local");
     link_local.set_ids(["fe80::/16"])?;
     storage.add(link_local)?;
 
     let remote = Addr::parse("fe80::abcd:abcd:abcd:ab%eth0")?;
     assert_eq!(
-        storage.find_by_ip(&remote).map(PersistentClient::name),
+        name(storage.find(&by_ip(&remote))).as_deref(),
         Some("link-local")
     );
 
@@ -192,7 +200,7 @@ fn subnet_lookup_strips_zone_for_link_local_addresses() -> Result<(), Error> {
 
 #[test]
 fn range_by_name_is_sorted_like_go_storage() -> Result<(), Error> {
-    let mut storage = Storage::default();
+    let storage = new_storage()?;
     for (name, id) in [
         ("zulu", "zulu-id"),
         ("alpha", "alpha-id"),
@@ -203,10 +211,11 @@ fn range_by_name_is_sorted_like_go_storage() -> Result<(), Error> {
         storage.add(client)?;
     }
 
-    let names: Vec<_> = storage
-        .range_by_name()
-        .map(PersistentClient::name)
-        .collect();
+    let mut names = Vec::new();
+    storage.range_by_name(|c| {
+        names.push(c.name().to_owned());
+        true
+    });
     assert_eq!(names, ["alpha", "mike", "zulu"]);
 
     Ok(())

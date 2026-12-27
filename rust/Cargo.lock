@@ -31,6 +31,7 @@ name = "agh-client"
 version = "0.108.0"
 dependencies = [
  "agh-base",
+ "agh-dnsproxy",
  "nix",
  "serde_json",
 ]

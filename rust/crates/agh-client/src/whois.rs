@@ -2,14 +2,20 @@
 
 use std::collections::BTreeMap;
 use std::{
-    collections::HashMap,
     io::{Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
-use agh_base::{Error, netip::Addr, netutil};
+use agh_base::{
+    Error,
+    bytestring::{decode_rune, lossy},
+    netip::Addr,
+    netutil::{self, join_host_port_text, split_host_port_text},
+};
+
+use crate::lru::Lru;
 
 /// The default ARIN WHOIS server.
 pub const DEFAULT_SERVER: &str = "whois.arin.net";
@@ -48,9 +54,11 @@ impl WhoisInfo {
 ///
 /// This follows `internal/whois.whoisParse`: comments are recognized only when
 /// the first byte of a line is `#` or `%`; the first colon splits key and value.
+/// Values are cut and compared as bytes, and each invalid byte is U+FFFD in the
+/// result, as in Go's JSON.
 pub fn parse_response(data: &[u8], max_info_len: usize) -> BTreeMap<String, String> {
-    let mut info = BTreeMap::new();
-    let mut orgname = String::new();
+    let mut info: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+    let mut orgname = Vec::new();
 
     for line in data.split(|byte| *byte == b'\n') {
         if line.is_empty() || matches!(line.first(), Some(b'#' | b'%')) {
@@ -60,52 +68,71 @@ pub fn parse_response(data: &[u8], max_info_len: usize) -> BTreeMap<String, Stri
             continue;
         };
 
-        let key = String::from_utf8_lossy(&line[..separator]).to_lowercase();
-        let value = String::from_utf8_lossy(&line[separator + 1..])
-            .trim()
-            .to_owned();
+        let key = to_lower(&line[..separator]);
+        let value = trim_space(&line[separator + 1..]);
         if value.is_empty() {
             continue;
         }
 
         let (key, value) = match key.as_str() {
             "orgname" | "org-name" => {
-                let value = trim_value(&value, max_info_len);
-                orgname.clone_from(&value);
-                ("orgname", value)
+                orgname = trim_value(value, max_info_len);
+                ("orgname", orgname.clone())
             }
-            "city" | "country" => (key.as_str(), trim_value(&value, max_info_len)),
+            "city" => ("city", trim_value(value, max_info_len)),
+            "country" => ("country", trim_value(value, max_info_len)),
             "descr" | "netname" => {
-                let value = if orgname.is_empty() {
-                    value
-                } else {
-                    orgname.clone()
-                };
-                orgname.clone_from(&value);
-                ("orgname", value)
+                if orgname.is_empty() {
+                    orgname = value.to_vec();
+                }
+                ("orgname", orgname.clone())
             }
-            "whois" => ("whois", value),
+            "whois" => ("whois", value.to_vec()),
             "referralserver" => (
                 "whois",
-                value.strip_prefix("whois://").unwrap_or(&value).to_owned(),
+                value.strip_prefix(b"whois://").unwrap_or(value).to_vec(),
             ),
             _ => continue,
         };
-        info.insert(key.to_owned(), value);
+        info.insert(key, value);
     }
 
-    info
+    info.into_iter()
+        .map(|(key, value)| (key.to_owned(), lossy(&value).into_owned()))
+        .collect()
 }
 
-fn trim_value(value: &str, max_len: usize) -> String {
-    if value.len() <= max_len {
-        return value.to_owned();
+/// `strings.ToLower`, which maps each rune to one rune.
+fn to_lower(text: &[u8]) -> String {
+    lossy(text)
+        .chars()
+        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .collect()
+}
+
+/// `strings.TrimSpace`: invalid bytes are not space.
+fn trim_space(text: &[u8]) -> &[u8] {
+    let (mut start, mut end, mut at) = (None, 0, 0);
+    while at < text.len() {
+        let (c, width) = decode_rune(&text[at..]);
+        if !c.is_whitespace() {
+            start.get_or_insert(at);
+            end = at + width;
+        }
+        at += width;
     }
 
-    let cut = max_len.saturating_sub(3);
-    let mut bytes = value.as_bytes()[..cut.min(value.len())].to_vec();
+    start.map_or(&[], |start| &text[start..end])
+}
+
+fn trim_value(value: &[u8], max_len: usize) -> Vec<u8> {
+    if value.len() <= max_len {
+        return value.to_vec();
+    }
+
+    let mut bytes = value[..max_len.saturating_sub(3)].to_vec();
     bytes.extend_from_slice(b"...");
-    String::from_utf8_lossy(&bytes).into_owned()
+    bytes
 }
 
 /// A transport boundary for WHOIS queries.
@@ -138,21 +165,34 @@ impl WhoisDialer for TcpWhoisDialer {
         let mut stream = connect_first(addresses, |address| {
             TcpStream::connect_timeout(&address, timeout)
         })?;
+        let deadline = Instant::now() + timeout;
+        let remaining = || {
+            deadline
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+                .ok_or_else(|| Error::msg("WHOIS query timed out"))
+        };
         stream
-            .set_read_timeout(Some(timeout))
-            .map_err(|err| Error::msg(format!("setting WHOIS read timeout: {err}")))?;
-        stream
-            .set_write_timeout(Some(timeout))
+            .set_write_timeout(Some(remaining()?))
             .map_err(|err| Error::msg(format!("setting WHOIS write timeout: {err}")))?;
         stream
             .write_all(format!("{target}\r\n").as_bytes())
             .map_err(|err| Error::msg(format!("writing WHOIS query: {err}")))?;
 
         let mut data = Vec::new();
-        (&mut stream)
-            .take(max_read_size as u64)
-            .read_to_end(&mut data)
-            .map_err(|err| Error::msg(format!("reading WHOIS response: {err}")))?;
+        let mut buf = [0; 4096];
+        while data.len() < max_read_size {
+            stream
+                .set_read_timeout(Some(remaining()?))
+                .map_err(|err| Error::msg(format!("setting WHOIS read timeout: {err}")))?;
+            let want = buf.len().min(max_read_size - data.len());
+            match stream.read(&mut buf[..want]) {
+                Ok(0) => break,
+                Ok(n) => data.extend_from_slice(&buf[..n]),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(Error::msg(format!("reading WHOIS response: {err}"))),
+            }
+        }
         Ok(data)
     }
 }
@@ -212,27 +252,21 @@ impl Default for ResolverConfig {
     }
 }
 
-#[derive(Clone)]
-struct CacheEntry {
-    expires_at: Instant,
-    accessed_at: Instant,
-    info: WhoisInfo,
-}
-
 /// WHOIS lookup with Go-compatible redirects, bounded responses, and caching.
 pub struct Resolver {
     config: ResolverConfig,
     dialer: Arc<dyn WhoisDialer>,
-    cache: Mutex<HashMap<Addr, CacheEntry>>,
+    /// The expiry and the information of each address.
+    cache: Mutex<Lru<Addr, (Instant, WhoisInfo)>>,
 }
 
 impl Resolver {
     /// Creates a resolver with the supplied transport.
     pub fn new(config: ResolverConfig, dialer: Arc<dyn WhoisDialer>) -> Self {
         Self {
+            cache: Mutex::new(Lru::new(config.cache_size)),
             config,
             dialer,
-            cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -245,82 +279,68 @@ impl Resolver {
             return (None, false);
         }
 
-        let cached = self.cache.lock().ok().and_then(|mut cache| {
-            cache.get_mut(ip).map(|entry| {
-                entry.accessed_at = now;
-                entry.clone()
-            })
-        });
-        if let Some(entry) = &cached
-            && now <= entry.expires_at
+        let cached = self
+            .cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(ip);
+        if let Some((expiry, info)) = &cached
+            && now <= *expiry
         {
-            return ((!entry.info.is_empty()).then(|| entry.info.clone()), false);
+            return ((!info.is_empty()).then(|| info.clone()), false);
         }
 
-        let result = self.query_all(&ip.to_string());
-        let (info, changed) = match result {
-            Ok(fields) => {
+        let (info, changed) = match self.query_all(&ip.to_string()) {
+            Ok(mut fields) => {
                 let info = WhoisInfo {
-                    city: fields.get("city").cloned().unwrap_or_default(),
-                    country: fields.get("country").cloned().unwrap_or_default(),
-                    orgname: fields.get("orgname").cloned().unwrap_or_default(),
+                    city: fields.remove("city").unwrap_or_default(),
+                    country: fields.remove("country").unwrap_or_default(),
+                    orgname: fields.remove("orgname").unwrap_or_default(),
                 };
-                let changed = cached.as_ref().is_none_or(|entry| entry.info != info);
+                let changed = cached.is_none_or(|(_, old)| old != info);
                 (info, changed)
             }
             Err(_) => (WhoisInfo::default(), true),
         };
-        if let Ok(mut cache) = self.cache.lock()
-            && self.config.cache_size > 0
-        {
-            if !cache.contains_key(ip) && cache.len() >= self.config.cache_size {
-                let oldest = cache
-                    .iter()
-                    .min_by_key(|(_, entry)| entry.accessed_at)
-                    .map(|(key, _)| key.clone());
-                if let Some(oldest) = oldest {
-                    cache.remove(&oldest);
-                }
-            }
-            cache.insert(
-                ip.clone(),
-                CacheEntry {
-                    expires_at: now + self.config.cache_ttl,
-                    accessed_at: now,
-                    info: info.clone(),
-                },
-            );
-        }
+        self.cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(ip.clone(), (now + self.config.cache_ttl, info.clone()));
 
         ((!info.is_empty()).then_some(info), changed)
     }
 
     /// Queries the initial server and follows WHOIS redirects.
     pub fn query_all(&self, target: &str) -> Result<BTreeMap<String, String>, Error> {
-        let mut server = join_host_port(&self.config.server_addr, self.config.port);
+        let mut server = join_host_port_text(&self.config.server_addr, self.config.port);
         for _ in 0..self.config.max_redirects {
-            let query = if host_from_host_port(&server) == DEFAULT_SERVER {
+            let host = split_host_port_text(&server).map_or("", |(host, _)| host);
+            let query = if host == DEFAULT_SERVER {
                 format!("n + {target}")
             } else {
                 target.to_owned()
             };
-            let mut data = self.dialer.query(
+            let data = self.dialer.query(
                 &server,
                 &query,
                 self.config.timeout,
                 self.config.max_conn_read_size,
             )?;
-            data.truncate(self.config.max_conn_read_size);
+            // Go fails when the limit is reached, even at the end of the data.
+            let limit = self.config.max_conn_read_size;
+            if data.len() >= limit {
+                return Err(Error::msg(format!("cannot read more than {limit} bytes")));
+            }
             let fields = parse_response(&data, self.config.max_info_len);
             let Some(redirect) = fields.get("whois") else {
                 return Ok(fields);
             };
 
-            let redirect = redirect.to_lowercase();
-            server = if has_host_port(&redirect) {
+            let redirect = to_lower(redirect.as_bytes());
+            server = if split_host_port_text(&redirect).is_ok() {
                 redirect
             } else {
-                join_host_port(&redirect, self.config.port)
+                join_host_port_text(&redirect, self.config.port)
             };
         }
 
@@ -332,34 +352,6 @@ impl crate::address_processor::WhoisProcessor for Resolver {
     fn process(&self, ip: &Addr) -> (Option<WhoisInfo>, bool) {
         self.process_at(ip, Instant::now())
     }
-}
-
-fn join_host_port(host: &str, port: u16) -> String {
-    if host.starts_with('[') && host.ends_with(']') {
-        format!("{host}:{port}")
-    } else if host.contains(':') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    }
-}
-
-fn has_host_port(address: &str) -> bool {
-    if let Some(rest) = address.strip_prefix('[') {
-        return rest
-            .split_once("]:")
-            .is_some_and(|(_, port)| !port.is_empty());
-    }
-
-    let mut parts = address.split(':');
-    matches!((parts.next(), parts.next(), parts.next()), (Some(host), Some(port), None) if !host.is_empty() && !port.is_empty())
-}
-
-fn host_from_host_port(address: &str) -> &str {
-    if let Some(rest) = address.strip_prefix('[') {
-        return rest.split_once(']').map_or(address, |(host, _)| host);
-    }
-    address.split_once(':').map_or(address, |(host, _)| host)
 }
 
 #[cfg(test)]

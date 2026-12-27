@@ -1,385 +1,299 @@
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+//! The client scripts of `rust/oracle/client/cases.jsonl`, compared with the Go
+//! results in `golden.jsonl`.
 
-use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+mod replay;
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use agh_base::{Error, netip::Addr};
+use agh_client::whois::{Resolver, ResolverConfig, WhoisDialer};
 use agh_client::{
-    DhcpMacByIp, FindParams, PersistentClient, Storage,
-    runtime::{RuntimeIndex, Source},
-    whois::{Resolver, ResolverConfig, WhoisDialer, WhoisInfo},
+    ArpSource, ClientDhcp, FilterSettings, FindParams, OwnSettings, PersistentClient, Storage,
+    StorageConfig,
 };
 use serde_json::{Value, json};
 
 const CASES: &str = include_str!("../../../oracle/client/cases.jsonl");
 const GOLDENS: &str = include_str!("../../../oracle/client/golden.jsonl");
 
-#[derive(Default)]
-struct Leases(HashMap<Addr, Vec<u8>>);
+type Services = Vec<String>;
 
-impl DhcpMacByIp for Leases {
+fn items(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or("")
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    items(v)
+        .iter()
+        .map(|s| s.as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn addr(s: &str) -> Addr {
+    Addr::parse(s).unwrap()
+}
+
+struct Leases(Vec<Value>);
+
+impl ClientDhcp for Leases {
+    fn leases(&self) -> Vec<(Addr, String)> {
+        let lease = |l: &Value| (addr(text(l, "ip")), text(l, "hostname").to_owned());
+
+        self.0.iter().map(lease).collect()
+    }
+
+    fn host_by_ip(&self, ip: &Addr) -> Option<String> {
+        self.leases()
+            .into_iter()
+            .find(|(a, _)| a == ip)
+            .map(|(_, host)| host)
+    }
+
     fn mac_by_ip(&self, ip: &Addr) -> Option<Vec<u8>> {
-        self.0.get(ip).cloned()
+        let lease = self.0.iter().find(|l| addr(text(l, "ip")) == *ip)?;
+
+        FindParams::parse(text(lease, "mac")).ok()?.mac
     }
 }
 
-struct ReplyDialer {
+struct Neighbors(Vec<(Addr, String)>);
+
+impl ArpSource for Neighbors {
+    fn refresh(&self) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn neighbors(&self) -> Vec<(Addr, String)> {
+        self.0.clone()
+    }
+}
+
+#[derive(Default)]
+struct Settings {
+    blocked_services: Option<Services>,
+    client_name: String,
+    client_tags: Option<Vec<String>>,
+    filtering: bool,
+    safe_search: bool,
+    safe_browsing: bool,
+    parental: bool,
+}
+
+impl FilterSettings for Settings {
+    fn set_blocked_services(&mut self, services: Option<&Arc<dyn std::any::Any + Send + Sync>>) {
+        self.blocked_services = services.and_then(|s| s.downcast_ref::<Services>().cloned());
+    }
+
+    fn set_client(&mut self, name: &str, tags: &[String]) {
+        name.clone_into(&mut self.client_name);
+        self.client_tags = Some(tags.to_vec());
+    }
+
+    fn set_own_settings(&mut self, own: OwnSettings<'_>) {
+        self.filtering = own.filtering_enabled;
+        self.safe_search = own.safe_search_enabled;
+        self.safe_browsing = own.safe_browsing_enabled;
+        self.parental = own.parental_enabled;
+    }
+}
+
+struct Replies {
     replies: Mutex<VecDeque<Vec<u8>>>,
     dialed: Mutex<Vec<String>>,
 }
 
-impl ReplyDialer {
-    fn new(replies: &[Value]) -> Self {
-        Self {
-            replies: Mutex::new(
-                replies
-                    .iter()
-                    .map(|reply| reply.as_str().unwrap().as_bytes().to_vec())
-                    .collect(),
-            ),
-            dialed: Mutex::new(Vec::new()),
-        }
-    }
-}
-
-impl WhoisDialer for ReplyDialer {
-    fn query(
-        &self,
-        server_addr: &str,
-        _target: &str,
-        _timeout: Duration,
-        _max_read_size: usize,
-    ) -> Result<Vec<u8>, Error> {
-        self.dialed.lock().unwrap().push(server_addr.to_owned());
+impl WhoisDialer for Replies {
+    fn query(&self, server: &str, _: &str, _: Duration, _: usize) -> Result<Vec<u8>, Error> {
+        self.dialed.lock().unwrap().push(server.to_owned());
         self.replies
             .lock()
             .unwrap()
             .pop_front()
-            .ok_or_else(|| Error::msg("WHOIS fixture has no reply for this query"))
+            .ok_or_else(|| Error::msg("no reply"))
     }
 }
 
-fn parse_rows(input: &str) -> Result<Vec<Value>, serde_json::Error> {
-    input.lines().map(serde_json::from_str).collect()
-}
-
-fn next_uid(counter: &mut u64) -> String {
-    *counter += 1;
-    format!("00000000-0000-7000-8000-{:012}", *counter)
-}
-
-fn make_client(input: &Value, counter: &mut u64) -> Result<PersistentClient, Error> {
-    let uid = match input
-        .get("uid")
-        .and_then(Value::as_str)
-        .filter(|uid| !uid.is_empty())
-    {
-        Some(uid) => uid.to_owned(),
-        None => next_uid(counter),
+fn whois(step: &Value) -> Value {
+    let dialer = Arc::new(Replies {
+        replies: Mutex::new(
+            strings(&step["whois_replies"])
+                .into_iter()
+                .map(String::into_bytes)
+                .collect(),
+        ),
+        dialed: Mutex::default(),
+    });
+    let config = ResolverConfig {
+        server_addr: "stub.whois.test".to_owned(),
+        max_conn_read_size: 4096,
+        max_redirects: 3,
+        max_info_len: 64,
+        ..ResolverConfig::default()
     };
-    let mut client = PersistentClient::new(input["name"].as_str().unwrap(), uid);
-    let ids = input
-        .get("ids")
-        .and_then(Value::as_array)
-        .map(|ids| {
-            ids.iter()
-                .map(|id| id.as_str().unwrap().to_owned())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    client.set_ids(ids)?;
-
-    Ok(client)
-}
-
-fn mac_bytes(value: &str) -> Result<Vec<u8>, Error> {
-    value
-        .split(':')
-        .map(|part| {
-            u8::from_str_radix(part, 16)
-                .map_err(|err| Error::msg(format!("invalid MAC fixture {value:?}: {err}")))
-        })
-        .collect()
-}
-
-fn client_projection(client: Option<&PersistentClient>) -> Value {
-    client.map_or(Value::Null, |client| {
-        json!({
-            "name": client.name(),
-            "uid": client.uid(),
-            "ids": client.identifiers(),
-        })
-    })
-}
-
-fn expected_client_projection(client: &Value) -> Value {
-    if client.is_null() {
-        Value::Null
-    } else {
-        json!({
-            "name": client["name"],
-            "uid": client["uid"],
-            "ids": client["ids"],
-        })
-    }
-}
-
-fn find_id<'a>(storage: &'a Storage, id: &str, leases: &Leases) -> Option<&'a PersistentClient> {
-    if let Ok(ip) = Addr::parse(id) {
-        storage.find_with_dhcp(
-            FindParams {
-                remote_ip: Some(&ip),
-                ..FindParams::default()
-            },
-            leases,
-        )
-    } else {
-        storage.find_by_id(id)
-    }
-}
-
-fn whois_result(step: &Value) -> Value {
-    let replies = step["whois_replies"].as_array().unwrap();
-    let dialer = Arc::new(ReplyDialer::new(replies));
-    let resolver = Resolver::new(
-        ResolverConfig {
-            server_addr: "stub.whois.test".to_owned(),
-            port: 43,
-            timeout: Duration::from_secs(1),
-            max_conn_read_size: 4096,
-            max_redirects: 3,
-            cache_size: 16,
-            max_info_len: 64,
-            cache_ttl: Duration::from_secs(60),
-        },
-        dialer.clone(),
-    );
-    let ip = Addr::parse(step["ip"].as_str().unwrap()).unwrap();
-    let (info, changed) = resolver.process_at(&ip, Instant::now());
-    let info = info.map_or(Value::Null, |info: WhoisInfo| {
-        let mut fields = serde_json::Map::new();
-        for (name, value) in [
+    let resolver = Resolver::new(config, dialer.clone());
+    let (info, changed) = resolver.process_at(&addr(text(step, "ip")), Instant::now());
+    let info = info.map(|info| {
+        let fields: BTreeMap<_, _> = [
             ("city", info.city),
             ("country", info.country),
             ("orgname", info.orgname),
-        ] {
-            if !value.is_empty() {
-                fields.insert(name.to_owned(), Value::String(value));
-            }
-        }
-        Value::Object(fields)
+        ]
+        .into_iter()
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+
+        json!(fields)
     });
 
+    json!({"info": info, "changed": changed, "dialed": dialer.dialed.lock().unwrap().clone()})
+}
+
+fn client(input: &Value, uid: &mut u64) -> PersistentClient {
+    *uid += 1;
+    let flag = |key: &str| input[key].as_bool().unwrap_or(false);
+    let mut c = PersistentClient::new(text(input, "name"), replay::uid_text(*uid));
+    c.set_ids(strings(&input["ids"])).unwrap();
+    c.tags = strings(&input["tags"]);
+    c.upstreams = strings(&input["upstreams"]);
+    c.use_own_settings = flag("use_own_settings");
+    c.filtering_enabled = flag("filtering_enabled");
+    c.safe_search_enabled = flag("safe_search_enabled");
+    c.safe_browsing_enabled = flag("safe_browsing_enabled");
+    c.parental_enabled = flag("parental_enabled");
+    c.use_own_blocked_services = flag("use_own_blocked_services");
+    c.ignore_query_log = flag("ignore_querylog");
+    c.ignore_statistics = flag("ignore_statistics");
+    c.blocked_services = Some(Arc::new(strings(&input["blocked_services"])));
+
+    c
+}
+
+fn view(c: Option<&PersistentClient>) -> Value {
+    let Some(c) = c else {
+        return Value::Null;
+    };
+    let services = c
+        .blocked_services
+        .as_ref()
+        .and_then(|s| s.downcast_ref::<Services>());
+
     json!({
-        "info": info,
-        "changed": changed,
-        "dialed": dialer.dialed.lock().unwrap().clone(),
+        "blocked_services": services,
+        "filtering_enabled": c.filtering_enabled,
+        "ids": c.identifiers(),
+        "ignore_querylog": c.ignore_query_log,
+        "ignore_statistics": c.ignore_statistics,
+        "name": c.name(),
+        "parental_enabled": c.parental_enabled,
+        "safe_browsing_enabled": c.safe_browsing_enabled,
+        "safe_search_enabled": c.safe_search_enabled,
+        "tags": c.tags,
+        "uid": c.uid(),
+        "upstreams": c.upstreams,
+        "use_own_blocked_services": c.use_own_blocked_services,
+        "use_own_settings": c.use_own_settings,
     })
 }
 
-fn assert_runtime_matches(
-    input: &Value,
-    expected: &Value,
-    runtime: &RuntimeIndex,
-) -> Result<(), Error> {
-    let mut input_ips = HashSet::new();
-    for lease in input
-        .get("dhcp_leases")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        input_ips.insert(Addr::parse(lease["ip"].as_str().unwrap())?);
+fn result(r: Result<(), Error>) -> Value {
+    match r {
+        Ok(()) => json!({"ok": true}),
+        Err(e) => json!({"err": e.to_string()}),
     }
-    for neighbor in input
-        .get("arp_neighbors")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        input_ips.insert(Addr::parse(neighbor["ip"].as_str().unwrap())?);
-    }
-
-    let expected_rows = expected.as_array().cloned().unwrap_or_default();
-    assert_eq!(
-        expected_rows.len(),
-        input_ips.len(),
-        "Go runtime output does not cover the fixture's runtime input"
-    );
-    for row in expected_rows {
-        let ip = Addr::parse(row["ip"].as_str().unwrap())?;
-        let client = runtime
-            .client(&ip)
-            .expect("fixture runtime address missing");
-        let (source, host) = client.info();
-        assert_eq!(
-            source.as_str(),
-            row["source"].as_str().unwrap(),
-            "runtime source for {ip}"
-        );
-        assert_eq!(host, row["host"].as_str().unwrap(), "runtime host for {ip}");
-    }
-
-    Ok(())
 }
 
-fn run_representable_steps(input: &Value, expected: &Value) -> Result<(), Error> {
+fn run(input: &Value) -> Value {
     let payload = &input["client"];
-    let case_id = input["case_id"].as_str().unwrap();
-    let mut uid_counter = 0;
-    let mut storage = Storage::default();
-    for client_input in payload
-        .get("initial_clients")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        storage.add(make_client(client_input, &mut uid_counter)?)?;
-    }
+    let mut uid = 0;
+    let mut config = StorageConfig::new(Arc::new(replay::Factory));
+    config.dhcp = Arc::new(Leases(items(&payload["dhcp_leases"]).to_vec()));
+    config.arp = Some(Arc::new(Neighbors(
+        items(&payload["arp_neighbors"])
+            .iter()
+            .map(|n| (addr(text(n, "ip")), text(n, "name").to_owned()))
+            .collect(),
+    )));
+    config.initial_clients = items(&payload["initial_clients"])
+        .iter()
+        .map(|c| client(c, &mut uid))
+        .collect();
+    config.runtime_source_dhcp = true;
+    let storage = Storage::new(config).unwrap();
+    storage.update_dhcp();
 
-    let mut leases = Leases::default();
-    let mut runtime = RuntimeIndex::default();
-    for lease in payload
-        .get("dhcp_leases")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let ip = Addr::parse(lease["ip"].as_str().unwrap())?;
-        leases
-            .0
-            .insert(ip.clone(), mac_bytes(lease["mac"].as_str().unwrap())?);
-        runtime.set_info(
-            ip,
-            Source::Dhcp,
-            vec![lease["hostname"].as_str().unwrap().to_owned()],
-        );
-    }
-    for neighbor in payload
-        .get("arp_neighbors")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        runtime.set_info(
-            Addr::parse(neighbor["ip"].as_str().unwrap())?,
-            Source::Arp,
-            vec![neighbor["name"].as_str().unwrap().to_owned()],
-        );
-    }
-
-    let steps = payload["steps"].as_array().unwrap();
-    let expected_steps = expected["steps"].as_array().unwrap();
-    assert_eq!(steps.len(), expected_steps.len(), "{case_id}: step count");
-    let mut excluded_filtering_steps = 0;
-    for (index, (step, want)) in steps.iter().zip(expected_steps).enumerate() {
-        match step["op"].as_str().unwrap() {
-            "find" => {
-                let got =
-                    client_projection(find_id(&storage, step["id"].as_str().unwrap(), &leases));
-                assert_eq!(
-                    got,
-                    expected_client_projection(&want["ok"]),
-                    "{case_id} step {index} find"
-                );
-            }
+    let find = |id: &str| storage.find(&FindParams::parse(id).unwrap());
+    let steps: Vec<_> = items(&payload["steps"])
+        .iter()
+        .map(|step| match text(step, "op") {
+            "find" => json!({"ok": view(find(text(step, "id")).as_ref())}),
             "find_loose" => {
-                let ip = Addr::parse(step["ip"].as_str().unwrap())?;
-                let client_id = step["client_id"].as_str().unwrap_or("");
-                let got = client_projection(storage.find_loose_with_dhcp(&ip, client_id, &leases));
-                assert_eq!(
-                    got,
-                    expected_client_projection(&want["ok"]),
-                    "{case_id} step {index} find_loose"
-                );
+                let found = storage.find_loose(&addr(text(step, "ip")), text(step, "client_id"));
+                json!({"ok": view(found.as_ref())})
             }
-            "add" => {
-                let client = make_client(&step["client"], &mut uid_counter)?;
-                let got = storage.add(client);
-                if let Some(want_error) = want["err"].as_str() {
-                    let want_error = want_error
-                        .strip_prefix("adding client: ")
-                        .unwrap_or(want_error);
-                    assert_eq!(
-                        got.unwrap_err().to_string(),
-                        want_error,
-                        "{case_id} step {index} add error"
-                    );
-                } else {
-                    got?;
-                    assert_eq!(want["ok"], json!(true), "{case_id} step {index} add");
-                }
-            }
-            "update" => {
-                let client = make_client(&step["client"], &mut uid_counter)?;
-                storage.update(step["target_name"].as_str().unwrap(), client)?;
-                assert_eq!(want["ok"], json!(true), "{case_id} step {index} update");
-            }
+            "add" => result(storage.add(client(&step["client"], &mut uid))),
+            "update" => result(storage.update(
+                text(step, "target_name"),
+                client(&step["client"], &mut uid),
+            )),
             "remove_by_name" => {
-                let removed = storage.remove_by_name(step["target_name"].as_str().unwrap());
-                assert_eq!(want["ok"], json!(removed), "{case_id} step {index} remove");
+                json!({"ok": storage.remove_by_name(text(step, "target_name"))})
             }
-            "whois_parse" => {
-                assert_eq!(
-                    whois_result(step),
-                    want["ok"],
-                    "{case_id} step {index} WHOIS"
-                );
-            }
-            // Settings projection belongs to filtering/config APIs, which
-            // agh-client does not expose. Keep this explicit instead of
-            // silently treating it as covered by storage tests.
             "apply_filtering" => {
-                assert!(want.get("ok").is_some(), "{case_id} step {index} golden");
-                excluded_filtering_steps += 1;
+                let mut s = Settings {
+                    filtering: true,
+                    ..Settings::default()
+                };
+                storage.apply_client_filtering(
+                    text(step, "client_id"),
+                    &addr(text(step, "ip")),
+                    &mut s,
+                );
+                json!({"ok": {
+                    "blocked_services": s.blocked_services,
+                    "client_name": s.client_name,
+                    "client_tags": s.client_tags,
+                    "filtering": s.filtering,
+                    "parental": s.parental,
+                    "safe_browsing": s.safe_browsing,
+                    "safe_search": s.safe_search,
+                }})
             }
-            op => panic!("unsupported fixture operation {op:?} in {case_id}"),
-        }
-    }
+            "whois_parse" => json!({"ok": whois(step)}),
+            op => panic!("unknown operation {op:?}"),
+        })
+        .collect();
 
-    assert_runtime_matches(payload, &expected["runtime"], &runtime)?;
-    let actual_clients = storage
-        .range_by_name()
-        .map(|client| client_projection(Some(client)))
-        .collect::<Vec<_>>();
-    let expected_clients = expected["persistent"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(expected_client_projection)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        actual_clients, expected_clients,
-        "{case_id} persistent clients"
-    );
+    let mut persistent = Vec::new();
+    storage.range_by_name(|c| {
+        persistent.push(view(Some(c)));
+        true
+    });
+    let mut runtime = Vec::new();
+    storage.range_runtime(|c| {
+        let (source, host) = c.info();
+        runtime.push(json!({"ip": c.addr().to_string(), "source": source.as_str(), "host": host}));
+        true
+    });
+    let list = |v: Vec<Value>| if v.is_empty() { Value::Null } else { json!(v) };
 
-    if case_id == "persistent_mutations_and_conflict" {
-        assert_eq!(excluded_filtering_steps, 1);
-    } else if case_id == "dhcp_arp_runtime_and_filtering" {
-        assert_eq!(excluded_filtering_steps, 2);
-    } else if case_id == "cidr_client_filtering" {
-        assert_eq!(excluded_filtering_steps, 3);
-    } else {
-        assert_eq!(excluded_filtering_steps, 0);
-    }
-
-    Ok(())
+    json!({"persistent": list(persistent), "runtime": list(runtime), "steps": steps})
 }
 
 #[test]
-fn representable_golden_client_cases_match_public_api() -> Result<(), Box<dyn std::error::Error>> {
-    let cases = parse_rows(CASES)?;
-    let goldens = parse_rows(GOLDENS)?;
-    assert_eq!(cases.len(), 5, "client oracle case count");
-    assert_eq!(cases.len(), goldens.len(), "client case/golden line count");
-
-    for (input, expected) in cases.iter().zip(&goldens) {
-        assert_eq!(input["op"], "client_script");
-        run_representable_steps(input, expected)?;
+fn client_scripts_give_the_go_results() {
+    assert_eq!(CASES.lines().count(), 5);
+    assert_eq!(GOLDENS.lines().count(), 5);
+    for (case, golden) in CASES.lines().zip(GOLDENS.lines()) {
+        let case: Value = serde_json::from_str(case).unwrap();
+        let golden: Value = serde_json::from_str(golden).unwrap();
+        assert_eq!(run(&case), golden, "{}", case["case_id"]);
     }
-
-    Ok(())
 }

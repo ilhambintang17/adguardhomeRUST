@@ -6,10 +6,7 @@ use std::{
     thread,
 };
 
-use agh_base::{
-    Error,
-    netip::{Addr, Prefix},
-};
+use agh_base::{Error, netip::Addr};
 
 use crate::whois::WhoisInfo;
 
@@ -62,6 +59,9 @@ impl WhoisProcessor for EmptyWhois {
     }
 }
 
+/// `netutil.SubnetSet.Contains`.
+pub type PrivateSubnets = Arc<dyn Fn(&Addr) -> bool + Send + Sync>;
+
 /// Configuration for a background address processor.
 pub struct Config {
     /// Reverse DNS provider; defaults to [`EmptyRdns`].
@@ -70,9 +70,9 @@ pub struct Config {
     pub whois: Arc<dyn WhoisProcessor>,
     /// Storage callback for changed results.
     pub updater: Arc<dyn AddressUpdater>,
-    /// Subnets whose reverse lookups are skipped unless enabled.
-    pub private_subnets: Vec<Prefix>,
-    /// Whether reverse lookup is allowed for addresses in `private_subnets`.
+    /// Reports the addresses whose reverse lookups are skipped unless enabled.
+    pub private_subnets: PrivateSubnets,
+    /// Whether reverse lookup is allowed for private addresses.
     pub use_private_rdns: bool,
     /// Addresses queued immediately after the worker starts.
     pub initial_addresses: Vec<Addr>,
@@ -89,7 +89,7 @@ impl Config {
             rdns: Arc::new(EmptyRdns),
             whois: Arc::new(EmptyWhois),
             updater,
-            private_subnets: Vec::new(),
+            private_subnets: Arc::new(|_| false),
             use_private_rdns: false,
             initial_addresses: Vec::new(),
             queue_capacity: 255,
@@ -107,12 +107,14 @@ impl DefaultAddrProc {
     /// Starts a worker and queues configured initial addresses.
     pub fn new(config: Config) -> Self {
         let initial_addresses = config.initial_addresses.clone();
-        let (sender, receiver) = mpsc::sync_channel(config.queue_capacity);
+        let (sender, receiver) = mpsc::sync_channel::<Addr>(config.queue_capacity);
         drop(thread::spawn(move || {
             let work = || {
                 while let Ok(ip) = receiver.recv() {
                     let (host, changed_host) =
-                        if should_resolve(&ip, &config.private_subnets, config.use_private_rdns) {
+                        if !ip.is_loopback()
+                            && (config.use_private_rdns || !(config.private_subnets)(&ip))
+                        {
                             config.rdns.process(&ip)
                         } else {
                             (String::new(), false)
@@ -182,14 +184,6 @@ impl AddressProcessor for EmptyAddrProc {
     fn close(&self) -> Result<(), Error> {
         Ok(())
     }
-}
-
-fn should_resolve(ip: &Addr, private_subnets: &[Prefix], use_private_rdns: bool) -> bool {
-    !ip.is_loopback()
-        && (use_private_rdns
-            || !private_subnets
-                .iter()
-                .any(|subnet| subnet.contains(ip.without_zone())))
 }
 
 #[cfg(test)]

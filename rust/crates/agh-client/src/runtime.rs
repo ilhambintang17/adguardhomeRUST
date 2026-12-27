@@ -77,6 +77,10 @@ impl RuntimeClient {
         &self.ip
     }
 
+    pub(crate) fn has_hosts_file(&self) -> bool {
+        self.hosts_file.is_some()
+    }
+
     /// Returns the highest-priority source and its first hostname.
     pub fn info(&self) -> (Source, &str) {
         let (source, names) = if let Some(names) = &self.hosts_file {
@@ -163,6 +167,15 @@ impl RuntimeIndex {
     /// Creates or replaces a runtime client by address.
     pub fn add(&mut self, client: RuntimeClient) {
         self.clients.insert(client.ip.clone(), client);
+    }
+
+    /// Sets the WHOIS information of an address, creating an entry when
+    /// necessary.
+    pub fn set_whois(&mut self, ip: Addr, info: WhoisInfo) {
+        self.clients
+            .entry(ip.clone())
+            .or_insert_with(|| RuntimeClient::new(ip))
+            .set_whois(info);
     }
 
     /// Sets a source for an address, creating an entry when necessary.
