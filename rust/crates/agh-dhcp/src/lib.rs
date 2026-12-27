@@ -1,5 +1,6 @@
 //! DHCP lease storage and protocol support for AdGuard Home.
 
+mod config;
 mod database;
 
 use std::fmt;
@@ -8,6 +9,7 @@ use std::net::IpAddr;
 
 use agh_json::Time;
 
+pub use config::{V4ServerConf, validate_legacy_v4};
 pub use database::LeaseDb;
 
 /// A lease persisted by AdGuard Home's legacy DHCP server.
@@ -31,6 +33,7 @@ pub enum Error {
     Io(io::Error),
     Json(serde_json::Error),
     AdGuard(agh_base::Error),
+    Validation(String),
     InvalidDatabase(&'static str),
 }
 
@@ -40,6 +43,7 @@ impl fmt::Display for Error {
             Self::Io(err) => err.fmt(f),
             Self::Json(err) => err.fmt(f),
             Self::AdGuard(err) => err.fmt(f),
+            Self::Validation(err) => f.write_str(err),
             Self::InvalidDatabase(reason) => write!(f, "invalid DHCP lease database: {reason}"),
         }
     }

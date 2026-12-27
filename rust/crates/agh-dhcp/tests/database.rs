@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use agh_dhcp::{Lease, LeaseDb};
+use agh_dhcp::{Lease, LeaseDb, V4ServerConf, validate_legacy_v4};
 use agh_json::Time;
 use serde_json::{Value, json};
 
@@ -57,18 +57,26 @@ impl Oracle {
         })
     }
 
-    fn legacy_db(&mut self, file: &[u8]) -> Result<Value, Box<dyn std::error::Error>> {
-        let request = json!({"op": "legacy_db", "file": base64(file)});
+    fn call_envelope(&mut self, request: Value) -> Result<Value, Box<dyn std::error::Error>> {
         writeln!(self.stdin, "{}", request)?;
         self.stdin.flush()?;
         let mut line = String::new();
         self.stdout.read_line(&mut line)?;
         let response: Value = serde_json::from_str(&line)?;
+        Ok(response)
+    }
+
+    fn call(&mut self, request: Value) -> Result<Value, Box<dyn std::error::Error>> {
+        let response = self.call_envelope(request)?;
         if let Some(error) = response.get("err") {
             return Err(std::io::Error::other(error.to_string()).into());
         }
 
         Ok(response["ok"].clone())
+    }
+
+    fn legacy_db(&mut self, file: &[u8]) -> Result<Value, Box<dyn std::error::Error>> {
+        self.call(json!({"op": "legacy_db", "file": base64(file)}))
     }
 }
 
@@ -205,6 +213,89 @@ fn missing_database_is_empty_and_uncommitted_dynamic_leases_are_not_written()
     let mut go = Oracle::start()?;
     assert_eq!(go.legacy_db(&stored)?, json!([]));
     let _ = std::fs::remove_file(path);
+
+    Ok(())
+}
+
+fn ip(text: &str) -> Option<IpAddr> {
+    text.parse().ok()
+}
+
+fn v4(gateway: &str, mask: &str, start: &str, end: &str) -> V4ServerConf {
+    V4ServerConf {
+        gateway_ip: ip(gateway),
+        subnet_mask: ip(mask),
+        range_start: ip(start),
+        range_end: ip(end),
+    }
+}
+
+#[test]
+fn legacy_ipv4_configuration_validation_matches_go() -> Result<(), Box<dyn std::error::Error>> {
+    let cases = [
+        (None, json!({"op":"validate_legacy_v4"})),
+        (
+            Some(v4(
+                "192.0.2.1",
+                "255.255.255.0",
+                "192.0.2.100",
+                "192.0.2.200",
+            )),
+            json!({"op":"validate_legacy_v4","validation":{"gateway_ip":"192.0.2.1","subnet_mask":"255.255.255.0","range_start":"192.0.2.100","range_end":"192.0.2.200"}}),
+        ),
+        (
+            Some(v4(
+                "192.0.2.100",
+                "255.255.255.0",
+                "192.0.2.100",
+                "192.0.2.200",
+            )),
+            json!({"op":"validate_legacy_v4","validation":{"gateway_ip":"192.0.2.100","subnet_mask":"255.255.255.0","range_start":"192.0.2.100","range_end":"192.0.2.200"}}),
+        ),
+        (
+            Some(v4(
+                "192.0.2.1",
+                "255.255.255.0",
+                "192.0.2.200",
+                "192.0.2.100",
+            )),
+            json!({"op":"validate_legacy_v4","validation":{"gateway_ip":"192.0.2.1","subnet_mask":"255.255.255.0","range_start":"192.0.2.200","range_end":"192.0.2.100"}}),
+        ),
+        (
+            Some(v4(
+                "192.0.2.1",
+                "255.255.255.0",
+                "198.51.100.100",
+                "198.51.100.200",
+            )),
+            json!({"op":"validate_legacy_v4","validation":{"gateway_ip":"192.0.2.1","subnet_mask":"255.255.255.0","range_start":"198.51.100.100","range_end":"198.51.100.200"}}),
+        ),
+        (
+            Some(v4(
+                "192.0.2.1",
+                "255.255.255.0",
+                "192.0.2.100",
+                "198.51.100.200",
+            )),
+            json!({"op":"validate_legacy_v4","validation":{"gateway_ip":"192.0.2.1","subnet_mask":"255.255.255.0","range_start":"192.0.2.100","range_end":"198.51.100.200"}}),
+        ),
+        (
+            Some(v4("", "255.255.255.0", "192.0.2.100", "192.0.2.200")),
+            json!({"op":"validate_legacy_v4","validation":{"gateway_ip":"","subnet_mask":"255.255.255.0","range_start":"192.0.2.100","range_end":"192.0.2.200"}}),
+        ),
+        (
+            Some(v4("192.0.2.1", "2001:db8::1", "192.0.2.100", "192.0.2.200")),
+            json!({"op":"validate_legacy_v4","validation":{"gateway_ip":"192.0.2.1","subnet_mask":"2001:db8::1","range_start":"192.0.2.100","range_end":"192.0.2.200"}}),
+        ),
+    ];
+    let mut go = Oracle::start()?;
+    for (config, request) in cases {
+        let response = go.call_envelope(request)?;
+        let got = validate_legacy_v4(config.as_ref())
+            .err()
+            .map(|err| err.to_string());
+        assert_eq!(got.as_deref(), response["err"].as_str());
+    }
 
     Ok(())
 }

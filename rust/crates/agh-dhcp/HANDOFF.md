@@ -13,14 +13,17 @@ scope or project completion criteria.
 - Writes compact Go-compatible lease JSON, sorts by hostname, and omits
   uncommitted dynamic leases with the zero expiry. Uses `agh-os::renameio` for
   atomic replacement and Go-compatible file permissions.
+- Ports the legacy DHCPv4 config validation order and error strings, including
+  mapped IPv4 addresses and non-contiguous subnet masks.
 - Cross-read tests compare Rust loading and storing against the Go
-  `legacy_db` oracle.
+  `legacy_db` oracle; configuration tests compare directly with the Go
+  `validate_legacy_v4` oracle.
 
 ## Verification
 
 - `cargo fmt --manifest-path rust/Cargo.toml --all` — pass.
 - `sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-dhcp`
-  — pass, 3 tests; Go oracle built and ran for every cross-read case.
+  — pass, 4 tests; Go oracle built and ran for each storage/config case.
 - `sh rust/tools/slot.sh cargo clippy --manifest-path rust/Cargo.toml -p agh-dhcp --all-targets -- -D warnings`
   — pass.
 
