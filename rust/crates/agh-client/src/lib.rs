@@ -8,6 +8,7 @@ use agh_base::{
 };
 
 pub mod address_processor;
+pub mod ipset;
 pub mod runtime;
 pub mod whois;
 

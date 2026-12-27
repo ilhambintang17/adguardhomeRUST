@@ -193,7 +193,11 @@ fn subnet_lookup_strips_zone_for_link_local_addresses() -> Result<(), Error> {
 #[test]
 fn range_by_name_is_sorted_like_go_storage() -> Result<(), Error> {
     let mut storage = Storage::default();
-    for (name, id) in [("zulu", "zulu-id"), ("alpha", "alpha-id"), ("mike", "mike-id")] {
+    for (name, id) in [
+        ("zulu", "zulu-id"),
+        ("alpha", "alpha-id"),
+        ("mike", "mike-id"),
+    ] {
         let mut client = PersistentClient::new(name, format!("uid-{name}"));
         client.set_ids([id])?;
         storage.add(client)?;

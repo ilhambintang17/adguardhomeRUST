@@ -17,6 +17,11 @@ evidence for them.
 - Runtime client information: Go source order/names and exact-IP index.
 - Address processor: bounded queue, worker lifecycle, rDNS skip rules, WHOIS
   and update adapters, and close behavior.
+- IP set manager core: Go-compatible configuration parsing, most-specific
+  domain matching with catch-all fallback, address-family routing, persistent
+  set deduplication, partial add counts, and a backend trait. The trait-backed
+  module and tests are new and still need Cargo verification. A real Linux
+  netfilter backend is not implemented yet.
 
 ## Evidence
 
@@ -33,6 +38,9 @@ evidence for them.
   clash kinds, link-local subnet lookup, and name-order iteration. These
   additions have not been formatted or run yet; the counts above do not cover
   them.
+- The IP set module and its three tests were added after those PASS results.
+  They have not been compiled or run. `close()` now takes the same mutex as
+  `add()` to match Go's shutdown serialization; this change is also unverified.
 - `go test ./...` in `rust/oracle/client` passed before the latest Rust-only
   module additions. No current full differential result, 600-second fuzz,
   workspace gate, aarch64 check, or independent review is available.
@@ -42,8 +50,8 @@ evidence for them.
 - Compile and test all current modules; fix any mismatches without weakening
   tests. Add oracle-first cases for every still-partial row in
   `rust/oracle/client/GO-TEST-MAP.md`.
-- Implement ipset behavior and its usable platform boundary; it is not
-  implemented yet.
+- Implement and verify a Linux netfilter backend for the IP set manager, plus
+  the non-Linux unsupported boundary and Go oracle coverage.
 - Complete the Go-facing differential path for the Rust client behavior,
   including runtime/address processing and persistent storage.
 - Finish the complete upstream Go test map, 600-second differential fuzz,

@@ -55,7 +55,12 @@ fn persistent_equal_ids_matches_all_go_identifier_cases() -> Result<(), agh_base
             &["2.2.2.2/22", "1.1.1.1/11", "2.2.2.2", "1.1.1.1"],
             true,
         ),
-        ("single_mac", &["11-11-11-11-11-11"], &["11-11-11-11-11-11"], true),
+        (
+            "single_mac",
+            &["11-11-11-11-11-11"],
+            &["11-11-11-11-11-11"],
+            true,
+        ),
         (
             "single_mac_not_equal",
             &["11-11-11-11-11-11"],
