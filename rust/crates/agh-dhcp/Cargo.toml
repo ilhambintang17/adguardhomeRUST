@@ -10,5 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+agh-base = { path = "../agh-base" }
+agh-os = { path = "../agh-os" }
 agh-json = { path = "../agh-json" }
 serde_json.workspace = true

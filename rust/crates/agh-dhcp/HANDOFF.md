@@ -11,7 +11,8 @@ scope or project completion criteria.
 - Reads the legacy `leases.json` file, including the missing-file case.
 - Skips lease rows with invalid MAC addresses or invalid dynamic expiry times.
 - Writes compact Go-compatible lease JSON, sorts by hostname, and omits
-  uncommitted dynamic leases with the zero expiry.
+  uncommitted dynamic leases with the zero expiry. Uses `agh-os::renameio` for
+  atomic replacement and Go-compatible file permissions.
 - Cross-read tests compare Rust loading and storing against the Go
   `legacy_db` oracle.
 
@@ -26,7 +27,7 @@ scope or project completion criteria.
 ## Remaining work
 
 - Match Go JSON decoding failures for malformed database envelope and invalid
-  IP fields; match atomic file replacement and file permissions.
+  IP fields; cover atomic file replacement and file permissions with tests.
 - Implement lease indexes, range allocation, config validation, DHCPv4/v6
   handlers, option behavior, HTTP routes, and lookup/update notifications.
 - Port the Go test inventory and close every `Partial` entry in

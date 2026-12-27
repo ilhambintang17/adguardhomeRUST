@@ -49,7 +49,12 @@ impl LeaseDb {
             let expiry = if lease.is_static {
                 String::new()
             } else {
-                lease.expiry.to_rfc3339_nano()
+                // `dbLease.fromLease` uses Go's time.RFC3339 layout, which
+                // drops sub-second precision even though the JSON decoder
+                // accepts RFC3339Nano values from older/external writers.
+                let mut time = lease.expiry;
+                time.nanos = 0;
+                time.to_rfc3339_nano()
             };
             data.push_str("{\"expires\":");
             data.push_str(&serde_json::to_string(&expiry)?);
@@ -64,7 +69,7 @@ impl LeaseDb {
             data.push('}');
         }
         data.push_str("]}");
-        fs::write(path, data)?;
+        agh_os::renameio::write_file(path, data.as_bytes(), 0o600)?;
 
         Ok(())
     }

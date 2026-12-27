@@ -30,6 +30,7 @@ pub struct Lease {
 pub enum Error {
     Io(io::Error),
     Json(serde_json::Error),
+    AdGuard(agh_base::Error),
     InvalidDatabase(&'static str),
 }
 
@@ -38,6 +39,7 @@ impl fmt::Display for Error {
         match self {
             Self::Io(err) => err.fmt(f),
             Self::Json(err) => err.fmt(f),
+            Self::AdGuard(err) => err.fmt(f),
             Self::InvalidDatabase(reason) => write!(f, "invalid DHCP lease database: {reason}"),
         }
     }
@@ -54,6 +56,12 @@ impl From<io::Error> for Error {
 impl From<serde_json::Error> for Error {
     fn from(err: serde_json::Error) -> Self {
         Self::Json(err)
+    }
+}
+
+impl From<agh_base::Error> for Error {
+    fn from(err: agh_base::Error) -> Self {
+        Self::AdGuard(err)
     }
 }
 

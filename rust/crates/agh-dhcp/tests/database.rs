@@ -115,7 +115,7 @@ fn temp_file() -> PathBuf {
 
 #[test]
 fn leases_json_reads_and_writes_across_go_boundary() -> Result<(), Box<dyn std::error::Error>> {
-    let raw = br#"{"version":1,"leases":[{"expires":"2099-01-02T03:04:05Z","ip":"192.0.2.101","hostname":"alpha","mac":"02:00:00:00:00:01","static":false},{"expires":"","ip":"192.0.2.120","hostname":"printer","mac":"02:00:00:00:00:02","static":true}]}"#;
+    let raw = br#"{"version":1,"leases":[{"expires":"2099-01-02T03:04:05.123456789Z","ip":"192.0.2.101","hostname":"alpha","mac":"02:00:00:00:00:01","static":false},{"expires":"","ip":"192.0.2.120","hostname":"printer","mac":"02:00:00:00:00:02","static":true}]}"#;
     let path = temp_file();
     std::fs::write(&path, raw)?;
 
@@ -124,14 +124,17 @@ fn leases_json_reads_and_writes_across_go_boundary() -> Result<(), Box<dyn std::
     assert_eq!(leases[0].ip, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 101)));
     assert_eq!(leases[0].hostname, "alpha");
     assert_eq!(leases[0].mac, [2, 0, 0, 0, 0, 1]);
-    assert_eq!(leases[0].expiry.to_rfc3339_nano(), "2099-01-02T03:04:05Z");
+    assert_eq!(
+        leases[0].expiry.to_rfc3339_nano(),
+        "2099-01-02T03:04:05.123456789Z"
+    );
     assert!(leases[1].is_static);
 
     let mut go = Oracle::start()?;
     assert_eq!(
         go.legacy_db(raw)?,
         json!([
-            {"IP":"192.0.2.101","Expiry":"2099-01-02T03:04:05Z","Hostname":"alpha","HWAddr":"AgAAAAAB","IsStatic":false},
+        {"IP":"192.0.2.101","Expiry":"2099-01-02T03:04:05.123456789Z","Hostname":"alpha","HWAddr":"AgAAAAAB","IsStatic":false},
             {"IP":"192.0.2.120","Expiry":"0001-01-01T00:00:00Z","Hostname":"printer","HWAddr":"AgAAAAAC","IsStatic":true}
         ])
     );
@@ -140,6 +143,7 @@ fn leases_json_reads_and_writes_across_go_boundary() -> Result<(), Box<dyn std::
     LeaseDb::store(&path, &reversed)?;
     let stored = std::fs::read(&path)?;
     let stored_text = std::str::from_utf8(&stored)?;
+    assert!(stored_text.contains("\"expires\":\"2099-01-02T03:04:05Z\""));
     let alpha = stored_text
         .find("\"hostname\":\"alpha\"")
         .ok_or_else(|| std::io::Error::other("alpha lease missing from stored file"))?;
@@ -150,7 +154,7 @@ fn leases_json_reads_and_writes_across_go_boundary() -> Result<(), Box<dyn std::
     assert_eq!(
         go.legacy_db(&stored)?,
         json!([
-            {"IP":"192.0.2.101","Expiry":"2099-01-02T03:04:05Z","Hostname":"alpha","HWAddr":"AgAAAAAB","IsStatic":false},
+        {"IP":"192.0.2.101","Expiry":"2099-01-02T03:04:05Z","Hostname":"alpha","HWAddr":"AgAAAAAB","IsStatic":false},
             {"IP":"192.0.2.120","Expiry":"0001-01-01T00:00:00Z","Hostname":"printer","HWAddr":"AgAAAAAC","IsStatic":true}
         ])
     );
