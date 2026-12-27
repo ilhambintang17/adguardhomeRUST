@@ -33,10 +33,11 @@ notify = "=9.0.1"
 parking_lot = "=0.13.0"
 quinn = "=0.11.12"
 regex = "=1.13.2"
-rustls = "=0.23.49"
+rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+saphyr = "=0.4.1"
 socket2 = "=0.6.7"
 tokio = "=1.55.0"
-tokio-rustls = "=0.26.6"
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
