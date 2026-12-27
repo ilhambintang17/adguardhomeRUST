@@ -37,6 +37,13 @@ func initTLS(ctx context.Context) {
 }
 
 func inspect(req request) (res answer[any]) {
+	// A panic of the production code is a result too.
+	defer func() {
+		if r := recover(); r != nil {
+			res = answer[any]{Err: fmt.Sprintf("panic: %v", r)}
+		}
+	}()
+
 	v, err := inspectValue(req)
 	if err != nil {
 		return answer[any]{Err: err.Error()}
@@ -102,6 +109,10 @@ func inspectValue(req request) (v any, err error) {
 		return runTLSValidation(*req.TLSValidate)
 	case "home_config":
 		return runHomeConfig(req.Body)
+	case "load":
+		return runLoad(req)
+	case "yaml":
+		return runYAML(req.Body)
 	case "user_db":
 		return runUserDB()
 	case "aghnet_local":
