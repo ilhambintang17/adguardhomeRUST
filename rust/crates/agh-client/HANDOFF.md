@@ -24,7 +24,9 @@ rows remain open.
   netfilter backend is now authored in `src/ipset_linux.rs`: it uses safe
   `nix` netlink socket APIs, encodes list/header/add requests, decodes set
   properties, routes additions to IPv4/IPv6 sockets, and attempts both closes.
-  This is unverified because the coordinator has reserved the Cargo slot.
+  The system factory also skips empty config and treats `EPROTONOSUPPORT` as
+  the optional-feature absence handled by Go. This is unverified because the
+  coordinator has reserved the Cargo slot.
 - Address processor close now returns after closing the input queue, matching
   Go's asynchronous worker shutdown. A local test verifies close returns while
   an updater is blocked and the worker drains queued work asynchronously.

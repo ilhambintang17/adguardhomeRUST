@@ -297,8 +297,8 @@ impl NetlinkSocket {
             SockFlag::empty(),
             SockProtocol::NetlinkNetFilter,
         )
-        .map_err(|err| Error::msg(err.to_string()))?;
-        bind(fd.as_raw_fd(), &NetlinkAddr::new(0, 0)).map_err(|err| Error::msg(err.to_string()))?;
+        .map_err(Error::new)?;
+        bind(fd.as_raw_fd(), &NetlinkAddr::new(0, 0)).map_err(Error::new)?;
         Ok(Self {
             family,
             state: Mutex::new(SocketState {

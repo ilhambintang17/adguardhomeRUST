@@ -8,7 +8,8 @@ use std::{
 
 use agh_base::Error;
 use agh_client::ipset::{
-    IpSetBackend, IpSetFamily, IpSetManager, IpSetProperties, parse_config_line,
+    IpSetBackend, IpSetFamily, IpSetManager, IpSetProperties, new_system_ipset_manager,
+    parse_config_line,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -205,6 +206,32 @@ fn manager_uses_header_family_when_list_omits_it_like_go() -> Result<(), Error> 
                 ips: vec![ip6],
             },
         ]
+    );
+    Ok(())
+}
+
+#[test]
+fn system_manager_skips_empty_configuration_without_opening_netfilter() -> Result<(), Error> {
+    assert!(new_system_ipset_manager(&[])?.is_none());
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn system_manager_reports_unsupported_on_non_linux() -> Result<(), Error> {
+    let lines = vec!["example.org/fallback".to_owned()];
+    let err = new_system_ipset_manager(&lines)
+        .err()
+        .ok_or_else(|| Error::msg("non-Linux IPSET unexpectedly initialized"))?;
+    assert!(err.is(agh_base::error::ERR_UNSUPPORTED));
+    let goos = match std::env::consts::OS {
+        "macos" => "darwin",
+        "wasi" => "wasip1",
+        other => other,
+    };
+    assert_eq!(
+        err.to_string(),
+        format!("ipset: not supported on {goos}: unsupported operation")
     );
     Ok(())
 }

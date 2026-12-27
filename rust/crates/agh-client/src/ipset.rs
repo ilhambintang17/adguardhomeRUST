@@ -234,7 +234,23 @@ impl<B: IpSetBackend> IpSetManager<B> {
 pub fn new_system_ipset_manager(
     lines: &[String],
 ) -> Result<Option<IpSetManager<LinuxIpSetBackend>>, Error> {
-    IpSetManager::new(lines, LinuxIpSetBackend::connect)
+    if lines.is_empty() {
+        return Ok(None);
+    }
+    let backend = match LinuxIpSetBackend::connect() {
+        Ok(backend) => backend,
+        Err(err)
+            if err
+                .find::<nix::errno::Errno>()
+                .is_some_and(|errno| *errno == nix::errno::Errno::EPROTONOSUPPORT) =>
+        {
+            // Go treats an unsupported netfilter protocol as an unavailable
+            // optional feature instead of failing startup.
+            return Ok(None);
+        }
+        Err(err) => return Err(Error::msg(format!("dialing netfilter: {err}"))),
+    };
+    IpSetManager::new(lines, || Ok(backend))
 }
 
 /// Backend placeholder used to keep the system-manager type available on
@@ -271,7 +287,7 @@ impl IpSetBackend for UnsupportedIpSetBackend {
     }
 }
 
-/// Creates a manager on platforms that support Linux IPSET.
+/// Reports the unsupported-operation error for configured IP sets off Linux.
 #[cfg(not(target_os = "linux"))]
 pub fn new_system_ipset_manager(
     lines: &[String],
