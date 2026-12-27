@@ -159,13 +159,7 @@ fn partition<T>(
     (j, false)
 }
 
-fn partition_equal<T>(
-    d: &mut [T],
-    a: usize,
-    b: usize,
-    pivot: usize,
-    less: &Less<'_, T>,
-) -> usize {
+fn partition_equal<T>(d: &mut [T], a: usize, b: usize, pivot: usize, less: &Less<'_, T>) -> usize {
     d.swap(a, pivot);
     let (mut i, mut j) = (a + 1, b - 1);
 
@@ -272,13 +266,7 @@ fn choose_pivot<T>(d: &[T], a: usize, b: usize, less: &Less<'_, T>) -> (usize, H
     (j, hint)
 }
 
-fn order2<T>(
-    d: &[T],
-    a: usize,
-    b: usize,
-    swaps: &mut usize,
-    less: &Less<'_, T>,
-) -> (usize, usize) {
+fn order2<T>(d: &[T], a: usize, b: usize, swaps: &mut usize, less: &Less<'_, T>) -> (usize, usize) {
     if less(&d[b], &d[a]) {
         *swaps += 1;
         (b, a)

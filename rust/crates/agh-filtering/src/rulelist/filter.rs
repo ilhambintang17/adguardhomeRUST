@@ -175,10 +175,7 @@ impl Filter {
 
         let mut data = Vec::new();
         fsutil::open(cache_path)
-            .and_then(|mut f| {
-                f.read_to_end(&mut data)
-                    .map_err(|err| wrap("reading", err))
-            })
+            .and_then(|mut f| f.read_to_end(&mut data).map_err(|err| wrap("reading", err)))
             .map_err(|err| wrap("opening new rule list", err))?;
         self.rules = Some(data);
 

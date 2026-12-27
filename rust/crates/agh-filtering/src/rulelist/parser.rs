@@ -17,7 +17,11 @@ pub enum ParseError {
     /// The data is likely HTML.
     Html,
     /// The line is likely from a binary file.
-    Binary { line: usize, column: usize, byte: u8 },
+    Binary {
+        line: usize,
+        column: usize,
+        byte: u8,
+    },
     /// A line is longer than the maximum.
     TooLong,
     /// Reading the source failed.
@@ -31,7 +35,10 @@ impl fmt::Display for ParseError {
         match self {
             Self::Html => f.write_str("data is HTML, not plain text"),
             Self::Binary { line, column, byte } => {
-                write!(f, "line {line}: character {column}: likely binary character ")?;
+                write!(
+                    f,
+                    "line {line}: character {column}: likely binary character "
+                )?;
                 match byte {
                     7 => f.write_str("'\\a'"),
                     8 => f.write_str("'\\b'"),
@@ -40,9 +47,7 @@ impl fmt::Display for ParseError {
                     b => write!(f, "'\\x{b:02x}'"),
                 }
             }
-            Self::TooLong => {
-                f.write_str("scanning filter contents: bufio.Scanner: token too long")
-            }
+            Self::TooLong => f.write_str("scanning filter contents: bufio.Scanner: token too long"),
             Self::Read(err) => write!(f, "scanning filter contents: {err}"),
             Self::Write(err) => write!(f, "writing rule line: {err}"),
         }
@@ -211,10 +216,7 @@ fn parse_line(line: &[u8]) -> (Option<usize>, bool) {
 }
 
 /// Parses a whole source into `dst`.
-pub fn parse_reader(
-    mut src: impl Read,
-    dst: &mut dyn Write,
-) -> Result<ParseResult, ParseError> {
+pub fn parse_reader(mut src: impl Read, dst: &mut dyn Write) -> Result<ParseResult, ParseError> {
     let mut parser = Parser::new();
     let mut buf = vec![0; MAX_TOKEN_SIZE];
     let read_err = loop {

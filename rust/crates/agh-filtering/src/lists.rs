@@ -132,7 +132,9 @@ impl FilterYaml {
             let p = agh_os::fs::clean(&url.path);
             let shown = quote(&String::from_utf8_lossy(&p));
             if p.first() != Some(&b'/') {
-                return Err(agh_base::Error::msg(format!("path {shown} is not absolute")));
+                return Err(agh_base::Error::msg(format!(
+                    "path {shown} is not absolute"
+                )));
             } else if !path_matches_any(safe_fs_patterns, &p) {
                 return Err(agh_base::Error::msg(format!(
                     "path {shown} does not match safe patterns"
@@ -153,9 +155,11 @@ impl FilterYaml {
 /// Absolute paths become file URLs.
 fn parse_filter_url(s: &str) -> Result<Url, agh_base::Error> {
     if s.starts_with('/') {
-        let mut url = Url::default();
-        url.scheme = "file".to_owned();
-        url.path = agh_os::fs::clean(s.as_bytes()).into();
+        let url = Url {
+            scheme: "file".to_owned(),
+            path: agh_os::fs::clean(s.as_bytes()).into(),
+            ..Url::default()
+        };
 
         return Ok(url);
     }
@@ -245,15 +249,12 @@ impl DnsFilter {
                 )));
             }
         };
-        let modified = file
-            .metadata()
-            .and_then(|m| m.modified())
-            .map_err(|err| {
-                agh_base::Error::msg(format!(
-                    "getting filter file stat: {}",
-                    io_error("stat", &path, err)
-                ))
-            })?;
+        let modified = file.metadata().and_then(|m| m.modified()).map_err(|err| {
+            agh_base::Error::msg(format!(
+                "getting filter file stat: {}",
+                io_error("stat", &path, err)
+            ))
+        })?;
         let res = parse_reader(file, &mut io::sink())
             .map_err(|err| agh_base::Error::msg(format!("parsing filter file: {err}")))?;
 
@@ -366,7 +367,12 @@ impl DnsFilter {
             data: ListData::Bytes(lists.user_rules.join("\n").into_bytes()),
         }];
         block.extend(lists.filters.iter().filter(|f| f.enabled).map(file));
-        let allow = lists.whitelist.iter().filter(|f| f.enabled).map(file).collect();
+        let allow = lists
+            .whitelist
+            .iter()
+            .filter(|f| f.enabled)
+            .map(file)
+            .collect();
 
         PendingLists { block, allow }
     }
@@ -402,7 +408,11 @@ impl DnsFilter {
         let now = SystemTime::now();
         let lists = self.lists.read();
         let interval = Duration::from_secs(u64::from(lists.interval_hours) * 60 * 60);
-        let flts = if white { &lists.whitelist } else { &lists.filters };
+        let flts = if white {
+            &lists.whitelist
+        } else {
+            &lists.filters
+        };
 
         flts.iter()
             .filter(|f| f.enabled)
@@ -509,7 +519,12 @@ impl DnsFilter {
 
     /// `tryRefreshFilters`: the number of changed lists and whether there was a
     /// network error, or `None` if an update is running.
-    pub async fn try_refresh(&self, block: bool, allow: bool, force: bool) -> Option<(usize, bool)> {
+    pub async fn try_refresh(
+        &self,
+        block: bool,
+        allow: bool,
+        force: bool,
+    ) -> Option<(usize, bool)> {
         let _guard = self.refresh_lock.try_lock().ok()?;
 
         Some(self.refresh_lists(block, allow, force).await)
@@ -545,7 +560,11 @@ impl DnsFilter {
         let build = async move {
             loop {
                 builder.pending_ready.notified().await;
-                builder.run_pending();
+                // Building an engine of large lists takes a while.
+                let engines = Arc::clone(&builder);
+                if let Err(err) = tokio::task::spawn_blocking(move || engines.run_pending()).await {
+                    builder.log(Level::Error, format!("initializing: {err}"));
+                }
             }
         };
         let refresher = async {
@@ -605,14 +624,17 @@ impl DnsFilter {
     fn exists(&self, url: &str) -> bool {
         let lists = self.lists.read();
 
-        lists.filters.iter().chain(&lists.whitelist).any(|f| f.url == url)
+        lists
+            .filters
+            .iter()
+            .chain(&lists.whitelist)
+            .any(|f| f.url == url)
     }
 
     /// `validateFilterURL`.
     pub fn validate_filter_url(&self, url: &str) -> Result<(), agh_base::Error> {
-        let checking = |err: &dyn std::fmt::Display| {
-            agh_base::Error::msg(format!("checking filter: {err}"))
-        };
+        let checking =
+            |err: &dyn std::fmt::Display| agh_base::Error::msg(format!("checking filter: {err}"));
 
         if url.starts_with('/') {
             let clean = agh_os::fs::clean(url.as_bytes());
@@ -660,7 +682,9 @@ impl DnsFilter {
         };
         let res = self.update(&mut flt).await;
         if let Some(err) = res.error {
-            return Err(bad(format!("Couldn't fetch filter from URL {shown}: {err}")));
+            return Err(bad(format!(
+                "Couldn't fetch filter from URL {shown}: {err}"
+            )));
         }
         if !res.changed {
             return Err(bad(format!(
@@ -808,7 +832,11 @@ impl DnsFilter {
     }
 
     /// The `config` operation.
-    pub fn set_filtering_config(&self, enabled: bool, interval_hours: u32) -> Result<(), ListError> {
+    pub fn set_filtering_config(
+        &self,
+        enabled: bool,
+        interval_hours: u32,
+    ) -> Result<(), ListError> {
         if interval_hours > MAX_UPDATE_INTERVAL_HOURS {
             return Err(bad("Unsupported interval"));
         }

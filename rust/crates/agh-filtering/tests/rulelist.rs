@@ -98,7 +98,11 @@ fn parser_write_error() {
 #[test]
 fn parser_checksum_ignores_comments() {
     let commented = format!("! Some comment.\n  {BLOCKED}# Another comment.\n");
-    let sum = |s: &str| parse_reader(s.as_bytes(), &mut Vec::new()).unwrap().checksum;
+    let sum = |s: &str| {
+        parse_reader(s.as_bytes(), &mut Vec::new())
+            .unwrap()
+            .checksum
+    };
     assert_eq!(sum(BLOCKED), sum(&commented));
 }
 
@@ -214,7 +218,10 @@ async fn storage_refresh_and_close() {
     );
 
     storage.close().unwrap();
-    assert_eq!(storage.close().unwrap_err().to_string(), "storage is closed");
+    assert_eq!(
+        storage.close().unwrap_err().to_string(),
+        "storage is closed"
+    );
     let err = storage.refresh().await.unwrap_err();
     assert_eq!(err.to_string(), "storage is closed");
 }

@@ -9,9 +9,7 @@ mod common;
 use std::sync::Arc;
 
 use agh_dnsmsg::TYPE_A;
-use agh_filtering::{
-    Config, DnsFilter, FilterYaml, LegacyRewrite, ListError, Reason, Settings,
-};
+use agh_filtering::{Config, DnsFilter, FilterYaml, LegacyRewrite, ListError, Reason, Settings};
 use common::{StubClient, TempDir};
 
 const URL: &str = "http://lists.example/a.txt";
@@ -107,7 +105,8 @@ async fn add_refresh_and_remove() {
 #[tokio::test]
 async fn names_from_titles() {
     let env = env(|_, _| {});
-    env.client.set(URL, 200, "! Title: src-title\n||example.com^");
+    env.client
+        .set(URL, 200, "! Title: src-title\n||example.com^");
     env.client.set(OTHER, 200, "||example.com^");
 
     env.filter.add_url(URL, "", false).await.unwrap();
@@ -181,19 +180,34 @@ async fn set_url() {
         "Get \"http://lists.example/bad\": connection refused"
     );
     let flt = env.filter.status().filters.remove(0);
-    assert_eq!((flt.url.as_str(), flt.name.as_str(), flt.rules_count), (URL, "a", 1));
+    assert_eq!(
+        (flt.url.as_str(), flt.name.as_str(), flt.rules_count),
+        (URL, "a", 1)
+    );
 
-    env.filter.set_url(URL, OTHER, "b", true, false).await.unwrap();
+    env.filter
+        .set_url(URL, OTHER, "b", true, false)
+        .await
+        .unwrap();
     let flt = env.filter.status().filters.remove(0);
-    assert_eq!((flt.url.as_str(), flt.name.as_str(), flt.rules_count), (OTHER, "b", 1));
+    assert_eq!(
+        (flt.url.as_str(), flt.name.as_str(), flt.rules_count),
+        (OTHER, "b", 1)
+    );
     assert!(env.blocks("b.example").await);
 
-    env.filter.set_url(OTHER, OTHER, "b", false, false).await.unwrap();
+    env.filter
+        .set_url(OTHER, OTHER, "b", false, false)
+        .await
+        .unwrap();
     let flt = env.filter.status().filters.remove(0);
     assert_eq!((flt.enabled, flt.rules_count), (false, 0));
     assert!(!env.blocks("b.example").await);
 
-    env.filter.set_url(OTHER, OTHER, "b", true, false).await.unwrap();
+    env.filter
+        .set_url(OTHER, OTHER, "b", true, false)
+        .await
+        .unwrap();
     assert!(env.blocks("b.example").await);
 
     env.filter.add_url(URL, "a", false).await.unwrap();
@@ -253,11 +267,17 @@ async fn refresh_network_error_and_interval() {
     let updated = env.filter.status().filters[0].last_updated;
 
     // Not due yet.
-    assert_eq!(env.filter.try_refresh(true, true, false).await, Some((0, false)));
+    assert_eq!(
+        env.filter.try_refresh(true, true, false).await,
+        Some((0, false))
+    );
     assert_eq!(env.client.requests.lock().unwrap().len(), 1);
 
     env.client.set(URL, 500, "");
-    assert_eq!(env.filter.try_refresh(true, true, true).await, Some((0, true)));
+    assert_eq!(
+        env.filter.try_refresh(true, true, true).await,
+        Some((0, true))
+    );
     assert_eq!(env.filter.status().filters[0].last_updated, updated);
     assert!(env.blocks("a.example").await);
 }
@@ -288,7 +308,10 @@ async fn lists_are_loaded_from_disk() {
     assert!(env.blocks("new.example").await);
     assert!(!env.blocks("user.example").await);
 
-    let err = env.filter.set_filtering_config(true, 365 * 24 + 1).unwrap_err();
+    let err = env
+        .filter
+        .set_filtering_config(true, 365 * 24 + 1)
+        .unwrap_err();
     assert_eq!(message(err), "Unsupported interval");
     env.filter.set_filtering_config(false, 1).unwrap();
     assert!(!env.filter.settings().filtering_enabled);
@@ -315,8 +338,12 @@ async fn updates_loop() {
 fn rewrite_operations() {
     let env = env(|_, _| {});
     let entry = |domain: &str, answer: &str, on| LegacyRewrite::new(domain, answer, on);
-    env.filter.add_rewrite(entry("A.Example", "192.0.2.1", true)).unwrap();
-    env.filter.add_rewrite(entry("b.example", "192.0.2.2", false)).unwrap();
+    env.filter
+        .add_rewrite(entry("A.Example", "192.0.2.1", true))
+        .unwrap();
+    env.filter
+        .add_rewrite(entry("b.example", "192.0.2.2", false))
+        .unwrap();
     let domains = |env: &Env| -> Vec<(String, String, bool)> {
         env.filter
             .rewrites()
@@ -344,6 +371,8 @@ fn rewrite_operations() {
     env.filter.delete_rewrite("a.example", "192.0.2.1");
     assert_eq!(domains(&env), [c]);
 
-    let r = env.filter.check_host_rules("c.example", TYPE_A, &Settings::default());
+    let r = env
+        .filter
+        .check_host_rules("c.example", TYPE_A, &Settings::default());
     assert_eq!(r.reason, Reason::NotFilteredNotFound);
 }

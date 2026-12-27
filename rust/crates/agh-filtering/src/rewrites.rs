@@ -74,8 +74,7 @@ impl LegacyRewrite {
             return true;
         }
 
-        matches!(qtype, TYPE_A | TYPE_AAAA)
-            && (self.rr_type == qtype || self.ip == Addr::default())
+        matches!(qtype, TYPE_A | TYPE_AAAA) && (self.rr_type == qtype || self.ip == Addr::default())
     }
 }
 
@@ -121,9 +120,9 @@ fn find<'a>(
         let cname = |r: &LegacyRewrite| r.rr_type != TYPE_CNAME;
         cname(a).cmp(&cname(b)).then_with(|| {
             let (a_wild, b_wild) = (is_wildcard(&a.domain), is_wildcard(&b.domain));
-            a_wild.cmp(&b_wild).then_with(|| {
-                b.domain.len().cmp(&a.domain.len())
-            })
+            a_wild
+                .cmp(&b_wild)
+                .then_with(|| b.domain.len().cmp(&a.domain.len()))
         })
     });
 

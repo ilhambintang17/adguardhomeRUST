@@ -33,12 +33,7 @@ fn number(n: impl Into<f64>) -> Value {
 }
 
 fn object(fields: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        fields
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-    )
+    Value::Object(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
 fn json(value: &Value) -> String {
@@ -184,12 +179,8 @@ impl Rust {
         conf.filtering_enabled = true;
         conf.protection_enabled = true;
         conf.safe_search = Some(Arc::new(
-            DefaultSafeSearch::new(
-                &SafeSearchConfig::default(),
-                4096,
-                Duration::from_secs(60),
-            )
-            .unwrap(),
+            DefaultSafeSearch::new(&SafeSearchConfig::default(), 4096, Duration::from_secs(60))
+                .unwrap(),
         ));
         conf.blocked_services = Some(BlockedServices {
             schedule: agh_json::schedule::Weekly::empty(),
@@ -209,10 +200,7 @@ impl Rust {
     }
 
     fn call(&self, request: &Request) -> (u16, String) {
-        let (path, query) = request
-            .path
-            .split_once('?')
-            .unwrap_or((&request.path, ""));
+        let (path, query) = request.path.split_once('?').unwrap_or((&request.path, ""));
         let body = &request.body;
         let flag = |name: &str| get(body, name) == &Value::Bool(true);
         let str_of = |name: &str| text(get(body, name));
@@ -470,7 +458,8 @@ impl Both {
     }
 
     fn serve(&mut self, path: &str, status: u16, content: &str) {
-        self.history.push(format!("serve {path} {status} {content:?}"));
+        self.history
+            .push(format!("serve {path} {status} {content:?}"));
         self.go.send(&object(vec![
             ("serve", string(path)),
             ("status", number(status)),

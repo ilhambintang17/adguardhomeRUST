@@ -7,8 +7,8 @@ use agh_base::netutil;
 use agh_dnsmsg::{TYPE_A, TYPE_AAAA, TYPE_PTR};
 use agh_urlfilter::RewriteValue;
 
-use crate::result::{DnsRewriteResult, FilterResult, ResultRule, list_id};
 use crate::Reason;
+use crate::result::{DnsRewriteResult, FilterResult, ResultRule, list_id};
 
 /// The hosts records of the system, `hostsfile.Storage`.  The hosts container
 /// that watches the files implements it, so it returns owned values.

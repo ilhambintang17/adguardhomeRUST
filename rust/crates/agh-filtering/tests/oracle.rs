@@ -84,8 +84,7 @@ fn fixed_regressions_match_live_go() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn partial_day_blocked_service_schedule_matches_live_go()
--> Result<(), Box<dyn StdError>> {
+fn partial_day_blocked_service_schedule_matches_live_go() -> Result<(), Box<dyn StdError>> {
     const DAY_MINUTES: i64 = 24 * 60;
     const MINUTE_MILLIS: u64 = 60_000;
     const DAY_MILLIS: u64 = 86_400_000;
@@ -429,10 +428,19 @@ fn fuzz_input(random: &mut FuzzRandom, iteration: u64) -> Value {
     let sb = hashed(random);
     let parental = hashed(random);
     let safe_search = Value::Object(
-        ["enabled", "bing", "duckduckgo", "ecosia", "google", "pixabay", "yandex", "youtube"]
-            .into_iter()
-            .map(|name| (name.to_owned(), Value::Bool(random.choose(3) != 0)))
-            .collect(),
+        [
+            "enabled",
+            "bing",
+            "duckduckgo",
+            "ecosia",
+            "google",
+            "pixabay",
+            "yandex",
+            "youtube",
+        ]
+        .into_iter()
+        .map(|name| (name.to_owned(), Value::Bool(random.choose(3) != 0)))
+        .collect(),
     );
     let etc_hosts = if random.flag() {
         "192.0.2.55 etc-host.test alias-host.test\n\
@@ -458,7 +466,10 @@ fn fuzz_input(random: &mut FuzzRandom, iteration: u64) -> Value {
         ("safe_browsing_enabled", Value::Bool(random.flag())),
         ("parental_enabled", Value::Bool(random.flag())),
         ("etc_hosts", Value::String(etc_hosts.into())),
-        ("client_ip", pick(random, &["", "192.0.2.7", "192.0.2.8", "2001:db8::7"])),
+        (
+            "client_ip",
+            pick(random, &["", "192.0.2.7", "192.0.2.8", "2001:db8::7"]),
+        ),
         ("host", Value::String(host.clone())),
         (
             "qtype",
@@ -541,9 +552,8 @@ fn run_filter_check(input: &Value) -> Result<FilterResult, Box<dyn StdError>> {
         ids: services.clone(),
         ..BlockedServices::default()
     };
-    blocked.schedule = weekly(field(input, "service_schedule")).unwrap_or_else(
-        agh_json::schedule::Weekly::empty,
-    );
+    blocked.schedule =
+        weekly(field(input, "service_schedule")).unwrap_or_else(agh_json::schedule::Weekly::empty);
     conf.blocked_services = Some(blocked);
 
     if let Some(Value::String(text)) = field(input, "etc_hosts")
@@ -691,7 +701,10 @@ fn result_value(result: &FilterResult) -> Value {
         fields.insert("CanonName".into(), Value::String(result.canon_name.clone()));
     }
     if !result.ip_list.is_empty() {
-        let ips = result.ip_list.iter().map(|ip| Value::String(ip.to_string()));
+        let ips = result
+            .ip_list
+            .iter()
+            .map(|ip| Value::String(ip.to_string()));
         fields.insert("IPList".into(), Value::Array(ips.collect()));
     }
     if let Some(rewrite) = &result.dns_rewrite_result {

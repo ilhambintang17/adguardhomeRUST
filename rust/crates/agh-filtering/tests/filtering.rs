@@ -110,21 +110,119 @@ async fn rewrites_table() {
     let v4 = &["1.2.3.4", "1.2.3.5"][..];
     for (name, host, cname, ips, reason, qtype) in [
         ("not_found", "hoost.com", "", &[][..], NotFound, TYPE_A),
-        ("rewritten_a", "www.host.com", "host.com", v4, Rewritten, TYPE_A),
-        ("rewritten_aaaa", "www.host.com", "host.com", &["1:2:3::4"], Rewritten, TYPE_AAAA),
-        ("wildcard_match", "abc.host.com", "", &["1.2.3.5"], Rewritten, TYPE_A),
-        ("wildcard_override", "a.host.com", "", &["1.2.3.4"], Rewritten, TYPE_A),
-        ("wildcard_cname", "www.host2.com", "host.com", v4, Rewritten, TYPE_A),
-        ("two_cnames", "b.host.com", "somehost.com", &["0.0.0.0"], Rewritten, TYPE_A),
-        ("two_cnames_wildcard", "b.host3.com", "x.host.com", &["1.2.3.5"], Rewritten, TYPE_A),
-        ("issue3343", "www.hostboth.com", "", &["1234::5678"], Rewritten, TYPE_AAAA),
-        ("issue3351", "bighost.com", "", &["1.2.3.7"], Rewritten, TYPE_A),
+        (
+            "rewritten_a",
+            "www.host.com",
+            "host.com",
+            v4,
+            Rewritten,
+            TYPE_A,
+        ),
+        (
+            "rewritten_aaaa",
+            "www.host.com",
+            "host.com",
+            &["1:2:3::4"],
+            Rewritten,
+            TYPE_AAAA,
+        ),
+        (
+            "wildcard_match",
+            "abc.host.com",
+            "",
+            &["1.2.3.5"],
+            Rewritten,
+            TYPE_A,
+        ),
+        (
+            "wildcard_override",
+            "a.host.com",
+            "",
+            &["1.2.3.4"],
+            Rewritten,
+            TYPE_A,
+        ),
+        (
+            "wildcard_cname",
+            "www.host2.com",
+            "host.com",
+            v4,
+            Rewritten,
+            TYPE_A,
+        ),
+        (
+            "two_cnames",
+            "b.host.com",
+            "somehost.com",
+            &["0.0.0.0"],
+            Rewritten,
+            TYPE_A,
+        ),
+        (
+            "two_cnames_wildcard",
+            "b.host3.com",
+            "x.host.com",
+            &["1.2.3.5"],
+            Rewritten,
+            TYPE_A,
+        ),
+        (
+            "issue3343",
+            "www.hostboth.com",
+            "",
+            &["1234::5678"],
+            Rewritten,
+            TYPE_AAAA,
+        ),
+        (
+            "issue3351",
+            "bighost.com",
+            "",
+            &["1.2.3.7"],
+            Rewritten,
+            TYPE_A,
+        ),
         ("issue4008", "somehost.com", "", &[], Rewritten, TYPE_HTTPS),
-        ("issue4016", "www.issue4016.com", "sub.issue4016.com", &[], Rewritten, TYPE_A),
-        ("issue4016_self", "sub.issue4016.com", "", &[], NotFound, TYPE_A),
-        ("issue6226", "www.issue6226.com", "", &["1.2.3.4"], Rewritten, TYPE_A),
-        ("issue6226_sub", "www.sub.issue6226.com", "", &["1.2.3.5"], Rewritten, TYPE_A),
-        ("disabled", "disabled.rewrite.test", "", &[], NotFound, TYPE_A),
+        (
+            "issue4016",
+            "www.issue4016.com",
+            "sub.issue4016.com",
+            &[],
+            Rewritten,
+            TYPE_A,
+        ),
+        (
+            "issue4016_self",
+            "sub.issue4016.com",
+            "",
+            &[],
+            NotFound,
+            TYPE_A,
+        ),
+        (
+            "issue6226",
+            "www.issue6226.com",
+            "",
+            &["1.2.3.4"],
+            Rewritten,
+            TYPE_A,
+        ),
+        (
+            "issue6226_sub",
+            "www.sub.issue6226.com",
+            "",
+            &["1.2.3.5"],
+            Rewritten,
+            TYPE_A,
+        ),
+        (
+            "disabled",
+            "disabled.rewrite.test",
+            "",
+            &[],
+            NotFound,
+            TYPE_A,
+        ),
     ] {
         let r = check(&env, host, qtype, &settings()).await;
         assert_eq!(r.reason, reason, "{name}");
@@ -234,7 +332,11 @@ fn dns_rewrite_rules() {
         ("disable-cname", TYPE_A, vec![ip("127.0.0.1")]),
         ("mapped", TYPE_AAAA, vec![ip("::ffff:127.0.0.1")]),
         ("1.2.3.4.in-addr.arpa", TYPE_PTR, vec![text("new-ptr.")]),
-        ("1.2.3.5.in-addr.arpa", TYPE_PTR, vec![text("new-ptr-with-dot.")]),
+        (
+            "1.2.3.5.in-addr.arpa",
+            TYPE_PTR,
+            vec![text("new-ptr-with-dot.")],
+        ),
     ] {
         let rewrite = get(host, qtype).dns_rewrite_result.unwrap();
         assert_eq!(rewrite.rcode, 0, "{host}");
@@ -266,30 +368,59 @@ async fn hosts_files() {
     let ptr_mapped = "4.0.3.0.2.0.1.0.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa";
 
     for (host, qtype, rule, want) in [
-        ("v4.host.example", TYPE_A, "1.2.3.4 v4.host.example", ip("1.2.3.4")),
-        ("v6.host.example", TYPE_AAAA, "::1 v6.host.example", ip("::1")),
+        (
+            "v4.host.example",
+            TYPE_A,
+            "1.2.3.4 v4.host.example",
+            ip("1.2.3.4"),
+        ),
+        (
+            "v6.host.example",
+            TYPE_AAAA,
+            "::1 v6.host.example",
+            ip("::1"),
+        ),
         (
             "mapped.host.example",
             TYPE_AAAA,
             "::ffff:1.2.3.4 mapped.host.example",
             ip("::ffff:1.2.3.4"),
         ),
-        ("4.3.2.1.in-addr.arpa", TYPE_PTR, "1.2.3.4 v4.host.example", name("v4.host.example")),
+        (
+            "4.3.2.1.in-addr.arpa",
+            TYPE_PTR,
+            "1.2.3.4 v4.host.example",
+            name("v4.host.example"),
+        ),
         (
             ptr_mapped,
             TYPE_PTR,
             "::ffff:1.2.3.4 mapped.host.example",
             name("mapped.host.example"),
         ),
-        ("v4.host.example", TYPE_AAAA, "1.2.3.4 v4.host.example", Vec::new()),
+        (
+            "v4.host.example",
+            TYPE_AAAA,
+            "1.2.3.4 v4.host.example",
+            Vec::new(),
+        ),
         ("v6.host.example", TYPE_A, "::1 v6.host.example", Vec::new()),
-        ("v4.host.with-dup", TYPE_A, "4.3.2.1 v4.host.with-dup", ip("4.3.2.1")),
+        (
+            "v4.host.with-dup",
+            TYPE_A,
+            "4.3.2.1 v4.host.with-dup",
+            ip("4.3.2.1"),
+        ),
     ] {
         let r = check(&env, host, qtype, &setts).await;
         assert_eq!(r.rules.len(), 1, "{host}");
         assert_eq!(r.rules[0].text, rule, "{host}");
         assert_eq!(r.rules[0].filter_list_id, list_id::ETC_HOSTS, "{host}");
-        assert_eq!(r.dns_rewrite_result.unwrap().response[&qtype], want, "{host}");
+        assert_eq!(
+            r.dns_rewrite_result.unwrap().response[&qtype],
+            want,
+            "{host}"
+        );
     }
 
     for (host, qtype) in [
@@ -300,7 +431,10 @@ async fn hosts_files() {
         ("v4.host.example", TYPE_CNAME),
     ] {
         let r = check(&env, host, qtype, &setts).await;
-        assert!(r.rules.is_empty() && r.dns_rewrite_result.is_none(), "{host}");
+        assert!(
+            r.rules.is_empty() && r.dns_rewrite_result.is_none(),
+            "{host}"
+        );
     }
 }
 
@@ -408,8 +542,8 @@ async fn matching() {
     const MASK: &str = "test*.example.org^\nexam*.com";
     const DNSTYPE: &str = "||example.org^$dnstype=AAAA\n@@||test.example.org^";
 
-    use Reason::{FilteredBlockList as Block, NotFilteredAllowList as Allow};
     use Reason::NotFilteredNotFound as Not;
+    use Reason::{FilteredBlockList as Block, NotFilteredAllowList as Allow};
     for (rules, hosts) in [
         (
             "||doubleclick.net^",
@@ -505,7 +639,10 @@ async fn allow_lists() {
     assert!(!r.is_filtered);
     assert_eq!(r.reason, Reason::NotFilteredAllowList);
     assert_eq!(r.rules.len(), 1);
-    assert_eq!((r.rules[0].text.as_str(), r.rules[0].filter_list_id), ("||host1^", 7));
+    assert_eq!(
+        (r.rules[0].text.as_str(), r.rules[0].filter_list_id),
+        ("||host1^", 7)
+    );
 
     let r = check(&env, "host2", TYPE_A, &settings()).await;
     assert!(r.is_filtered);
@@ -543,7 +680,9 @@ async fn client_settings() {
     setts.filtering_enabled = false;
     setts.parental_enabled = false;
     setts.safe_browsing_enabled = true;
-    setts.services_rules.push(service_entry("facebook").unwrap());
+    setts
+        .services_rules
+        .push(service_entry("facebook").unwrap());
     for (host, before, reason) in cases {
         let r = check(&env, host, TYPE_A, &setts).await;
         assert_eq!(r.is_filtered, !before, "{host}");
@@ -570,7 +709,13 @@ fn safe_search(conf: &SafeSearchConfig) -> DefaultSafeSearch {
 fn safe_search_yandex() {
     let ss = safe_search(&ALL_PROVIDERS);
     for qtype in [TYPE_A, TYPE_AAAA, TYPE_HTTPS] {
-        for host in ["yandex.ru", "yandex.com", "yandex.by", "yandex.kz", "www.yandex.com"] {
+        for host in [
+            "yandex.ru",
+            "yandex.com",
+            "yandex.by",
+            "yandex.kz",
+            "www.yandex.com",
+        ] {
             // The second time from the cache.
             for _ in 0..2 {
                 let r = ss.check_host(host, qtype).unwrap();

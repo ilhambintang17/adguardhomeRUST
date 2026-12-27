@@ -7,8 +7,7 @@ use std::pin::Pin;
 
 /// A future of the client.  Errors are the whole message of the client, as
 /// Go's `*url.Error`, for example `Get "http://…": dial tcp: …`.
-pub type HttpFuture<'a, T> =
-    Pin<Box<dyn Future<Output = Result<T, agh_base::Error>> + Send + 'a>>;
+pub type HttpFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, agh_base::Error>> + Send + 'a>>;
 
 /// A `GET` client that follows redirects.
 pub trait HttpClient: Send + Sync {

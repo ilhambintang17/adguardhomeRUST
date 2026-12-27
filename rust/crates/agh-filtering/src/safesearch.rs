@@ -232,9 +232,7 @@ impl SafeSearch for DefaultSafeSearch {
         };
         let res = value.result();
         let expiry = unix_now().saturating_add(self.cache_ttl.as_secs());
-        self.cache
-            .lock()
-            .set(key, expiry, value, self.cache_size);
+        self.cache.lock().set(key, expiry, value, self.cache_size);
 
         Ok(res)
     }

@@ -195,13 +195,13 @@ impl DnsFilter {
             None => self.apply_blocked_services(&mut setts),
         }
 
-        self.check_host(host, qtype, &setts).await.map_err(|err| {
-            ListError::Internal(format!("couldn't apply filtering: {host}: {err}"))
-        })
+        self.check_host(host, qtype, &setts)
+            .await
+            .map_err(|err| ListError::Internal(format!("couldn't apply filtering: {host}: {err}")))
     }
 
     pub fn safe_search_config(&self) -> SafeSearchConfig {
-        self.conf.read().safe_search_conf.clone()
+        self.conf.read().safe_search_conf
     }
 
     /// The `safesearch/settings` operation.

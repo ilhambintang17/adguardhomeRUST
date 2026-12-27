@@ -18,11 +18,11 @@ use crate::hashprefix::Checker;
 use crate::hosts::{self, HostsSource};
 use crate::http::HttpClient;
 use crate::lists::FilterYaml;
+use crate::reason::Reason;
 use crate::result::{DnsRewriteResult, FilterResult, ResultRule, list_id};
 use crate::rewrites::{self, LegacyRewrite};
 use crate::rulelist::{self, DEFAULT_MAX_RULE_LIST_SIZE, DefaultStorage};
 use crate::safesearch::{SafeSearch, SafeSearchConfig};
-use crate::reason::Reason;
 
 /// Adds the settings of the client of a request, `ApplyClientFiltering`.  The
 /// arguments are the ClientID and the address.
@@ -265,17 +265,14 @@ impl DnsFilter {
         }
 
         let dir = conf.data_dir.join("filters");
-        std::os::unix::fs::DirBuilderExt::mode(
-            std::fs::DirBuilder::new().recursive(true),
-            0o700,
-        )
-        .create(&dir)
-        .map_err(|err| {
-            annotate(format!(
-                "making filtering directory: {}",
-                agh_os::errno::PathError::new("mkdir", &dir, err)
-            ))
-        })?;
+        std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+            .create(&dir)
+            .map_err(|err| {
+                annotate(format!(
+                    "making filtering directory: {}",
+                    agh_os::errno::PathError::new("mkdir", &dir, err)
+                ))
+            })?;
 
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -333,9 +330,8 @@ impl DnsFilter {
 
     /// The new rule-list storage, only with the environment variable.
     fn new_storage(&self) -> Result<Option<DefaultStorage>, agh_base::Error> {
-        let on = std::env::var("ADGUARD_HOME_RULELIST_STORAGE").is_ok_and(|v| {
-            matches!(v.as_str(), "1" | "t" | "T" | "TRUE" | "true" | "True")
-        });
+        let on = std::env::var("ADGUARD_HOME_RULELIST_STORAGE")
+            .is_ok_and(|v| matches!(v.as_str(), "1" | "t" | "T" | "TRUE" | "true" | "True"));
         if !on {
             return Ok(None);
         }
@@ -741,7 +737,11 @@ fn dns_rewrites(matched: &DnsResult<'_>, host: &str) -> Option<FilterResult> {
         }
 
         let value: RewriteValue = rewrite.value.clone();
-        response.response.entry(rewrite.rr_type).or_default().push(value);
+        response
+            .response
+            .entry(rewrite.rr_type)
+            .or_default()
+            .push(value);
         rules.push(ResultRule::from_network(rule));
     }
 
@@ -752,4 +752,3 @@ fn dns_rewrites(matched: &DnsResult<'_>, host: &str) -> Option<FilterResult> {
         ..FilterResult::default()
     })
 }
-
