@@ -1,5 +1,9 @@
 # Serah terima
 
+## Serah terima 2026-12-27 (agen dihentikan karena limit)
+
+Prompt lanjutan dan keadaan tiap scope: `../../PROMPT-LANJUT.md`. Itu lebih baru daripada bagian di bawah.
+
 ## Ambil alih dari Codex, 2026-12-27 17:00
 
 Codex berhenti karena limit (reset 18.22) tanpa serah terima akhir. Claude mengambil alih sebagai koordinator dengan 5 subagent. **Kalau goal Codex dilanjutkan bersamaan, dua koordinator akan menulis worktree yang sama: matikan goal-nya dulu.**
