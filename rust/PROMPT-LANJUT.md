@@ -1,6 +1,6 @@
-# Prompt lanjutan: rewrite core AdGuard Home dari Go ke Rust
+# Arsip prompt lanjutan lama
 
-Lanjutkan pekerjaan dari repo yang sudah ada sampai semua syarat penerimaan di `rust/REPORT.md` terbukti 100%. Terus bekerja lintas scope; satu scope, satu gelombang, atau satu laporan subagent bukan akhir tugas. Jangan menunggu balasan pengguna di antara pekerjaan yang bisa dilanjutkan.
+**Snapshot di bawah sudah usang dan bukan titik mulai kerja. Gunakan [PROMPT-LANJUT-NEXT.md](PROMPT-LANJUT-NEXT.md) sebagai prompt handoff terkini.** Dokumen ini disimpan hanya untuk konteks historis.
 
 **Jangan ulangi Fase 0, jangan membuat repo/folder kerja baru, dan jangan menulis ulang crate yang sudah ada.** Pertahankan tes dan implementasi yang sudah terbukti. Repo aktual dan output perintah terbaru selalu mengalahkan snapshot di dokumen ini. Pengguna terakhir meminta batas **maksimal 3 subagent aktif** selain koordinator. Jangan memakai batas 5 yang pernah tertulis pada prompt lama.
 
