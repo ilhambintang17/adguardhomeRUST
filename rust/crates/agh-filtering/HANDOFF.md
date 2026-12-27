@@ -1,7 +1,7 @@
 # agh-filtering handoff
 
-Status: scope 7 ported; production fixes are in an uncommitted WIP and need
-Cargo verification. Go source: `internal/filtering` with `hashprefix`,
+Status: scope 7 ported; production fixes are committed as WIP `511da99` and
+need Cargo verification. Go source: `internal/filtering` with `hashprefix`,
 `rewrite`, `rulelist`, `safesearch`. Regression commits `140a4ec` and `0dda045`
 add cancellation and Yandex-cache coverage. Before the production fix,
 `yandex_result_is_cached` passed and `cancelled_set_url_keeps_previous_list`
@@ -15,8 +15,8 @@ uses engine generations to reject stale builds at publication. Error rollback
 keeps Go's visible old fields and its checksum-reset behavior. New tests
 `set_url_serializes_with_refresh` and
 `lists::tests::older_engine_snapshot_cannot_restore_disabled_rules` are
-unverified. The exact Go HTML `bad_rules` case still lacks a Rust set-URL/API
-rollback test.
+unverified. `lists::tests::set_url_bad_rules_rolls_back_properties_and_resets_checksum`
+now maps the Go HTML `bad_rules` set-URL case and is also unverified.
 
 Expected pre-fix outcomes (reasoned from `14582d68`, not yet run):
 `older_engine_snapshot_cannot_restore_disabled_rules` should fail because the
@@ -24,6 +24,9 @@ old enabled snapshot is stored last and `old.example` remains filtered;
 `set_url_serializes_with_refresh` should fail because an overlapping forced
 refresh returns `Some((1, false))` instead of `None`. Do not mark either RED
 until the pre-fix source is actually tested after the slot is available.
+The bad-rules rollback test is expected to pass on both revisions because the
+previous implementation already restored visible fields and retained the
+candidate's zero checksum after a URL change; verify this rather than assume it.
 
 ## Next commands (after Cargo slot release)
 
@@ -33,6 +36,7 @@ Run from `rust/`, with the worktree-unique temporary paths below:
 rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering cancelled_set_url_keeps_previous_list -- --exact
 rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering --test updates set_url_serializes_with_refresh -- --exact
 rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering lists::tests::older_engine_snapshot_cannot_restore_disabled_rules -- --exact
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering lists::tests::set_url_bad_rules_rolls_back_properties_and_resets_checksum -- --exact
 rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering safesearch::tests::yandex_result_is_cached -- --exact
 rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering
 ```
@@ -64,6 +68,9 @@ review; no post-fix fuzz has run yet.
 - `set_url` now has an unverified staged-state implementation and holds the
   refresh lock while updating the candidate and publishing it. Rerun the
   cancellation test and `set_url_serializes_with_refresh`.
+- The Go bad-rules set-URL case now has a test for the response error, restored
+  URL/name/enabled/LastUpdated/rules_count, and zero checksum after URL change.
+  Run it on the old and patched source when the slot is free.
 - `refresh_lists` still builds engines synchronously on the Tokio task. Add an
   executor-responsiveness regression before moving file reads and engine build
   to `spawn_blocking`.

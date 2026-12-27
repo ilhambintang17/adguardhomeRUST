@@ -14,7 +14,7 @@ Go source: `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`,
 | `rewrites_internal_test.go` | `tests/filtering.rs::rewrites_table`, `rewrite_levels`, `rewrite_exceptions`, `rewrite_trailing_dot` |
 | `filter_internal_test.go::TestDNSFilter_Update`, `TestFilterYAML_EnsureName` | `tests/updates.rs::add_refresh_and_remove`, `names_from_titles`, `set_url` |
 | `http_internal_test.go::TestDNSFilter_handleFilteringSetURL` (`success`, `non-existing`, `existing`) | `tests/updates.rs::set_url` |
-| `http_internal_test.go::TestDNSFilter_handleFilteringSetURL/bad_rules` | No exact Rust `set_url` case yet. `tests/rulelist.rs::parser_errors` checks the HTML parser error, but does not assert set-URL rollback or API error behavior. |
+| `http_internal_test.go::TestDNSFilter_handleFilteringSetURL/bad_rules` | `src/lists.rs::tests::set_url_bad_rules_rolls_back_properties_and_resets_checksum` checks the HTML error, visible-field rollback, and Go's checksum reset. |
 | `rulelist/filter_test.go::TestFilter_Refresh` | `tests/rulelist.rs::filter_refresh` |
 | `rulelist/engine_test.go::TestEngine_Refresh` | `tests/rulelist.rs::engine_refresh` |
 | `rulelist/storage_test.go::TestStorage_Refresh` | `tests/rulelist.rs::storage_refresh_and_close` |

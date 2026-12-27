@@ -888,6 +888,19 @@ mod tests {
         }
     }
 
+    struct HtmlClient;
+
+    impl HttpClient for HtmlClient {
+        fn get<'a>(&'a self, _: &'a str) -> HttpFuture<'a, HttpResponse> {
+            Box::pin(async {
+                Ok(HttpResponse {
+                    status: 200,
+                    body: Box::new(Some(b"<html></html>".to_vec())),
+                })
+            })
+        }
+    }
+
     #[test]
     fn paths_match_patterns() {
         const FILE: &str = "/path/to/file.txt";
@@ -944,6 +957,42 @@ mod tests {
                 .check_host_rules("old.example", 1, &setts)
                 .is_filtered
         );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn set_url_bad_rules_rolls_back_properties_and_resets_checksum() {
+        const OLD_URL: &str = "http://lists.example/old";
+        const BAD_URL: &str = "http://lists.example/bad-rules";
+
+        let dir =
+            std::env::temp_dir().join(format!("agh-filtering-bad-set-url-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("filters")).unwrap();
+        std::fs::write(dir.join("filters/5.txt"), "||old.example^").unwrap();
+        let mut conf = Config::new(&dir, Arc::new(HtmlClient));
+        conf.filters = vec![FilterYaml::new(OLD_URL, "old", 5, true)];
+        let filter = DnsFilter::new(conf).unwrap();
+        let before = filter.status().filters.remove(0);
+        let checksum_before = filter.lists.read().filters[0].checksum;
+        assert!(before.enabled);
+        assert_eq!(before.rules_count, 1);
+        assert!(before.last_updated.is_some());
+        assert_ne!(checksum_before, 0);
+
+        let err = filter
+            .set_url(OLD_URL, BAD_URL, "new", true, false)
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "data is HTML, not plain text");
+
+        let after = filter.status().filters.remove(0);
+        assert_eq!(after.url, before.url);
+        assert_eq!(after.name, before.name);
+        assert_eq!(after.enabled, before.enabled);
+        assert_eq!(after.last_updated, before.last_updated);
+        assert_eq!(after.rules_count, before.rules_count);
+        assert_eq!(filter.lists.read().filters[0].checksum, 0);
 
         let _ = std::fs::remove_dir_all(dir);
     }
