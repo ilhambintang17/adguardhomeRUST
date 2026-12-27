@@ -3,9 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use agh_dnsforward::{
     block_reply, filter_answer, BlockingMode, FilterResult, FilterRule, FilterSubject,
 };
-use agh_dnsmsg::{
-    Msg, RData, Record, RCODE_NAME_ERROR, RCODE_REFUSED, TYPE_A, TYPE_AAAA, TYPE_CNAME,
-};
+use agh_dnsmsg::{Msg, RData, Record, RCODE_NAME_ERROR, TYPE_A, TYPE_AAAA, TYPE_CNAME};
 
 fn query(name: &[u8], qtype: u16) -> Msg {
     let mut message = Msg::default();
@@ -47,7 +45,7 @@ fn nxdomain_and_refused_modes_set_the_go_response_codes() {
     assert!(nxdomain.answer.is_empty());
 
     let refused = block_reply(&query(b"blocked.example.", TYPE_A), &BlockingMode::Refused);
-    assert_eq!(refused.rcode, RCODE_REFUSED);
+    assert_eq!(refused.rcode, 5);
     assert!(refused.answer.is_empty());
 }
 
