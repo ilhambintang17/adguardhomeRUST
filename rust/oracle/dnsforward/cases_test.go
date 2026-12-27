@@ -122,6 +122,8 @@ func TestDNSForwardRuntimeCases(t *testing.T) {
 		"NOERROR 0.0.0.0", "NOERROR ::",
 	}, {
 		"NOERROR 198.51.100.123", "NOERROR 2001:db8::123",
+	}, {
+		"NOERROR 192.0.2.1", "REFUSED", "drop",
 	}}
 	wantLogged := [][]string{
 		{"ok.test", "blocked.test", "alias.bad.test", "laptop.lan", "50.0.0.10.in-addr.arpa", "v4only.test"},
@@ -134,6 +136,7 @@ func TestDNSForwardRuntimeCases(t *testing.T) {
 		{"mode.test"},
 		{"mode.test", "mode.test"},
 		{"mode.test", "mode.test"},
+		{"ok.test"},
 	}
 	if len(rows) != len(wantOutcomes) {
 		t.Fatalf("got %d DNS-forward cases, want %d", len(rows), len(wantOutcomes))
@@ -173,7 +176,7 @@ func TestDNSForwardRuntimeCases(t *testing.T) {
 	for _, c := range []struct {
 		row, step int
 		rule      string
-	}{{0, 8, "192.0.2.200"}, {0, 9, "192.0.2.200"}, {2, 4, "bad-kid"}, {2, 5, "bad-kid"}, {2, 8, "192.0.2.200"}} {
+	}{{0, 8, "192.0.2.200"}, {0, 9, "192.0.2.200"}, {2, 4, "bad-kid"}, {2, 5, "bad-kid"}, {2, 8, "192.0.2.200"}, {10, 1, ""}, {10, 2, ""}} {
 		if s := rows[c.row].Steps[c.step]; !s.BlockedClient || s.BlockedRule != c.rule {
 			t.Fatalf("case %d step %d blocked client = %t %q", c.row, c.step, s.BlockedClient, s.BlockedRule)
 		}
