@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use agh_dnsproxy::{Config, ListenerConfig, PlainUpstream, Proxy, Upstream};
 use agh_urlfilter::{DnsEngine, RuleList};
+use nix::sys::resource::{Resource, getrlimit, setrlimit};
 use rustls::ServerConfig;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -126,7 +127,18 @@ async fn run(args: Args, workers: usize) -> Result<(), Error> {
     Ok(())
 }
 
+/// Uses every descriptor the hard limit allows, as the Go runtime does at
+/// startup. Like Go, carries on with the old limit if that fails.
+fn raise_descriptor_limit() {
+    if let Ok((soft, hard)) = getrlimit(Resource::RLIMIT_NOFILE)
+        && soft != hard
+    {
+        let _ = setrlimit(Resource::RLIMIT_NOFILE, hard, hard);
+    }
+}
+
 fn main() -> ExitCode {
+    raise_descriptor_limit();
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
     let result = args(std::env::args().skip(1)).and_then(|args| {
         tokio::runtime::Builder::new_multi_thread()

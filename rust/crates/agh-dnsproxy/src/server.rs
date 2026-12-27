@@ -21,7 +21,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Interest};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 
 use crate::https::serve_https;
@@ -29,6 +29,7 @@ use crate::upstream::read_frame;
 use crate::{Protocol, Proxy, Request, reply};
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Default)]
 pub struct ListenerConfig {
@@ -374,10 +375,14 @@ async fn serve_tcp(
         tokio::select! {
             biased;
             _ = children.join_next(), if !children.is_empty() => {}
-            incoming = listener.accept() => {
-                let Ok((stream, peer)) = incoming else { return };
-                let permit = acquire(semaphore.as_ref()).await;
-                children.spawn(connection(proxy.clone(), stream, peer, tls.clone(), permit));
+            incoming = listener.accept() => match incoming {
+                Ok((stream, peer)) => {
+                    let permit = acquire(semaphore.as_ref()).await;
+                    children.spawn(connection(proxy.clone(), stream, peer, tls.clone(), permit));
+                }
+                // Such as running out of descriptors. dnsproxy gives up on the
+                // listener here, which leaves the port closed until a restart.
+                Err(_) => sleep(ACCEPT_RETRY).await,
             }
         }
     }

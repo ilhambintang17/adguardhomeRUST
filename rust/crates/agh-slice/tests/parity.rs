@@ -87,6 +87,18 @@ const LIST: &str = "||blocked.example^\n\
 ||typed.example^$dnstype=AAAA\n";
 
 fn start(binary: &Path, label: &str, stub: SocketAddr, cache: bool, filtering: bool) -> Server {
+    start_limited(binary, label, stub, cache, filtering, None)
+}
+
+/// `ulimit` holds the arguments of the shell built-in, such as `-Sn 128`.
+fn start_limited(
+    binary: &Path,
+    label: &str,
+    stub: SocketAddr,
+    cache: bool,
+    filtering: bool,
+    ulimit: Option<&str>,
+) -> Server {
     let dir = Dir::new(label);
     std::fs::create_dir_all(dir.0.join("data/filters")).unwrap();
     std::fs::write(dir.0.join("data/filters/1.txt"), LIST).unwrap();
@@ -106,7 +118,18 @@ fn start(binary: &Path, label: &str, stub: SocketAddr, cache: bool, filtering: b
     );
     let path = dir.0.join("AdGuardHome.yaml");
     std::fs::write(&path, conf).unwrap();
-    let child = Command::new(binary)
+    let mut command = match ulimit {
+        None => Command::new(binary),
+        Some(limit) => {
+            let mut shell = Command::new("sh");
+            shell
+                .arg("-c")
+                .arg(format!("ulimit {limit} && exec \"$0\" \"$@\""))
+                .arg(binary);
+            shell
+        }
+    };
+    let child = command
         .arg("-c")
         .arg(&path)
         .arg("-w")
@@ -317,10 +340,14 @@ async fn tls(
         .with_custom_certificate_verifier(Arc::new(AnyCert(provider)))
         .with_no_client_auth();
     config.alpn_protocols = alpn.iter().map(|p| p.as_bytes().to_vec()).collect();
-    let tcp = TcpStream::connect(addr).await?;
-    TlsConnector::from(Arc::new(config))
-        .connect(ServerName::try_from("dns.example.com").unwrap(), tcp)
-        .await
+    // A listener that stopped accepting must fail the test, not hang it.
+    timeout(WAIT, async {
+        let tcp = TcpStream::connect(addr).await?;
+        TlsConnector::from(Arc::new(config))
+            .connect(ServerName::try_from("dns.example.com").unwrap(), tcp)
+            .await
+    })
+    .await?
 }
 
 /// Cached replies count the TTL down, so two servers may differ by a second.
@@ -534,24 +561,29 @@ async fn http(
         sender.send_request(request).await.unwrap()
     };
     let status = response.status().as_u16();
-    let header = |name| {
-        response
-            .headers()
-            .get(name)
-            .map(|v: &http::HeaderValue| v.to_str().unwrap().to_owned())
-    };
-    let content_type = header("content-type");
-    let server_header = header("server");
+    let mut headers: Vec<_> = response
+        .headers()
+        .iter()
+        .filter(|(name, _)| *name != "date")
+        .map(|(name, value)| format!("{name}: {}", value.to_str().unwrap()))
+        .collect();
+    headers.sort();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .map(|v| v.to_str().unwrap().to_owned());
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let body = if content_type.as_deref() == Some("application/dns-message") {
         normalize(&body)
-    } else if status == 200 || status == 400 || status == 415 {
-        String::from_utf8_lossy(&body).into_owned()
     } else {
-        // Error page texts for unknown methods are not part of DoH.
-        String::new()
+        String::from_utf8_lossy(&body).into_owned()
     };
-    format!("{status} {content_type:?} {server_header:?} {body}")
+    format!("{status} {headers:?} {body}")
+}
+
+/// Every byte of `text` as a percent escape.
+fn percent(text: &str) -> String {
+    text.bytes().map(|b| format!("%{b:02X}")).collect()
 }
 
 fn base64url(data: &[u8]) -> String {
@@ -622,6 +654,35 @@ async fn compare_https(rust: &Server, go: &Server) -> Vec<String> {
                 path.to_owned(),
                 content_type,
                 body,
+            ));
+        }
+        let coded = base64url(&packet);
+        let (first, rest) = coded.split_at(1);
+        for (label, query) in [
+            ("escaped value", format!("dns={}{rest}", percent(first))),
+            ("escaped whole value", format!("dns={}", percent(&coded))),
+            ("escaped key", format!("%64ns={coded}")),
+            (
+                "lower case escape",
+                format!("dns=%{:02x}{rest}", first.as_bytes()[0]),
+            ),
+            ("plus is a space", format!("dns=+{coded}")),
+            ("escaped newline", format!("dns={coded}%0A")),
+            ("bad escape elsewhere", format!("x=%zz&dns={coded}")),
+            ("bad escape first", format!("dns=%zz&dns={coded}")),
+            ("first key wins", format!("dns={coded}&dns=AAAA")),
+            ("empty first key", format!("dns=&dns={coded}")),
+            ("semicolon pair", format!("a=1;b&dns={coded}")),
+            ("semicolon value", format!("dns={coded};x")),
+            ("key alone", format!("dns&dns={coded}")),
+            ("equals in value", format!("dns={coded}=")),
+        ] {
+            requests.push((
+                format!("get {label}"),
+                "GET",
+                format!("/dns-query?{query}"),
+                None,
+                Vec::new(),
             ));
         }
         for (label, method, path, content_type, body) in requests {
@@ -708,4 +769,172 @@ async fn survives_hostile_connections() {
     )
     .await;
     assert!(reply.starts_with("200 "), "{reply}");
+}
+
+/// Waits for the server to end a connection that the client leaves idle.
+/// Returns after how many seconds, or nothing if it is still open at the end.
+async fn closed_after(mut conn: impl tokio::io::AsyncRead + Unpin) -> Option<u64> {
+    let started = Instant::now();
+    let mut buf = [0; 512];
+    timeout(Duration::from_secs(14), async {
+        while matches!(conn.read(&mut buf).await, Ok(n) if n > 0) {}
+    })
+    .await
+    .ok()?;
+    Some(started.elapsed().as_secs_f64().round() as u64)
+}
+
+async fn idle_timeouts(server: &Server) -> Vec<(&'static str, Option<u64>)> {
+    let tls13 = &rustls::version::TLS13;
+    let tcp = TcpStream::connect(server.dns).await.unwrap();
+    let mut used = TcpStream::connect(server.dns).await.unwrap();
+    over_stream(&mut used, &query(1, "one.example.", TYPE_A).pack().unwrap()).await;
+    let no_handshake = TcpStream::connect(server.dot).await.unwrap();
+    let dot = tls(server.dot, &[], tls13).await.unwrap();
+    let no_hello = TcpStream::connect(server.doh).await.unwrap();
+    let h1 = tls(server.doh, &["http/1.1"], tls13).await.unwrap();
+    let h2 = tls(server.doh, &["h2"], tls13).await.unwrap();
+    let mut preface = tls(server.doh, &["h2"], tls13).await.unwrap();
+    preface
+        .write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+        .await
+        .unwrap();
+    preface.flush().await.unwrap();
+    let mut settings = tls(server.doh, &["h2"], tls13).await.unwrap();
+    settings.write_all(H2_HELLO).await.unwrap();
+    settings.flush().await.unwrap();
+    let (a, b, c, d, e, f, g, h, i) = tokio::join!(
+        closed_after(tcp),
+        closed_after(used),
+        closed_after(no_handshake),
+        closed_after(dot),
+        closed_after(no_hello),
+        closed_after(h1),
+        closed_after(h2),
+        closed_after(preface),
+        closed_after(settings),
+    );
+    vec![
+        ("tcp silent", a),
+        ("tcp after a query", b),
+        ("dot without handshake", c),
+        ("dot silent", d),
+        ("doh without handshake", e),
+        ("doh h1 silent", f),
+        ("doh h2 silent", g),
+        ("doh h2 preface only", h),
+        ("doh h2 idle", i),
+    ]
+}
+
+/// The client preface and an empty SETTINGS frame.
+const H2_HELLO: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn same_idle_timeouts_as_goslice() {
+    let work = Dir::new("idle-work");
+    let go = goslice(&work);
+    let upstream = stub().await;
+    let go = start(&go, "idle-go", upstream, true, true);
+    let rust = start(
+        Path::new(env!("CARGO_BIN_EXE_agh-slice")),
+        "idle-rust",
+        upstream,
+        true,
+        true,
+    );
+    let (rust, go) = tokio::join!(idle_timeouts(&rust), idle_timeouts(&go));
+    assert_eq!(rust, go);
+}
+
+async fn answers_tcp(server: &Server) -> bool {
+    let packet = query(9, "blocked.example.", TYPE_A).pack().unwrap();
+    let mut conn = TcpStream::connect(server.dns).await.unwrap();
+    over_stream(&mut conn, &packet).await.starts_with("len=")
+}
+
+/// A low soft limit is raised to the hard one, as the Go runtime does.
+#[tokio::test(flavor = "multi_thread")]
+async fn raises_the_descriptor_limit() {
+    let upstream = stub().await;
+    let server = start_limited(
+        Path::new(env!("CARGO_BIN_EXE_agh-slice")),
+        "soft",
+        upstream,
+        true,
+        true,
+        Some("-Sn 128"),
+    );
+    let mut idle = Vec::new();
+    for _ in 0..150 {
+        let mut conn = tls(server.doh, &["h2"], &rustls::version::TLS13)
+            .await
+            .unwrap();
+        conn.write_all(H2_HELLO).await.unwrap();
+        conn.flush().await.unwrap();
+        idle.push(conn);
+    }
+    assert!(answers_tcp(&server).await);
+}
+
+/// Running out of descriptors must not end a listener.
+#[tokio::test(flavor = "multi_thread")]
+async fn accepts_again_after_running_out_of_descriptors() {
+    let upstream = stub().await;
+    let server = start_limited(
+        Path::new(env!("CARGO_BIN_EXE_agh-slice")),
+        "hard",
+        upstream,
+        true,
+        true,
+        Some("-n 96"),
+    );
+    let packet = query(9, "blocked.example.", TYPE_A).pack().unwrap();
+    for port in [server.dns, server.dot] {
+        let mut idle = Vec::new();
+        for _ in 0..120 {
+            idle.push(TcpStream::connect(port).await.unwrap());
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(idle);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(answers_tcp(&server).await, "tcp");
+    let mut dot = tls(server.dot, &[], &rustls::version::TLS13).await.unwrap();
+    assert!(
+        over_stream(&mut dot, &packet).await.starts_with("len="),
+        "dot"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stops_with_connections_open() {
+    let upstream = stub().await;
+    let mut server = start(
+        Path::new(env!("CARGO_BIN_EXE_agh-slice")),
+        "stop",
+        upstream,
+        true,
+        true,
+    );
+    let tls13 = &rustls::version::TLS13;
+    let _tcp = TcpStream::connect(server.dns).await.unwrap();
+    let _dot = tls(server.dot, &[], tls13).await.unwrap();
+    let mut h2 = tls(server.doh, &["h2"], tls13).await.unwrap();
+    h2.write_all(H2_HELLO).await.unwrap();
+    h2.flush().await.unwrap();
+    let status = Command::new("kill")
+        .arg(server.child.id().to_string())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let started = Instant::now();
+    loop {
+        if let Some(status) = server.child.try_wait().unwrap() {
+            assert!(status.success(), "{status}");
+            break;
+        }
+        assert!(started.elapsed() < WAIT, "still running");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

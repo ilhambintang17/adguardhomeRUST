@@ -34,7 +34,10 @@ Tanpa API, query log, dan statistik.
 
 - TLS rustls tidak punya cipher CBC TLS 1.2 (ADR-018).
 - HTTP polos ke port DoH: Go membalas 400, di sini koneksi ditutup.
-- DoH h1 memutus header yang belum selesai sesudah 60 s; `goslice` tanpa batas.
+- DoH memutus handshake TLS dan header h1 yang belum selesai sesudah 60 s;
+  `goslice` tanpa batas. h2 sama dengan Go: preface 10 s, lalu 2 s.
+- Listener TCP, DoT, dan DoH mencoba `accept` lagi sesudah error. dnsproxy
+  menghentikan listener TCP/DoT pada error apa pun.
 - DoH: path seperti `//x` tidak di-redirect 301 seperti `ServeMux`; header
   `X-Real-IP` dan sejenisnya diabaikan.
 - DoH3, DoQ, DNSCrypt tidak dilayani di irisan ini.
@@ -45,7 +48,10 @@ Dari `rust/`:
 
 - `cargo test -p agh-slice`: `tests/parity.rs` membangun `goslice` (butuh Go)
   lalu membandingkan balasan UDP, TCP, DoT (TLS 1.2 dan 1.3), DoH (h1 dan h2)
-  untuk tiga kombinasi cache/filtering. TTL di atas 3500 disamakan.
+  untuk tiga kombinasi cache/filtering. TTL di atas 3500 disamakan. Semua
+  header HTTP kecuali `date` dibandingkan. Ada juga uji batas waktu koneksi
+  diam (lawan `goslice`), batas descriptor, dan berhenti saat koneksi terbuka.
+- Seperti runtime Go, `main` menaikkan soft limit `RLIMIT_NOFILE` ke hard.
 - Cross check aarch64: `aws-lc-sys` butuh compiler C aarch64 dan header libc
   yang tidak ada di mesin ini. `cargo check` lulus memakai clang dengan header
   x86 dan tiga header pengganti. Itu memeriksa kode Rust saja, bukan build C.
