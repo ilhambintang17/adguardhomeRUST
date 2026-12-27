@@ -21,6 +21,8 @@ pub struct Iface {
     pub loopback: bool,
     pub broadcast: bool,
     pub v4: Vec<Ipv4Addr>,
+    /// The mask of the first IPv4 address.
+    pub v4_mask: Option<Ipv4Addr>,
     /// Including link-local addresses.
     pub v6: Vec<Ipv6Addr>,
 }

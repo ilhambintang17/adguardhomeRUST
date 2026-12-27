@@ -5,6 +5,8 @@ mod database;
 mod host;
 mod hostname;
 mod http;
+#[cfg(target_os = "linux")]
+mod linux;
 mod server;
 mod v4;
 mod v6;
@@ -19,6 +21,8 @@ pub use config::{V4ServerConf, validate_legacy_v4};
 pub use database::LeaseDb;
 pub use host::{Host, Iface, RaParams, Running, StaticIpError};
 pub use http::HttpResponse;
+#[cfg(target_os = "linux")]
+pub use linux::{LinuxHost, SystemNet};
 pub use server::{Dhcp, DhcpSettings, V4Settings, V6Settings};
 pub use v4::{ConflictProbe, Destination, LegacyV4Config, LegacyV4Server};
 pub use v6::{LegacyV6Config, LegacyV6Server};

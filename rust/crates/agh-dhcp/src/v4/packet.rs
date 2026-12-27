@@ -119,6 +119,28 @@ impl Packet {
     }
 }
 
+/// A broadcast DHCPDISCOVER with the client identifier and host name.
+pub(crate) fn discovery(mac: &[u8], xid: [u8; 4], hostname: &str) -> Vec<u8> {
+    let options = BTreeMap::from([
+        (12, hostname.as_bytes().to_vec()),
+        (53, vec![1]),
+        (55, vec![1, 3, 6, 15]),
+        (61, mac.to_vec()),
+    ]);
+
+    Reply {
+        op: 1,
+        htype: 1,
+        xid,
+        flags: 0x8000,
+        yiaddr: Ipv4Addr::UNSPECIFIED,
+        giaddr: Ipv4Addr::UNSPECIFIED,
+        chaddr: mac.to_vec(),
+        options,
+    }
+    .to_bytes()
+}
+
 /// A DHCPv4 reply under construction.
 #[derive(Debug)]
 pub(crate) struct Reply {
@@ -137,12 +159,13 @@ impl Reply {
         let mut out = vec![0; HEADER_LEN];
         out[0] = self.op;
         out[1] = self.htype;
-        out[2] = self.chaddr.len() as u8;
+        out[2] = self.chaddr.len().min(16) as u8;
         out[4..8].copy_from_slice(&self.xid);
         out[10..12].copy_from_slice(&self.flags.to_be_bytes());
         out[16..20].copy_from_slice(&self.yiaddr.octets());
         out[24..28].copy_from_slice(&self.giaddr.octets());
-        out[28..28 + self.chaddr.len()].copy_from_slice(&self.chaddr);
+        let len = self.chaddr.len().min(16);
+        out[28..28 + len].copy_from_slice(&self.chaddr[..len]);
         out.extend_from_slice(&COOKIE);
 
         // Ascending codes, relay agent information last.

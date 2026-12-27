@@ -52,6 +52,18 @@ pub enum Destination {
 /// Probes an address before it is offered. Returns false on a conflict.
 pub type ConflictProbe = Box<dyn FnMut(Ipv4Addr) -> bool + Send>;
 
+/// The DISCOVER that looks for other servers, as `aghnet` sends it.
+pub(crate) fn discovery(mac: &[u8], xid: [u8; 4], hostname: &str) -> Vec<u8> {
+    packet::discovery(mac, xid, hostname)
+}
+
+/// Whether `data` is an answer to [`discovery`] from a server.
+pub(crate) fn is_offer(data: &[u8], mac: &[u8], xid: [u8; 4]) -> bool {
+    Packet::parse(data).is_ok_and(|p| {
+        p.op == 2 && p.htype == 1 && p.chaddr == mac && p.xid == xid && p.options.contains_key(&53)
+    })
+}
+
 /// Whether the bytes are a DHCPv4 message, for the DHCPv6 option that holds one.
 pub(crate) fn parses(data: &[u8]) -> bool {
     Packet::parse(data).is_ok()

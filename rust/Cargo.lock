@@ -33,8 +33,11 @@ dependencies = [
  "agh-base",
  "agh-json",
  "agh-os",
+ "libc",
+ "nix",
  "parking_lot",
  "serde_json",
+ "socket2",
 ]
 
 [[package]]

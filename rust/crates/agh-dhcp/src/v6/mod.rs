@@ -381,6 +381,34 @@ impl LegacyV6Server {
     }
 }
 
+/// The SOLICIT that looks for other servers, as `dhcpv6.NewSolicit` builds it.
+pub(crate) fn solicit(mac: &[u8], xid: [u8; 3], duid_time: u32) -> Vec<u8> {
+    let mut packet = vec![SOLICIT, xid[0], xid[1], xid[2]];
+    let mut duid = vec![0, 1, 0, 1];
+    duid.extend_from_slice(&duid_time.to_be_bytes());
+    duid.extend_from_slice(mac);
+    push_option(&mut packet, CLIENT_ID, &duid);
+    push_option(&mut packet, ORO, &[0, 23, 0, 24]);
+    // Elapsed time.
+    push_option(&mut packet, 8, &[0, 0]);
+    let mut ia_na = mac[mac.len().saturating_sub(4)..].to_vec();
+    ia_na.resize(12, 0);
+    push_option(&mut packet, IA_NA, &ia_na);
+
+    packet
+}
+
+/// Whether `data` is an ADVERTISE that answers the SOLICIT of [`solicit`].
+pub(crate) fn is_advertise(data: &[u8], solicit: &[u8]) -> bool {
+    let (Ok(sent), Ok(got)) = (parse::message(solicit), parse::message(data)) else {
+        return false;
+    };
+
+    data.first() == Some(&ADVERTISE)
+        && got.xid == sent.xid
+        && parse::find(&got.options, CLIENT_ID) == parse::find(&sent.options, CLIENT_ID)
+}
+
 fn last_byte(ip: IpAddr) -> u8 {
     match ip {
         IpAddr::V4(ip) => ip.octets()[3],

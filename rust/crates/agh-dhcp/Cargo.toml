@@ -15,5 +15,10 @@ agh-os = { path = "../agh-os" }
 agh-json = { path = "../agh-json" }
 parking_lot.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+nix = { workspace = true, features = ["hostname", "net"] }
+socket2 = { workspace = true, features = ["all"] }
+
 [dev-dependencies]
 serde_json.workspace = true
