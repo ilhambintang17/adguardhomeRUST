@@ -131,11 +131,11 @@ impl Unit {
             upstreams_responses: to_pairs(&self.upstreams),
             upstreams_time_sum: to_pairs(&self.upstream_time),
             n_total: self.total,
-            time_avg: if self.total == 0 {
-                0
-            } else {
-                (self.time_sum / self.total).min(u64::from(u32::MAX)) as u32
-            },
+            time_avg: self
+                .time_sum
+                .checked_div(self.total)
+                .unwrap_or(0)
+                .min(u64::from(u32::MAX)) as u32,
         }
     }
 
@@ -356,11 +356,7 @@ fn collect_stats(units: &[Unit], current_id: u32, limit: u32, ignored: &[String]
         out.num_replaced_safebrowsing = out.num_replaced_safebrowsing.wrapping_add(unit.results[3]);
         out.num_replaced_safesearch = out.num_replaced_safesearch.wrapping_add(unit.results[4]);
         out.num_replaced_parental = out.num_replaced_parental.wrapping_add(unit.results[5]);
-        let unit_avg = if unit.total == 0 {
-            0
-        } else {
-            unit.time_sum / unit.total
-        };
+        let unit_avg = unit.time_sum.checked_div(unit.total).unwrap_or(0);
         if unit_avg != 0 {
             time_sum = time_sum.wrapping_add(unit_avg);
             time_units = time_units.wrapping_add(1);
@@ -371,9 +367,7 @@ fn collect_stats(units: &[Unit], current_id: u32, limit: u32, ignored: &[String]
         collect_map(&mut upstreams, &unit.upstreams, &[]);
         collect_map(&mut upstream_time, &unit.upstream_time, &[]);
     }
-    if time_units != 0 {
-        out.avg_processing_time = (time_sum / time_units) as f64 * 1e-6;
-    }
+    out.avg_processing_time = time_sum.checked_div(time_units).unwrap_or(0) as f64 * 1e-6;
     out.top_queried_domains = top(&domains, 100);
     out.top_blocked_domains = top(&blocked, 100);
     out.top_clients = top(&clients, 100);
