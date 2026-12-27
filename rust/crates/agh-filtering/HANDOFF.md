@@ -12,9 +12,11 @@ not been compiled or rerun because the shared Cargo slot is occupied.
 Current WIP in `src/dnsfilter.rs` and `src/lists.rs` stages `set_url` state
 until the download finishes, holds `refresh_lock` across that operation, and
 uses engine generations to reject stale builds at publication. Error rollback
-keeps Go's visible old fields and its checksum-reset behavior. `GO-TEST-MAP.md`
-records that Go has no cancellation, overlapping refresh, or stale-build test;
-the exact Go HTML `bad_rules` case still lacks a Rust set-URL/API rollback test.
+keeps Go's visible old fields and its checksum-reset behavior. New tests
+`set_url_serializes_with_refresh` and
+`lists::tests::older_engine_snapshot_cannot_restore_disabled_rules` are
+unverified. The exact Go HTML `bad_rules` case still lacks a Rust set-URL/API
+rollback test.
 
 ## Next commands (after Cargo slot release)
 
@@ -22,6 +24,8 @@ Run from `rust/`, with the worktree-unique temporary paths below:
 
 ```sh
 rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering cancelled_set_url_keeps_previous_list -- --exact
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering --test updates set_url_serializes_with_refresh -- --exact
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering lists::tests::older_engine_snapshot_cannot_restore_disabled_rules -- --exact
 rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering safesearch::tests::yandex_result_is_cached -- --exact
 rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-prep-runtime-tmp GOCACHE=/tmp/agh-filtering-prep-runtime-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-filtering
 ```
@@ -48,10 +52,11 @@ review; no post-fix fuzz has run yet.
   a regression test for executor responsiveness.
 - Engine publication ordering has an unverified implementation: generation
   tickets are assigned with the list snapshot, and publication rejects stale
-  tickets. Add and run a deterministic stale-build regression.
+  tickets. Run `lists::tests::older_engine_snapshot_cannot_restore_disabled_rules`
+  against the pre-fix source (expected RED) and fixed source (expected PASS).
 - `set_url` now has an unverified staged-state implementation and holds the
   refresh lock while updating the candidate and publishing it. Rerun the
-  cancellation test, then add/run a set-URL versus refresh overlap regression.
+  cancellation test and `set_url_serializes_with_refresh`.
 - `refresh_lists` still builds engines synchronously on the Tokio task. Add an
   executor-responsiveness regression before moving file reads and engine build
   to `spawn_blocking`.

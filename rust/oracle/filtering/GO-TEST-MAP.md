@@ -46,6 +46,8 @@ Concurrency coverage: Go's `TestDNSFilter_handleFilteringSetURL` and the three
 rule-list refresh tests are sequential. There is no Go test for cancellation,
 overlapping set-URL/refresh file replacement, or an older engine build finishing
 after a newer one. Rust `cancelled_set_url_keeps_previous_list` covers dropped
-future behavior; a direct Rust overlap test and a deterministic stale-build
-publication test are still outstanding. The Rust cancellation behavior has no
-direct Go future-cancellation twin because Go performs the update synchronously.
+future behavior, `set_url_serializes_with_refresh` covers the refresh-lock race,
+and `lists::tests::older_engine_snapshot_cannot_restore_disabled_rules` checks
+out-of-order engine publication. These new regressions are pending Cargo
+verification. The cancellation behavior has no direct Go future-cancellation
+twin because Go performs the update synchronously.

@@ -920,4 +920,31 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn older_engine_snapshot_cannot_restore_disabled_rules() {
+        let dir =
+            std::env::temp_dir().join(format!("agh-filtering-stale-engine-{}", std::process::id()));
+        let filter = DnsFilter::new(Config::new(&dir, Arc::new(NoClient))).unwrap();
+        let setts = crate::dnsfilter::Settings {
+            filtering_enabled: true,
+            protection_enabled: true,
+            ..crate::dnsfilter::Settings::default()
+        };
+
+        filter.set_user_rules(vec!["||old.example^".to_owned()]);
+        let older = filter.sources();
+        filter.set_user_rules(Vec::new());
+        let disabled = filter.sources();
+
+        filter.init_filtering(disabled).unwrap();
+        filter.init_filtering(older).unwrap();
+        assert!(
+            !filter
+                .check_host_rules("old.example", 1, &setts)
+                .is_filtered
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
