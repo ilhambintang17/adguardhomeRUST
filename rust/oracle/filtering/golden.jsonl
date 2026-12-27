@@ -1,0 +1,13 @@
+{"matched":true,"reason":"FilteredBlackList","result":{"IsFiltered":true,"Reason":3,"Rules":[{"FilterListID":101,"Text":"||rule-blocked.example^"}]}}
+{"matched":true,"reason":"FilteredBlackList","result":{"IsFiltered":true,"Reason":3,"Rules":[{"FilterListID":102,"IP":"0.0.0.0","Text":"0.0.0.0 hosts-blocked.example"}]}}
+{"matched":true,"reason":"NotFilteredWhiteList","result":{"Reason":1,"Rules":[{"FilterListID":104,"Text":"@@||allow.example^"}]}}
+{"matched":true,"reason":"FilteredParental","result":{"IsFiltered":true,"Reason":5,"Rules":[{"FilterListID":-3,"Text":"parental CATEGORY_BLACKLISTED"}]}}
+{"matched":true,"reason":"FilteredSafeBrowsing","result":{"IsFiltered":true,"Reason":4,"Rules":[{"FilterListID":-4,"Text":"adguard-malware-shavar"}]}}
+{"matched":true,"reason":"FilteredSafeSearch","result":{"CanonName":"forcesafesearch.google.com","IsFiltered":true,"Reason":7}}
+{"matched":true,"reason":"Rewrite","result":{"IPList":["192.0.2.55"],"Reason":9}}
+{"matched":true,"reason":"RewriteRule","result":{"DNSRewriteResult":{"Response":{"1":["192.0.2.77"]}},"Reason":11,"Rules":[{"Text":"||rewrite-rule.test^$dnsrewrite=NOERROR;A;192.0.2.77"}]}}
+{"matched":true,"reason":"FilteredBlockedService","result":{"IsFiltered":true,"Reason":8,"Rules":[{"FilterListID":-2,"Text":"||youtube.com^"}],"ServiceName":"youtube"}}
+{"matched":true,"reason":"FilteredBlackList","result":{"IsFiltered":true,"Reason":3,"Rules":[{"FilterListID":105,"IP":"0.0.0.1","Text":"0.0.0.1 host2"},{"FilterListID":105,"IP":"0.0.0.2","Text":"0.0.0.2 host2"}]}}
+{"matched":true,"reason":"RewriteEtcHosts","result":{"DNSRewriteResult":{"Response":{"1":["192.0.2.33"]}},"Reason":10,"Rules":[{"FilterListID":-1,"Text":"192.0.2.33 etc-host.example"}]}}
+{"matched":true,"reason":"Rewrite","result":{"IPList":["192.0.2.66"],"Reason":9}}
+{"matched":false,"reason":"NotFilteredNotFound","result":{}}

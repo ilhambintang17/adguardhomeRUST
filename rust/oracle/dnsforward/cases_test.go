@@ -1,0 +1,181 @@
+package dnsforwardoracle_test
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/AdguardTeam/AdGuardHome/rust/oracle/runtime/golden"
+	"github.com/miekg/dns"
+)
+
+type forwardStep struct {
+	BlockedClient bool     `json:"blocked_client"`
+	BlockedRule   string   `json:"blocked_rule"`
+	Dropped       bool     `json:"dropped"`
+	Error         string   `json:"error"`
+	RCode         *int     `json:"rcode"`
+	Answers       []string `json:"answers"`
+	Reason        string   `json:"reason"`
+	Trace         []string `json:"trace"`
+}
+
+type forwardOut struct {
+	Steps    []forwardStep `json:"steps"`
+	QueryLog string        `json:"querylog_json"`
+}
+
+// stage is the messages of one ServeDNS stage that ran to its end.
+func stage(name string, inner ...string) (msgs []string) {
+	msgs = append([]string{"started processing " + name}, inner...)
+
+	return append(msgs, "finished processing "+name)
+}
+
+// The stages before the upstream one, with the messages logged inside the
+// filtering stage.
+func beforeUpstream(filtering ...string) (msgs []string) {
+	return slices.Concat(
+		stage("initial"),
+		stage("ddr"),
+		stage("dhcp hosts"),
+		stage("dhcp addrs"),
+		stage("filtering before request", filtering...),
+	)
+}
+
+// The stages after the upstream one.  The ipset stage has no name in its
+// messages.
+func afterUpstream(response ...string) (msgs []string) {
+	return slices.Concat(
+		stage("filtering after response", response...),
+		[]string{"started processing", "finished processing"},
+		stage("querylog and stats", "client ip for stats and querylog"),
+	)
+}
+
+// logged returns the names in the query log, in order.
+func logged(t *testing.T, raw string) (names []string) {
+	t.Helper()
+
+	for line := range strings.Lines(raw) {
+		var e struct{ QH string }
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("decoding query log line: %v", err)
+		}
+		names = append(names, e.QH)
+	}
+
+	return names
+}
+
+// outcome is what the client of a step sees.
+func outcome(s forwardStep) (res string) {
+	switch {
+	case s.Dropped:
+		return "drop"
+	case s.RCode == nil:
+		return "none"
+	}
+
+	res = dns.RcodeToString[*s.RCode]
+	for _, a := range s.Answers {
+		f := strings.Fields(a)
+		res += " " + f[len(f)-1]
+	}
+
+	return res
+}
+
+func TestDNSForwardRuntimeCases(t *testing.T) {
+	var rows []forwardOut
+	for _, row := range golden.Run(t) {
+		var o forwardOut
+		if err := json.Unmarshal(row.OK, &o); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, o)
+	}
+
+	wantOutcomes := [][]string{{
+		"NOERROR 192.0.2.1", "NOERROR 0.0.0.0", "NOERROR 0.0.0.0", "NOERROR 10.0.0.50",
+		"NOERROR laptop.lan.", "NOERROR 64:ff9b::c000:209", "NOERROR dohpath=\"/dns-query{?dns}\"",
+		"NOTIMP", "drop", "REFUSED",
+	}, {
+		"NOERROR", "NXDOMAIN", "NXDOMAIN", "NOERROR 192.0.2.1", "NOERROR dohpath=\"/dns-query{?dns}\"",
+	}, {
+		"NOERROR 192.0.2.201", "NOERROR 192.0.2.7", "NOERROR 192.0.2.201", "NOERROR 192.0.2.201",
+		"REFUSED", "REFUSED", "drop", "REFUSED", "drop", "drop",
+	}, {
+		"NOERROR 192.0.2.1", "NOERROR 0.0.0.0", "NOERROR", "NXDOMAIN", "SERVFAIL",
+	}}
+	wantLogged := [][]string{
+		{"ok.test", "blocked.test", "alias.bad.test", "laptop.lan", "50.0.0.10.in-addr.arpa", "v4only.test"},
+		{"ok.test"},
+		{"child.test", "child.test", "child.test", "child.test"},
+		{"ok.test", "blocked.test"},
+	}
+	if len(rows) != len(wantOutcomes) {
+		t.Fatalf("got %d DNS-forward cases, want %d", len(rows), len(wantOutcomes))
+	}
+	for i, row := range rows {
+		var got []string
+		for j, s := range row.Steps {
+			got = append(got, outcome(s))
+			// Only the stage-trace case has an upstream failure.
+			if (s.Error != "") != (i == 3 && j == 4) {
+				t.Fatalf("case %d step %d error = %q", i, j, s.Error)
+			}
+		}
+		if !slices.Equal(got, wantOutcomes[i]) {
+			t.Fatalf("case %d outcomes = %q, want %q", i, got, wantOutcomes[i])
+		}
+		if names := logged(t, row.QueryLog); !slices.Equal(names, wantLogged[i]) {
+			t.Fatalf("case %d query log = %q, want %q", i, names, wantLogged[i])
+		}
+	}
+
+	for _, c := range []struct {
+		row, step int
+		rule      string
+	}{{0, 8, "192.0.2.200"}, {0, 9, "192.0.2.200"}, {2, 4, "bad-kid"}, {2, 5, "bad-kid"}, {2, 8, "192.0.2.200"}} {
+		if s := rows[c.row].Steps[c.step]; !s.BlockedClient || s.BlockedRule != c.rule {
+			t.Fatalf("case %d step %d blocked client = %t %q", c.row, c.step, s.BlockedClient, s.BlockedRule)
+		}
+	}
+
+	full := slices.Concat(beforeUpstream(), stage("upstream"), afterUpstream("checked"))
+	filtered := slices.Concat(beforeUpstream("host is filtered"), stage("upstream"), afterUpstream())
+	ddr := slices.Concat(stage("initial"), stage("ddr"))
+	// An early finish returns from inside the stage, after its deferred
+	// "finished" message.
+	traces := []struct {
+		name      string
+		row, step int
+		want      []string
+	}{
+		{"full path", 3, 0, full},
+		{"filtered request", 3, 1, filtered},
+		{"healthcheck", 3, 2, stage("initial")},
+		{"unknown dhcp host", 3, 3, slices.Concat(
+			stage("initial"),
+			stage("ddr"),
+			stage("dhcp hosts", "no dhcp record"),
+			stage("dhcp addrs"),
+			stage("filtering before request"),
+			stage("upstream", "dhcp client hostname was not filtered"),
+		)},
+		{"upstream error", 3, 4, slices.Concat(beforeUpstream(), stage("upstream"))},
+		{"aaaa disabled", 1, 0, stage("initial")},
+		{"mozilla canary", 1, 1, stage("initial")},
+		{"nonlocal dhcp host", 1, 2, slices.Concat(ddr, stage("dhcp hosts", "requests for dhcp host"))},
+		{"ddr", 1, 4, ddr},
+		{"blocked response", 0, 2, slices.Concat(beforeUpstream(), stage("upstream"), afterUpstream("checked", "matched by response"))},
+	}
+	for _, c := range traces {
+		if got := rows[c.row].Steps[c.step].Trace; !slices.Equal(got, c.want) {
+			t.Errorf("%s trace:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}
