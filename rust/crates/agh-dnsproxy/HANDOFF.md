@@ -23,7 +23,12 @@ Open work for this scope:
 - Investigate `plain_proxy_go`: handoff records one intermittent mismatch at
   the exact differential assertion, followed by three passes. It did not save
   the failed seed or full output. The test compares complete Go/Rust JSON for
-  each fixed and seeded script. No cause is established yet.
+  each fixed and seeded script. No cause is established yet. Two timing leads
+  need checking against a captured diff: Go's oracle client deadline is 250 ms
+  while the Rust helper had 350 ms (now aligned to 250 ms in the unverified
+  working diff), and Go `proxy/cache.go` has a TODO noting direct `time.Now`
+  can make cache tests flaky; a cached-answer TTL can differ across a Unix
+  second boundary because Rust and Go scripts run sequentially.
 - Rerun the current oracle suite and then run 600 seconds of differential fuzz
   after the last source change. Previous fuzz numbers are historical and do
   not satisfy this rerun.

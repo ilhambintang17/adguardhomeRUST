@@ -219,7 +219,9 @@ fn stub_reply(req: &Msg, udp: bool, behavior: StubBehavior) -> Msg {
 
 async fn exchange(server: SocketAddr, packet: &[u8], udp: bool) -> String {
     let mut receive = vec![0; 65_535];
-    let result = timeout(Duration::from_millis(350), async {
+    // Keep the client deadline aligned with rust/oracle/dnsproxy/main.go,
+    // which sets the same 250 ms deadline on both UDP and TCP connections.
+    let result = timeout(Duration::from_millis(250), async {
         if udp {
             let conn = UdpSocket::bind(LOOPBACK).await.unwrap();
             conn.connect(server).await.unwrap();
