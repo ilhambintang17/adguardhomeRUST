@@ -2,7 +2,10 @@
 
 mod config;
 mod database;
+mod host;
 mod hostname;
+mod http;
+mod server;
 mod v4;
 mod v6;
 
@@ -14,6 +17,9 @@ use agh_json::Time;
 
 pub use config::{V4ServerConf, validate_legacy_v4};
 pub use database::LeaseDb;
+pub use host::{Host, Iface, RaParams, Running, StaticIpError};
+pub use http::HttpResponse;
+pub use server::{Dhcp, DhcpSettings, V4Settings, V6Settings};
 pub use v4::{ConflictProbe, Destination, LegacyV4Config, LegacyV4Server};
 pub use v6::{LegacyV6Config, LegacyV6Server};
 

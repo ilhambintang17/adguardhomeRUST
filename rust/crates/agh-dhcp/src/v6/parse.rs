@@ -44,15 +44,10 @@ pub(crate) fn message(data: &[u8]) -> Result<Message<'_>> {
 
     let mut current = data;
     let mut innermost_relay = None;
-    loop {
-        match current.first() {
-            Some(&(RELAY_FORWARD | RELAY_REPLY)) => {
-                let options = split(current.get(34..).unwrap_or_default())?;
-                innermost_relay = Some(current);
-                current = find(&options, RELAY_MESSAGE).ok_or_else(|| fail("no relay message"))?;
-            }
-            _ => break,
-        }
+    while let Some(&(RELAY_FORWARD | RELAY_REPLY)) = current.first() {
+        let options = split(current.get(34..).unwrap_or_default())?;
+        innermost_relay = Some(current);
+        current = find(&options, RELAY_MESSAGE).ok_or_else(|| fail("no relay message"))?;
     }
     let [kind, a, b, c, rest @ ..] = current else {
         return Err(fail("truncated message header"));
