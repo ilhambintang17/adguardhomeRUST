@@ -1,7 +1,6 @@
 # Serah terima
 
-Diperbarui setelah checkpoint root `dd9f4b08` dan permintaan handoff pengguna. Semua subagent dan job tugas sudah berhenti; worktree utama bersih sebelum pembaruan dokumen ini. Baseline `cargo test --workspace` lulus 236 tes/1 ignored tanpa skip memakai adapter native `unshare -Urnm`; pemanggilan langsung gagal hanya pada setup `rootlesskit` host (`uid_map: Operation not permitted`). `features.py` tetap 0/447. Cabang DHCP oracle terbaru `7c90edba`; prep-runtime terbaru `3e1f09c3`.
-Prompt penerus terbaru: [PROMPT-LANJUT-NEXT.md](PROMPT-LANJUT-NEXT.md). `PROMPT-LANJUT.md` adalah snapshot lama yang tidak lagi jadi sumber posisi. Pengguna meminta maksimal **3 subagent aktif** di luar koordinator. Jangan membuat worktree baru atau mengulang Fase 0. Jaga beban build/fuzz di RAM host 12 GB; benchmark hanya saat tidak ada tugas build/fuzz lain. Aturan proyek lengkap ada di `../../PROMPT.md` dan bukti ada di [REPORT.md](REPORT.md).
+Diperbarui 2026-12-27 saat pengguna minta berhenti. Sumber posisi terbaru: [PROMPT-LANJUT-NEXT.md](PROMPT-LANJUT-NEXT.md). M1 LULUS; scope 0, 1, 1b, 2, 3, 3b, 11, DNSCrypt dan oracle harness/config/runtime/DHCP sudah di `rust-rewrite` (gate 249 lulus, 1 ignored). Scope 4 belum di-merge: `agh-config` di `.worktrees/s2-urlfilter` (`dd58564c`, belum dilaporkan/direview), `agh-net`+`agh-user` di `.worktrees/s5-dnscrypt` (`f41706c1`, direview, temuan belum diperbaiki). Tabel di bawah adalah riwayat sebelum sesi ini.
 
 ## Posisi
 
