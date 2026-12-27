@@ -118,6 +118,46 @@ fn passwords() {
     );
 }
 
+#[test]
+fn bcrypt_nul_minor_and_ignored_tail_match_go() {
+    let mut go = Oracle::start("users-bcrypt-edge");
+    let generated = go.call(r#"{"op":"bcrypt_hash","body":""}"#).unwrap();
+    let original = text(&generated).as_bytes().to_vec();
+    assert_eq!(original.len(), 60);
+
+    let mut nul_minor = original.clone();
+    nul_minor[2] = 0;
+    let mut no_minor_with_tail = original;
+    no_minor_with_tail.remove(2);
+    no_minor_with_tail.push(b'x');
+
+    for hash in [nul_minor, no_minor_with_tail] {
+        let want = go
+            .call(&format!(
+                r#"{{"op":"bcrypt","body":{},"db_file":{}}}"#,
+                b64(&hash),
+                b64(b"")
+            ))
+            .unwrap();
+        let got = DefaultPassword::new(hash.clone()).authenticate(b"");
+        assert_eq!(want, agh_json::Value::Bool(got), "hash={hash:?}");
+    }
+}
+
+#[test]
+fn session_debug_redacts_token() {
+    let token = [0xa5; 16];
+    let session = agh_user::Session {
+        expire: UNIX_EPOCH,
+        user_login: Login::from("alice"),
+        token,
+        user_id: UserId::default(),
+    };
+    let debug = format!("{session:?}");
+
+    assert!(!debug.contains(&format!("{token:?}")));
+}
+
 /// `TestDefaultSessionStorage`.
 #[test]
 fn session_storage() {

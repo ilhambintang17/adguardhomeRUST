@@ -90,10 +90,9 @@ fn parse(hash: &[u8]) -> Option<Parsed<'_>> {
         return None;
     }
     // Go writes no minor version if it is absent, or if it is a zero byte.
-    let (skip, has_minor) = match hash[2] {
-        b'$' => (3, false),
-        0 => (4, false),
-        _ => (4, true),
+    let skip = match hash[2] {
+        b'$' => 3,
+        _ => 4,
     };
     let rest = &hash[skip..];
     // `strconv.Atoi` allows a sign.
@@ -103,9 +102,8 @@ fn parse(hash: &[u8]) -> Option<Parsed<'_>> {
     }
     let rest = &rest[3..];
     let salt = decode_salt(&rest[..22])?;
-    let prefix = if has_minor { 7 } else { 6 };
     let digest = &rest[22..];
-    let digest = &digest[..digest.len().min(60 - prefix - 22)];
+    let digest = &digest[..digest.len().min(31)];
 
     Some(Parsed {
         cost: u32::try_from(cost).ok()?,

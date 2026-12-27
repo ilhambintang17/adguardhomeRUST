@@ -1,6 +1,7 @@
 //! The sessions of web users, kept in `sessions.db` as the original does.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -33,12 +34,23 @@ pub fn new_session_token() -> SessionToken {
 }
 
 /// A session of a web user.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Session {
     pub expire: SystemTime,
     pub user_login: Login,
     pub token: SessionToken,
     pub user_id: UserId,
+}
+
+impl fmt::Debug for Session {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Session")
+            .field("expire", &self.expire)
+            .field("user_login", &self.user_login)
+            .field("token", &"[REDACTED]")
+            .field("user_id", &self.user_id)
+            .finish()
+    }
 }
 
 /// The current time.
