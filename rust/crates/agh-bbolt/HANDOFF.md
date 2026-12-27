@@ -29,8 +29,13 @@ Format berkas `go.etcd.io/bbolt` v1.5.1 dan nilai gob `unitDB` dari `stats.db`. 
 - `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture` lolos pada kode akhir (`dad33293` / `2734430f`): `567 files, 1203595 script lines, seed 2026122601, 0 differences` (`602.19s`).
 - `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-bbolt --test gob decode_same_as_go -- --exact --nocapture` lolos pada worktree `cd2cfe78`: 600.30s, 14.016.855 random streams, seed `2026122601`, 0 beda.
 - Setelah P2 review, `bin/ageddata -out rust/target/bbolt-p2-fixture` dan dari `rust/`: `AGH_STATS_DB=target/bbolt-p2-fixture/stats.db TMPDIR=target/bbolt-p2-tmp RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo test -p agh-bbolt --test gob real_stats_db -- --ignored --nocapture` lulus (1 passed, 0.27s). Output membuktikan direct-open fixture asli (`5 units`) dan empat repage (`4096`, `8192`, `16384`, `65536`; masing-masing 5 units). `go test -count=1 ./rust/oracle/bbolt` lulus (`[no test files]`; oracle dipanggil oleh tes Rust). Fixture dan TMPDIR sementara sudah dibersihkan.
-- `cargo test -p agh-bbolt --all-targets` lolos: 9 unit, 11 DB, 4 gob lulus; `real_stats_db` di-ignore pada run umum dan lulus pada perintah di atas.
-- `cargo fmt --check`, `gofmt -d rust/oracle/bbolt/main.go rust/oracle/bbolt/db.go`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace --target aarch64-unknown-linux-gnu`, dan `cargo test --workspace` lolos pada perubahan saat ini di worktree `s-bbolt`.
+- Go `go test ./rust/oracle/bbolt` lulus sebelum tes ukuran halaman baru (`[no test files]`; baseline oracle berhasil dibangun).
+- Tes `reads_go_database_with_128_kib_pages` awalnya RED: oracle Go berhasil membuat dan membaca DB Go dengan page size 131072, sedangkan Rust mengembalikan `invalid database`. Setelah batas ukuran dihapus, tes lulus.
+- `reads_go_database_with_minimum_meta_page_size` memakai page size 80 (header 16 byte + payload meta 64 byte) dan membandingkan dump Rust/Go. Tes lulus. Tes `reads_and_writes_go_database_with_17_mib_pages` memakai fixture Go 17825792-byte pages, memastikan Rust membaca nilai Go, menulis nilai baru, lalu Go dan Rust menghasilkan dump sama.
+- Setelah perubahan ukuran halaman: `cargo test --manifest-path rust/Cargo.toml -p agh-bbolt --all-targets -- --nocapture` lulus (9 unit, 14 DB, 4 gob; 1 gob fixture ignored). Fuzz default dalam `scripts_same_as_go` dan `decode_same_as_go` mencatat 0 beda selama run pendek ini.
+- Setelah perubahan ukuran halaman: `cargo fmt --manifest-path rust/Cargo.toml --all -- --check`, `cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings`, dan `cargo check --manifest-path rust/Cargo.toml --workspace --target aarch64-unknown-linux-gnu` lulus.
+- Setelah perubahan parser ukuran halaman: `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture` lulus pada 602.46 detik: `510 files, 1075917 script lines, seed 2026122601, 0 differences`.
+- Hasil `cargo test --workspace` dan fuzz gob 600 detik yang dicatat di atas berasal dari checkpoint sebelumnya; workspace test setelah perubahan ukuran halaman masih tertunda.
 - Audit upstream: `go test ./internal/common ./internal/freelist` dari modul cache `go.etcd.io/bbolt@v1.5.1` — 68 passed di 2 package.
 - Tes `internal/stats/unit_internal_test.go` menguji logika `stats` (scope 9) dan `sessionstorage_test.go` logika `aghuser` (scope 4), jadi belum di-port di sini.
 
@@ -39,7 +44,7 @@ Format berkas `go.etcd.io/bbolt` v1.5.1 dan nilai gob `unitDB` dari `stats.db`. 
 - Angka ditulis dan dibaca little-endian. Target hanya x86_64 dan aarch64; di mesin big-endian berkas Go tidak akan terbaca.
 
 - Mati listrik sungguhan (urutan `fsync` diuji hanya lewat proses yang dibunuh dan meta page yang dirusak).
-- Ukuran halaman selain empat ukuran yang diuji, aarch64 hanya `cargo check`.
+- Ukuran halaman lain selain 80 byte, 4 KiB, 8 KiB, 16 KiB, 64 KiB, 128 KiB, dan 17 MiB belum diuji; aarch64 hanya `cargo check`.
 - Nilai gob yang dilewati dibatasi 500 tingkat (Go lebih dalam).
 - Bucket bersarang bisa dibaca dan dihapus, tidak bisa diubah.
 
