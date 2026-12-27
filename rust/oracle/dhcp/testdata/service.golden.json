@@ -1,0 +1,702 @@
+{
+ "v4_bad_hardware_address": {
+  "replies": [
+   null
+  ],
+  "leases": null,
+  "file": "",
+  "errors": [
+   null
+  ]
+ },
+ "v4_decline_releases_hostname": {
+  "replies": [
+   null
+  ],
+  "leases": null,
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2025-01-02T01:01:01Z\",\n      \"ip\": \"192.0.2.120\",\n      \"hostname\": \"\",\n      \"mac\": \"00:00:00:00:00:00\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ],
+  "lookups": [
+   {
+    "host": "",
+    "ip": "",
+    "mac": ""
+   }
+  ]
+ },
+ "v4_decline_then_hostname_reused": {
+  "replies": [
+   null,
+   null
+  ],
+  "leases": [
+   "192.0.2.121 \"dyn4\" 02:00:00:00:00:09 static=true expiry=0001-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2025-01-02T01:01:01Z\",\n      \"ip\": \"192.0.2.120\",\n      \"hostname\": \"\",\n      \"mac\": \"00:00:00:00:00:00\",\n      \"static\": false\n    },\n    {\n      \"expires\": \"\",\n      \"ip\": \"192.0.2.121\",\n      \"hostname\": \"dyn4\",\n      \"mac\": \"02:00:00:00:00:09\",\n      \"static\": true\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null,
+   null
+  ],
+  "actions": [
+   {
+    "ok": true
+   }
+  ],
+  "lookups": [
+   {
+    "host": "dyn4",
+    "ip": "192.0.2.121",
+    "mac": "02:00:00:00:00:09"
+   }
+  ]
+ },
+ "v4_discover_after_reset": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e192.0.2.120:68 op=Reply xid=0x1020304 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:02",
+     "54:c0000202",
+     "51:00015180",
+     "12:7374617469632d636c69656e74"
+    ]
+   },
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e192.0.2.100:68 op=Reply xid=0x1020304 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:02",
+     "54:c0000202",
+     "51:00015180",
+     "12:3139322d302d322d313030"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "{\n  \"leases\": [],\n  \"version\": 1\n}\n",
+  "errors": [
+   null,
+   null
+  ],
+  "actions": [
+   {
+    "ok": true
+   }
+  ]
+ },
+ "v4_discover_exhausted": {
+  "replies": [
+   null
+  ],
+  "leases": [
+   "192.0.2.120 \"a\" 02:00:00:00:00:09 static=true expiry=0001-01-01T00:00:00Z",
+   "192.0.2.121 \"b\" 02:00:00:00:00:08 static=true expiry=0001-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"\",\n      \"ip\": \"192.0.2.120\",\n      \"hostname\": \"a\",\n      \"mac\": \"02:00:00:00:00:09\",\n      \"static\": true\n    },\n    {\n      \"expires\": \"\",\n      \"ip\": \"192.0.2.121\",\n      \"hostname\": \"b\",\n      \"mac\": \"02:00:00:00:00:08\",\n      \"static\": true\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   [
+    "allocating a lease err=no addresses available to lease"
+   ]
+  ]
+ },
+ "v4_discover_moved_lease": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e192.0.2.120:68 op=Reply xid=0x1020304 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:02",
+     "54:c0000202",
+     "51:00015180",
+     "12:7374617469632d636c69656e74"
+    ]
+   },
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e192.0.2.130:68 op=Reply xid=0x1020304 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.130 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:02",
+     "54:c0000202",
+     "51:00015180",
+     "12:7374617469632d636c69656e74"
+    ]
+   }
+  ],
+  "leases": [
+   "192.0.2.130 \"static-client\" 00:00:5e:00:53:01 static=true expiry=0001-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"\",\n      \"ip\": \"192.0.2.130\",\n      \"hostname\": \"static-client\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": true\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null,
+   null
+  ],
+  "actions": [
+   {
+    "ok": true
+   }
+  ]
+ },
+ "v4_expired_reclaimed": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e192.0.2.120:68 op=Reply xid=0x1020304 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:02",
+     "54:c0000202",
+     "51:00015180",
+     "12:65787069726564"
+    ]
+   }
+  ],
+  "leases": [
+   "192.0.2.121 \"active\" 02:00:00:00:00:08 static=false expiry=2030-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2030-01-01T00:00:00Z\",\n      \"ip\": \"192.0.2.121\",\n      \"hostname\": \"active\",\n      \"mac\": \"02:00:00:00:00:08\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v4_init_reboot_ciaddr": {
+  "replies": [
+   null
+  ],
+  "leases": [
+   "192.0.2.120 \"dyn4\" 00:00:5e:00:53:01 static=false expiry=2030-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2030-01-01T00:00:00Z\",\n      \"ip\": \"192.0.2.120\",\n      \"hostname\": \"dyn4\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v4_init_reboot_dynamic": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e255.255.255.255:68 op=Reply xid=0x10203040 flags=0x8000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:05",
+     "54:c0000202",
+     "51:096744b3",
+     "12:64796e34"
+    ]
+   }
+  ],
+  "leases": [
+   "192.0.2.120 \"dyn4\" 00:00:5e:00:53:01 static=false expiry=2030-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2030-01-01T00:00:00Z\",\n      \"ip\": \"192.0.2.120\",\n      \"hostname\": \"dyn4\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v4_init_reboot_expired": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e255.255.255.255:68 op=Reply xid=0x10203040 flags=0x8000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:05",
+     "54:c0000202",
+     "51:00000000",
+     "12:6f6c6434"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2024-12-31T23:59:59Z\",\n      \"ip\": \"192.0.2.120\",\n      \"hostname\": \"old4\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v4_init_reboot_mismatch": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e255.255.255.255:68 op=Reply xid=0x10203040 flags=0x8000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:06",
+     "54:c0000202"
+    ]
+   }
+  ],
+  "leases": [
+   "192.0.2.120 \"dyn4\" 00:00:5e:00:53:01 static=false expiry=2030-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2030-01-01T00:00:00Z\",\n      \"ip\": \"192.0.2.120\",\n      \"hostname\": \"dyn4\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v4_init_reboot_mismatch_no_broadcast": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e0.0.0.0:68 op=Reply xid=0x10203040 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:06",
+     "54:c0000202"
+    ]
+   }
+  ],
+  "leases": [
+   "192.0.2.120 \"dyn4\" 00:00:5e:00:53:01 static=false expiry=2030-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2030-01-01T00:00:00Z\",\n      \"ip\": \"192.0.2.120\",\n      \"hostname\": \"dyn4\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v4_init_reboot_no_lease": {
+  "replies": [
+   null
+  ],
+  "leases": null,
+  "file": "",
+  "errors": [
+   null
+  ]
+ },
+ "v4_init_reboot_static": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e255.255.255.255:68 op=Reply xid=0x10203040 flags=0x8000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:05",
+     "54:c0000202",
+     "51:00015180",
+     "12:7374617469632d636c69656e74"
+    ]
+   }
+  ],
+  "leases": [
+   "192.0.2.120 \"static-client\" 00:00:5e:00:53:01 static=true expiry=0001-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"\",\n      \"ip\": \"192.0.2.120\",\n      \"hostname\": \"static-client\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": true\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v4_init_reboot_wrong_subnet": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e255.255.255.255:68 op=Reply xid=0x10203040 flags=0x8000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:06",
+     "54:c0000202"
+    ]
+   }
+  ],
+  "leases": [
+   "192.0.2.120 \"dyn4\" 00:00:5e:00:53:01 static=false expiry=2030-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2030-01-01T00:00:00Z\",\n      \"ip\": \"192.0.2.120\",\n      \"hostname\": \"dyn4\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v4_parameter_request_list": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e192.0.2.100:68 op=Reply xid=0x1020304 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:02",
+     "54:c0000202",
+     "61:0100005e005301",
+     "51:00015180",
+     "12:3139322d302d322d313030",
+     "1:ffffff00",
+     "3:c0000201",
+     "28:ffffffff"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "",
+  "errors": [
+   null
+  ]
+ },
+ "v4_parameter_request_list_custom_and_deleted": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 192.0.2.2:67\u003e192.0.2.100:68 op=Reply xid=0x1020304 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 giaddr=0.0.0.0 chaddr=00:00:5e:00:53:01",
+    "options": [
+     "53:02",
+     "54:c0000202",
+     "61:0100005e005301",
+     "51:00015180",
+     "12:3139322d302d322d313030",
+     "1:ffffff00",
+     "28:ffffffff",
+     "15:6578616d706c652e74657374"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "",
+  "errors": [
+   null
+  ]
+ },
+ "v6_confirm_with_lease": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301"
+    ]
+   }
+  ],
+  "leases": [
+   "2001:db8::100 \"dyn6\" 00:00:5e:00:53:01 static=false expiry=2030-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2030-01-01T00:00:00Z\",\n      \"ip\": \"2001:db8::100\",\n      \"hostname\": \"dyn6\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v6_confirm_without_leases": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "",
+  "errors": [
+   null
+  ]
+ },
+ "v6_decline_with_lease": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000000000000000",
+     "13:0000",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2025-01-02T01:01:01Z\",\n      \"ip\": \"2001:db8::100\",\n      \"hostname\": \"\",\n      \"mac\": \"00:00:00:00:00:00\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v6_decline_without_leases": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000000000000000000d00020003",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "",
+  "errors": [
+   null
+  ]
+ },
+ "v6_expired_reclaimed": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Advertise xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000a8c000010e000005001820010db80000000000000000000001000001518000015180",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": [
+   "2001:db8::101 \"active\" 02:00:00:00:00:08 static=false expiry=2030-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2030-01-01T00:00:00Z\",\n      \"ip\": \"2001:db8::101\",\n      \"hostname\": \"active\",\n      \"mac\": \"02:00:00:00:00:08\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v6_info_with_lease": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301"
+    ]
+   }
+  ],
+  "leases": [
+   "2001:db8::100 \"dyn6\" 00:00:5e:00:53:01 static=false expiry=2030-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2030-01-01T00:00:00Z\",\n      \"ip\": \"2001:db8::100\",\n      \"hostname\": \"dyn6\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v6_info_without_leases": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "",
+  "errors": [
+   null
+  ]
+ },
+ "v6_rapid_commit_then_request": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=010203",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000a8c000010e000005001820010db80000000000000000000001000001518000015180",
+     "7:00",
+     "82:00000e10",
+     "14:"
+    ]
+   },
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000a8c000010e000005001820010db80000000000000000000001000001518000015180",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": [
+   "2001:db8::100 \"2001-0db8-0000-0000-0000-0000-0000-0100\" 00:00:5e:00:53:01 static=false expiry=2025-01-02T01:01:01Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2025-01-02T01:01:01Z\",\n      \"ip\": \"2001:db8::100\",\n      \"hostname\": \"2001-0db8-0000-0000-0000-0000-0000-0100\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null,
+   null
+  ]
+ },
+ "v6_rebind_with_lease": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000a8c000010e000005001820010db80000000000000000000001000001518000015180",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": [
+   "2001:db8::100 \"dyn6\" 00:00:5e:00:53:01 static=false expiry=2025-01-02T01:01:01Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2025-01-02T01:01:01Z\",\n      \"ip\": \"2001:db8::100\",\n      \"hostname\": \"dyn6\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v6_rebind_without_leases": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000000000000000000d00020003",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "",
+  "errors": [
+   null
+  ]
+ },
+ "v6_release_with_lease": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000000000000000",
+     "13:0000",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "{\n  \"leases\": [],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v6_release_without_leases": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000000000000000000d00020003",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "",
+  "errors": [
+   null
+  ]
+ },
+ "v6_renew_with_lease": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000a8c000010e000005001820010db80000000000000000000001000001518000015180",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": [
+   "2001:db8::100 \"dyn6\" 00:00:5e:00:53:01 static=false expiry=2025-01-02T01:01:01Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2025-01-02T01:01:01Z\",\n      \"ip\": \"2001:db8::100\",\n      \"hostname\": \"dyn6\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v6_renew_without_leases": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000000000000000000d00020003",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": null,
+  "file": "",
+  "errors": [
+   null
+  ]
+ },
+ "v6_request_with_lease": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000a8c000010e000005001820010db80000000000000000000001000001518000015180",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": [
+   "2001:db8::100 \"dyn6\" 00:00:5e:00:53:01 static=false expiry=2025-01-02T01:01:01Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2025-01-02T01:01:01Z\",\n      \"ip\": \"2001:db8::100\",\n      \"hostname\": \"dyn6\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v6_request_without_leases": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Reply xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000a8c000010e000005001820010db80000000000000000000001000001518000015180",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": [
+   "2001:db8::100 \"2001-0db8-0000-0000-0000-0000-0000-0100\" 00:00:5e:00:53:01 static=false expiry=2025-01-02T01:01:01Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"2025-01-02T01:01:01Z\",\n      \"ip\": \"2001:db8::100\",\n      \"hostname\": \"2001-0db8-0000-0000-0000-0000-0000-0100\",\n      \"mac\": \"00:00:5e:00:53:01\",\n      \"static\": false\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v6_solicit_exhausted_two_addresses": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Advertise xid=102030",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000000000000000000d00020002",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": [
+   "2001:db8::fe \"a\" 02:00:00:00:00:09 static=true expiry=0001-01-01T00:00:00Z",
+   "2001:db8::ff \"b\" 02:00:00:00:00:08 static=true expiry=0001-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"\",\n      \"ip\": \"2001:db8::fe\",\n      \"hostname\": \"a\",\n      \"mac\": \"02:00:00:00:00:09\",\n      \"static\": true\n    },\n    {\n      \"expires\": \"\",\n      \"ip\": \"2001:db8::ff\",\n      \"hostname\": \"b\",\n      \"mac\": \"02:00:00:00:00:08\",\n      \"static\": true\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ },
+ "v6_solicit_exhausted_two_addresses_rapid_commit": {
+  "replies": [
+   {
+    "header": "00:00:5e:00:53:ff\u003e00:00:5e:00:53:01 [2001:db8::1]:547\u003e[::]:546 Advertise xid=010203",
+    "options": [
+     "2:0003000100005e0053ff",
+     "1:0003000100005e005301",
+     "3:000000010000000000000000000d00020002",
+     "7:00",
+     "82:00000e10"
+    ]
+   }
+  ],
+  "leases": [
+   "2001:db8::fe \"a\" 02:00:00:00:00:09 static=true expiry=0001-01-01T00:00:00Z",
+   "2001:db8::ff \"b\" 02:00:00:00:00:08 static=true expiry=0001-01-01T00:00:00Z"
+  ],
+  "file": "{\n  \"leases\": [\n    {\n      \"expires\": \"\",\n      \"ip\": \"2001:db8::fe\",\n      \"hostname\": \"a\",\n      \"mac\": \"02:00:00:00:00:09\",\n      \"static\": true\n    },\n    {\n      \"expires\": \"\",\n      \"ip\": \"2001:db8::ff\",\n      \"hostname\": \"b\",\n      \"mac\": \"02:00:00:00:00:08\",\n      \"static\": true\n    }\n  ],\n  \"version\": 1\n}\n",
+  "errors": [
+   null
+  ]
+ }
+}

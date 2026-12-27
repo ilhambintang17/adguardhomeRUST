@@ -1,0 +1,2389 @@
+{
+ "v4_db_invalid_rows": [
+  {
+   "leases": [
+    {
+     "IP": "192.0.2.102",
+     "Expiry": "2030-01-01T00:00:00Z",
+     "Hostname": "same",
+     "HWAddr": "AgAAAAAD",
+     "IsStatic": false
+    }
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"ip\":\"192.0.2.100\",\"hostname\":\"badmac\",\"mac\":\"x\",\"static\":true,\"expires\":\"\"},{\"ip\":\"192.0.2.101\",\"hostname\":\"badtime\",\"mac\":\"02:00:00:00:00:01\",\"static\":false,\"expires\":\"x\"},{\"ip\":\"192.0.2.250\",\"hostname\":\"outside\",\"mac\":\"02:00:00:00:00:02\",\"static\":false,\"expires\":\"2030-01-01T00:00:00Z\"},{\"ip\":\"192.0.2.102\",\"hostname\":\"same\",\"mac\":\"02:00:00:00:00:03\",\"static\":false,\"expires\":\"2030-01-01T00:00:00Z\"},{\"ip\":\"192.0.2.103\",\"hostname\":\"same\",\"mac\":\"02:00:00:00:00:04\",\"static\":false,\"expires\":\"2030-01-01T00:00:00Z\"},{\"ip\":\"192.0.2.104\",\"hostname\":\"old\",\"mac\":\"02:00:00:00:00:05\",\"static\":false,\"expires\":\"1999-12-31T00:00:00Z\"}]}"
+  },
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "notify": [
+    1
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"\",\"ip\":\"192.0.2.20\",\"hostname\":\"new\",\"mac\":\"02:00:00:00:00:06\",\"static\":true},{\"expires\":\"1999-12-31T00:00:00Z\",\"ip\":\"192.0.2.104\",\"hostname\":\"old\",\"mac\":\"02:00:00:00:00:05\",\"static\":false},{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.102\",\"hostname\":\"same\",\"mac\":\"02:00:00:00:00:03\",\"static\":false}]}"
+  }
+ ],
+ "v4_decline": [
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:09",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:09 192.0.2.2:67\u003e0.0.0.0:68 ttl=64",
+     "header": "BootReply xid=0x00000009 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:09 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000009 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:09 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000009 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:09 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.101:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "lookup": {
+    "host": "",
+    "ip": "192.0.2.101",
+    "mac": ""
+   },
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "leases": [
+    {
+     "IP": "192.0.2.10",
+     "Expiry": "0001-01-01T00:00:00Z",
+     "Hostname": "stat",
+     "HWAddr": "AgAAAAAC",
+     "IsStatic": true
+    },
+    {
+     "IP": "192.0.2.101",
+     "Expiry": "2000-01-02T00:00:00Z",
+     "Hostname": "dyn",
+     "HWAddr": "AgAAAAAB",
+     "IsStatic": false
+    },
+    {
+     "IP": "192.0.2.101",
+     "Expiry": "2000-01-02T00:00:00Z",
+     "Hostname": "dyn",
+     "HWAddr": "AgAAAAAB",
+     "IsStatic": false
+    }
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:09",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:09 192.0.2.2:67\u003e192.0.2.101:68 ttl=64",
+     "header": "BootReply xid=0x00000009 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:09 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000009 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:09 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000009 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:09 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  }
+ ],
+ "v4_exhaustion_and_reclaim": [
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:02",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:02 192.0.2.2:67\u003e192.0.2.101:68 ttl=64",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.101\",\"hostname\":\"192-0-2-101\",\"mac\":\"02:00:00:00:00:02\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:02",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:02 192.0.2.2:67\u003e192.0.2.101:68 ttl=64",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.101\",\"hostname\":\"192-0-2-101\",\"mac\":\"02:00:00:00:00:02\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.101\",\"hostname\":\"192-0-2-101\",\"mac\":\"02:00:00:00:00:02\",\"static\":false}]}"
+  },
+  {
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.101\",\"hostname\":\"192-0-2-101\",\"mac\":\"02:00:00:00:00:02\",\"static\":false}]}"
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:03\",\"static\":false},{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.101\",\"hostname\":\"192-0-2-101\",\"mac\":\"02:00:00:00:00:02\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:03",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:03 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-03T00:00:01Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:03\",\"static\":false},{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.101\",\"hostname\":\"192-0-2-101\",\"mac\":\"02:00:00:00:00:02\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:03",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:03 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  }
+ ],
+ "v4_explicit_options": [
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "6:c0000235c0000236",
+      "15:6578616d706c652e74657374",
+      "19:01",
+      "23:2a",
+      "26:0578",
+      "28:c00002ff",
+      "35:0000003c",
+      "43:0102",
+      "51:00015180",
+      "53:02",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "6:c0000235c0000236",
+      "15:6578616d706c652e74657374",
+      "19:01",
+      "23:2a",
+      "26:0578",
+      "28:c00002ff",
+      "35:0000003c",
+      "43:0102",
+      "51:00015180",
+      "53:02",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "6:c0000235c0000236",
+      "15:6578616d706c652e74657374",
+      "19:01",
+      "23:2a",
+      "26:0578",
+      "28:c00002ff",
+      "35:0000003c",
+      "43:0102",
+      "51:00015180",
+      "53:02",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"my-host-1\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "6:c0000235c0000236",
+      "12:6d792d686f73742d31",
+      "15:6578616d706c652e74657374",
+      "19:01",
+      "23:2a",
+      "26:0578",
+      "28:c00002ff",
+      "35:0000003c",
+      "43:0102",
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "6:c0000235c0000236",
+      "12:6d792d686f73742d31",
+      "15:6578616d706c652e74657374",
+      "19:01",
+      "23:2a",
+      "26:0578",
+      "28:c00002ff",
+      "35:0000003c",
+      "43:0102",
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "6:c0000235c0000236",
+      "12:6d792d686f73742d31",
+      "15:6578616d706c652e74657374",
+      "19:01",
+      "23:2a",
+      "26:0578",
+      "28:c00002ff",
+      "35:0000003c",
+      "43:0102",
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"my-host-1\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:02",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:02 192.0.2.2:67\u003e192.0.2.101:68 ttl=64",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "6:c0000235c0000236",
+      "15:6578616d706c652e74657374",
+      "19:01",
+      "23:2a",
+      "26:0578",
+      "28:c00002ff",
+      "35:0000003c",
+      "43:0102",
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "6:c0000235c0000236",
+      "15:6578616d706c652e74657374",
+      "19:01",
+      "23:2a",
+      "26:0578",
+      "28:c00002ff",
+      "35:0000003c",
+      "43:0102",
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "6:c0000235c0000236",
+      "15:6578616d706c652e74657374",
+      "19:01",
+      "23:2a",
+      "26:0578",
+      "28:c00002ff",
+      "35:0000003c",
+      "43:0102",
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  }
+ ],
+ "v4_hostname_conflict": [
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:03",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:03 192.0.2.2:67\u003e192.0.2.101:68 ttl=64",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.101\",\"hostname\":\"192-0-2-101\",\"mac\":\"02:00:00:00:00:03\",\"static\":false},{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:03",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:03 192.0.2.2:67\u003e192.0.2.101:68 ttl=64",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "12:3139322d302d322d313031",
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "12:3139322d302d322d313031",
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000003 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.101 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:03 sname=\"\" file=\"\"",
+     "options": [
+      "12:3139322d302d322d313031",
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.101\",\"hostname\":\"192-0-2-101\",\"mac\":\"02:00:00:00:00:03\",\"static\":false},{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "192.0.2.120:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "12:64796e",
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.101\",\"hostname\":\"192-0-2-101\",\"mac\":\"02:00:00:00:00:03\",\"static\":false},{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"renamed\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "192.0.2.120:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "12:72656e616d6564",
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  }
+ ],
+ "v4_http_static_lifecycle": [
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "notify": [
+    1
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:02",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:02 192.0.2.2:67\u003e192.0.2.10:68 ttl=64",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.10 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.10 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.10 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:02",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:02 192.0.2.2:67\u003e192.0.2.10:68 ttl=64",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.10 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "81:03ffff73746174"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.10 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "81:03ffff73746174"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.10 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "81:03ffff73746174"
+     ]
+    }
+   ]
+  },
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "notify": [
+    2
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.11\",\"hostname\":\"moved\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.11\",\"hostname\":\"moved\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:02",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:02 192.0.2.2:67\u003e192.0.2.11:68 ttl=64",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.11 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.11 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.11 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.11\",\"hostname\":\"moved\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "leases": [
+    {
+     "IP": "192.0.2.11",
+     "Expiry": "0001-01-01T00:00:00Z",
+     "Hostname": "moved",
+     "HWAddr": "AgAAAAAC",
+     "IsStatic": true
+    },
+    {
+     "IP": "192.0.2.100",
+     "Expiry": "2000-01-02T00:00:00Z",
+     "Hostname": "192-0-2-100",
+     "HWAddr": "AgAAAAAB",
+     "IsStatic": false
+    }
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.11\",\"hostname\":\"moved\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "notify": [
+    2
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}"
+  },
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "notify": [
+    1
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.12\",\"hostname\":\"other\",\"mac\":\"02:00:00:00:00:03\",\"static\":true}]}"
+  },
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "file": "{\"version\":1,\"leases\":[]}"
+  },
+  {
+   "file": "{\"version\":1,\"leases\":[]}"
+  },
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "notify": [
+    1
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"\",\"ip\":\"192.0.2.12\",\"hostname\":\"other\",\"mac\":\"02:00:00:00:00:03\",\"static\":true}]}"
+  },
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "file": null
+  },
+  {
+   "outcome": "no_listener",
+   "file": null
+  },
+  {
+   "file": null
+  },
+  {
+   "file": null
+  }
+ ],
+ "v4_ignored_packets": [
+  {
+   "outcome": "silent",
+   "file": null
+  },
+  {
+   "outcome": "silent",
+   "file": null
+  },
+  {
+   "outcome": "silent",
+   "errors": [
+    "[error] dhcpv4: invalid ClientHWAddr: bad mac address \"02\": bad mac address length 1, allowed: [6 8 20]"
+   ],
+   "file": null
+  },
+  {
+   "outcome": "parse_error",
+   "errors": [
+    "buffer too short at position 3: have 0 bytes, want 1 bytes"
+   ],
+   "file": null
+  }
+ ],
+ "v4_init_reboot": [
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.120:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "12:3139322d302d322d313230",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "12:3139322d302d322d313230",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "12:3139322d302d322d313230",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:02",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:02 192.0.2.2:67\u003e192.0.2.10:68 ttl=64",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.10 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "81:03ffff73746174"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.10 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "81:03ffff73746174"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.10 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "81:03ffff73746174"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "silent",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "outcome": "silent",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  }
+ ],
+ "v4_new_client_broadcast": [
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x8000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x8000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"192-0-2-100\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x8000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x8000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  }
+ ],
+ "v4_new_client_unicast": [
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:02",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:02",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:02",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    }
+   ]
+  },
+  {
+   "lookup": {
+    "host": "",
+    "ip": "",
+    "mac": ""
+   },
+   "file": "{\"version\":1,\"leases\":[]}"
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"my-host-1\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "12:6d792d686f73742d31",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "12:6d792d686f73742d31",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "12:6d792d686f73742d31",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "61:01020000000001"
+     ]
+    }
+   ]
+  },
+  {
+   "lookup": {
+    "host": "my-host-1",
+    "ip": "192.0.2.100",
+    "mac": "02:00:00:00:00:01"
+   },
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.100\",\"hostname\":\"my-host-1\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}"
+  }
+ ],
+ "v4_release": [
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "192.0.2.120:68",
+     "header": "BootReply xid=0x00000009 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:09 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "192.0.2.121:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "errors": [
+    "[error] dhcpv4: handling release: removing dynamic lease for 02:00:00:00:00:02: static lease already exists"
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2030-01-01T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"dyn\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "192.0.2.120:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "leases": [
+    {
+     "IP": "192.0.2.10",
+     "Expiry": "0001-01-01T00:00:00Z",
+     "Hostname": "stat",
+     "HWAddr": "AgAAAAAC",
+     "IsStatic": true
+    }
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  }
+ ],
+ "v4_renew_rebind_relay": [
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "192.0.2.120:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "12:3139322d302d322d313230",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "192.0.2.10:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.10 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202",
+      "81:03ffff73746174"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "silent",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "outcome": "silent",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "192.0.2.254:67",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.120 siaddr=0.0.0.0 giaddr=192.0.2.254 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "1:ffffff00",
+      "3:c0000201",
+      "6:c0000202",
+      "12:3139322d302d322d313230",
+      "19:00",
+      "28:ffffffff",
+      "51:00015180",
+      "53:05",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"192.0.2.120\",\"hostname\":\"192-0-2-120\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"192.0.2.10\",\"hostname\":\"stat\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "192.0.2.254:67",
+     "header": "BootReply xid=0x00000001 flags=0x8000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=192.0.2.254 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    }
+   ]
+  }
+ ],
+ "v4_selecting_rejections": [
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000009 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:09 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000009 flags=0x0000 ciaddr=0.0.0.0 yiaddr=0.0.0.0 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:09 sname=\"\" file=\"\"",
+     "options": [
+      "53:06",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "silent",
+   "file": "{\"version\":1,\"leases\":[]}"
+  },
+  {
+   "outcome": "silent",
+   "file": "{\"version\":1,\"leases\":[]}"
+  }
+ ],
+ "v4_unrequested_offer_not_persisted": [
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:01",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:01 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000001 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:01 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  },
+  {
+   "file": "{\"version\":1,\"leases\":[]}"
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[]}",
+   "writes": [
+    {
+     "conn": "raw",
+     "dest": "02:00:00:00:00:02",
+     "ether": "00:00:5e:00:53:ff\u003e02:00:00:00:00:02 192.0.2.2:67\u003e192.0.2.100:68 ttl=64",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "255.255.255.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    },
+    {
+     "conn": "udp",
+     "dest": "192.0.2.255:68",
+     "header": "BootReply xid=0x00000002 flags=0x0000 ciaddr=0.0.0.0 yiaddr=192.0.2.100 siaddr=0.0.0.0 giaddr=0.0.0.0 chaddr=02:00:00:00:00:02 sname=\"\" file=\"\"",
+     "options": [
+      "51:00015180",
+      "53:02",
+      "54:c0000202"
+     ]
+    }
+   ]
+  }
+ ],
+ "v6_bound_transitions": [
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false,\"expires\":\"2030-01-01T00:00:00Z\"},{\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true,\"expires\":\"\"}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "ADVERTISE xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff",
+      "3:414447480000a8c00000e1000005001820010db80000000000000000000001000001518000015180",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false,\"expires\":\"2030-01-01T00:00:00Z\"},{\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true,\"expires\":\"\"}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff",
+      "3:000000011c374a80259f0dde0005001820010db8000000000000000000000100386e9500386e9500",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff",
+      "3:000000010000a8c00000e1000005001820010db80000000000000000000001000001518000015180",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000002",
+     "options": [
+      "1:00030001020000000002",
+      "2:000100010000000000005e0053ff",
+      "3:000000020000a8c00000e1000005001820010db80000000000000000000000050001518000015180",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:01:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff",
+      "3:000000010000a8c00000e1000005001820010db80000000000000000000001000001518000015180",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:01:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:01:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:01:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:01:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "silent",
+   "errors": [
+    "[error] dhcpv6: message type 9 not supported"
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:01:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  },
+  {
+   "leases": [
+    {
+     "IP": "2001:db8::5",
+     "Expiry": "0001-01-01T00:00:00Z",
+     "Hostname": "stat6",
+     "HWAddr": "AgAAAAAC",
+     "IsStatic": true
+    },
+    {
+     "IP": "2001:db8::100",
+     "Expiry": "2000-01-02T00:01:00Z",
+     "Hostname": "dyn6",
+     "HWAddr": "AgAAAAAB",
+     "IsStatic": false
+    }
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:01:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"dyn6\",\"mac\":\"02:00:00:00:00:01\",\"static\":false},{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"stat6\",\"mac\":\"02:00:00:00:00:02\",\"static\":true}]}"
+  }
+ ],
+ "v6_exhaustion_and_reclaim": [
+  {
+   "outcome": "reply",
+   "file": null,
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "ADVERTISE xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff",
+      "3:414447480000a8c00000e1000005001820010db80000000000000000000000ff0001518000015180",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::ff\",\"hostname\":\"\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff",
+      "3:000000010000a8c00000e1000005001820010db80000000000000000000000ff0001518000015180",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::ff\",\"hostname\":\"\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "ADVERTISE xid=0x000002",
+     "options": [
+      "1:00030001020000000002",
+      "2:000100010000000000005e0053ff"
+     ]
+    }
+   ]
+  },
+  {
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::ff\",\"hostname\":\"\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}"
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::ff\",\"hostname\":\"\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "ADVERTISE xid=0x000002",
+     "options": [
+      "1:00030001020000000002",
+      "2:000100010000000000005e0053ff",
+      "3:414447480000a8c00000e1000005001820010db80000000000000000000000ff0001518000015180",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "leases": [
+    {
+     "IP": "2001:db8::ff",
+     "Expiry": "2000-01-02T00:00:00Z",
+     "Hostname": "",
+     "HWAddr": "AgAAAAAC",
+     "IsStatic": false
+    }
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::ff\",\"hostname\":\"\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}"
+  }
+ ],
+ "v6_http_static_lifecycle": [
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "notify": [
+    1
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"six\",\"mac\":\"02:00:00:00:00:01\",\"static\":true}]}"
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"\",\"ip\":\"2001:db8::5\",\"hostname\":\"six\",\"mac\":\"02:00:00:00:00:01\",\"static\":true}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "ADVERTISE xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff",
+      "3:414447480000a8c00000e1000005001820010db80000000000000000000000050001518000015180",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "notify": [
+    2
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"\",\"ip\":\"2001:db8::6\",\"hostname\":\"six\",\"mac\":\"02:00:00:00:00:01\",\"static\":true}]}"
+  },
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "notify": [
+    2
+   ],
+   "file": "{\"version\":1,\"leases\":[]}"
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "ADVERTISE xid=0x000002",
+     "options": [
+      "1:00030001020000000002",
+      "2:000100010000000000005e0053ff",
+      "3:414447480000a8c00000e1000005001820010db80000000000000000000001000001518000015180",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "http": {
+    "status": 200,
+    "body": ""
+   },
+   "file": "{\"version\":1,\"leases\":[]}"
+  },
+  {
+   "file": "{\"version\":1,\"leases\":[]}"
+  }
+ ],
+ "v6_rejections": [
+  {
+   "outcome": "silent",
+   "file": null
+  },
+  {
+   "outcome": "silent",
+   "file": null
+  },
+  {
+   "outcome": "silent",
+   "file": null
+  },
+  {
+   "outcome": "silent",
+   "errors": [
+    "[error] dhcpv6: message type 7 not supported"
+   ],
+   "file": null
+  },
+  {
+   "outcome": "parse_error",
+   "errors": [
+    "failed to parse DHCPv6 header: buffer too short at position 1: have 0 bytes, want 3 bytes"
+   ],
+   "file": null
+  }
+ ],
+ "v6_solicit_request": [
+  {
+   "outcome": "reply",
+   "file": null,
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "ADVERTISE xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff",
+      "3:000000010000a8c00000e1000005001820010db80000000000000000000001000001518000015180",
+      "23:20010db8000000000000000000000001",
+      "39:00016800",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "notify": [
+    0
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff",
+      "3:000000010000a8c00000e1000005001820010db80000000000000000000001000001518000015180",
+      "23:20010db8000000000000000000000001",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}",
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000002",
+     "options": [
+      "1:00030001020000000002",
+      "14:",
+      "2:000100010000000000005e0053ff",
+      "3:414447480000a8c00000e1000005001820010db80000000000000000000001010001518000015180",
+      "13:000073756363657373"
+     ]
+    }
+   ]
+  },
+  {
+   "lookup": {
+    "host": "",
+    "ip": "",
+    "mac": "02:00:00:00:00:01"
+   },
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}"
+  },
+  {
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}"
+  },
+  {
+   "leases": [
+    {
+     "IP": "2001:db8::100",
+     "Expiry": "2000-01-02T00:00:00Z",
+     "Hostname": "",
+     "HWAddr": "AgAAAAAB",
+     "IsStatic": false
+    }
+   ],
+   "file": "{\"version\":1,\"leases\":[{\"expires\":\"2000-01-02T00:00:00Z\",\"ip\":\"2001:db8::100\",\"hostname\":\"\",\"mac\":\"02:00:00:00:00:01\",\"static\":false}]}"
+  }
+ ],
+ "v6_without_leases": [
+  {
+   "outcome": "reply",
+   "file": null,
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": null,
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": null,
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": null,
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": null,
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "reply",
+   "file": null,
+   "writes": [
+    {
+     "conn": "udp",
+     "dest": "[fe80::1]:546",
+     "header": "REPLY xid=0x000001",
+     "options": [
+      "1:00030001020000000001",
+      "2:000100010000000000005e0053ff"
+     ]
+    }
+   ]
+  },
+  {
+   "outcome": "silent",
+   "errors": [
+    "[error] dhcpv6: message type 9 not supported"
+   ],
+   "file": null
+  }
+ ]
+}

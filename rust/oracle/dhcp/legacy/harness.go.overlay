@@ -1,0 +1,381 @@
+//go:build linux
+
+// This file is not compiled from its own directory.  The DHCP oracle maps it
+// into internal/dhcpd with "go test -overlay", so that the shipped legacy
+// server can be driven through its unexported packet handlers.  It opens no
+// sockets: both underlying connections of dhcpConn are recorders.
+package dhcpd
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/AdguardTeam/AdGuardHome/internal/agh"
+	"github.com/AdguardTeam/AdGuardHome/internal/dhcpsvc"
+	"github.com/AdguardTeam/golibs/osutil/executil"
+	"github.com/insomniacslk/dhcp/dhcpv4"
+	"github.com/insomniacslk/dhcp/dhcpv6"
+	"github.com/insomniacslk/dhcp/iana"
+)
+
+type oracleConfig struct {
+	GatewayIP     netip.Addr `json:"gateway_ip"`
+	SubnetMask    netip.Addr `json:"subnet_mask"`
+	RangeStart    netip.Addr `json:"range_start"`
+	RangeEnd      netip.Addr `json:"range_end"`
+	RangeStart6   netip.Addr `json:"range_start_v6"`
+	LeaseDuration uint32     `json:"lease_duration"`
+	Options       []string   `json:"options"`
+}
+
+type oracleStep struct {
+	Op      string     `json:"op"`
+	Packet  []byte     `json:"packet"`
+	Peer    string     `json:"peer"`
+	Seconds int        `json:"seconds"`
+	Method  string     `json:"method"`
+	Path    string     `json:"path"`
+	Body    string     `json:"body"`
+	IP      netip.Addr `json:"ip"`
+	Host    string     `json:"host"`
+}
+
+type oracleRequest struct {
+	Config oracleConfig `json:"config"`
+	File   []byte       `json:"file"`
+	Steps  []oracleStep `json:"steps"`
+}
+
+type oracleWrite struct {
+	// Conn is "udp" or "raw".  Raw payloads are whole Ethernet frames.
+	Conn    string `json:"conn"`
+	Dest    string `json:"dest"`
+	Payload []byte `json:"payload"`
+}
+
+type oracleHTTP struct {
+	Status int    `json:"status"`
+	Body   string `json:"body"`
+}
+
+type oracleLookup struct {
+	Host string `json:"host"`
+	IP   string `json:"ip"`
+	MAC  string `json:"mac"`
+}
+
+type oracleStepResult struct {
+	// Outcome of a packet step: "reply", "silent", "panic", "parse_error" or
+	// "no_listener".
+	Outcome string           `json:"outcome,omitempty"`
+	Writes  []oracleWrite    `json:"writes,omitempty"`
+	Errors  []string         `json:"errors,omitempty"`
+	HTTP    *oracleHTTP      `json:"http,omitempty"`
+	Lookup  *oracleLookup    `json:"lookup,omitempty"`
+	Leases  []*dhcpsvc.Lease `json:"leases,omitempty"`
+	Notify  []int            `json:"notify,omitempty"`
+	// File is leases.json as written by the server, null if absent.
+	File *string `json:"file"`
+}
+
+type oracleAnswer struct {
+	OK  []*oracleStepResult `json:"ok,omitempty"`
+	Err string              `json:"err,omitempty"`
+}
+
+// oracleConn records writes instead of sending them.
+type oracleConn struct {
+	net.PacketConn
+	writes *[]oracleWrite
+	name   string
+}
+
+func (c oracleConn) WriteTo(p []byte, addr net.Addr) (n int, err error) {
+	*c.writes = append(*c.writes, oracleWrite{Conn: c.name, Dest: addr.String(), Payload: bytes.Clone(p)})
+
+	return len(p), nil
+}
+
+// oracleLog collects the error messages of both loggers.
+type oracleLog struct {
+	slog.Handler
+	lines *[]string
+}
+
+func (h oracleLog) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelError }
+
+func (h oracleLog) Handle(_ context.Context, r slog.Record) error {
+	msg := r.Message
+	r.Attrs(func(a slog.Attr) bool {
+		msg += " " + a.String()
+
+		return true
+	})
+	*h.lines = append(*h.lines, msg)
+
+	return nil
+}
+
+func (h oracleLog) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h oracleLog) Write(p []byte) (n int, err error) {
+	if line := strings.TrimSpace(string(p)); strings.Contains(line, "[error]") {
+		*h.lines = append(*h.lines, line)
+	}
+
+	return len(p), nil
+}
+
+type oracleRegistrar struct{ mux *http.ServeMux }
+
+func (r oracleRegistrar) Register(method, path string, h http.HandlerFunc) {
+	r.mux.HandleFunc(method+" "+path, h)
+}
+
+type oracleServer struct {
+	srv    *server
+	mux    *http.ServeMux
+	conn   *dhcpConn
+	writes []oracleWrite
+	errs   []string
+	notify []int
+	dir    string
+	conf   oracleConfig
+}
+
+// open mirrors the application: Create, then the parts of Start that do not
+// need a network interface.
+func (o *oracleServer) open(ctx context.Context) (err error) {
+	o.mux = http.NewServeMux()
+	logger := slog.New(oracleLog{lines: &o.errs})
+	c := o.conf
+	o.srv, err = Create(ctx, &ServerConfig{
+		Logger:             logger,
+		CommandConstructor: executil.EmptyCommandConstructor{},
+		ConfModifier:       agh.EmptyConfigModifier{},
+		HTTPReg:            oracleRegistrar{mux: o.mux},
+		Enabled:            true,
+		InterfaceName:      "oracle0",
+		LocalDomainName:    "lan",
+		DataDir:            o.dir,
+		Conf4: V4ServerConf{
+			GatewayIP:     c.GatewayIP,
+			SubnetMask:    c.SubnetMask,
+			RangeStart:    c.RangeStart,
+			RangeEnd:      c.RangeEnd,
+			LeaseDuration: c.LeaseDuration,
+			Options:       c.Options,
+			// A non-zero timeout sends real ICMP echo requests.
+			ICMPTimeout: 0,
+		},
+		Conf6: V6ServerConf{RangeStart: c.RangeStart6, LeaseDuration: c.LeaseDuration},
+	})
+	if err != nil {
+		return err
+	}
+
+	o.srv.onLeaseChanged = append(o.srv.onLeaseChanged, func(f int) { o.notify = append(o.notify, f) })
+
+	mac := net.HardwareAddr{0x00, 0x00, 0x5e, 0x00, 0x53, 0xff}
+	if s4, ok := o.srv.srv4.(*v4Server); ok && s4.enabled() {
+		ip := net.IP{192, 0, 2, 2}
+		s4.configureDNSIPAddrs([]net.IP{ip})
+		o.conn = &dhcpConn{
+			udpConn: oracleConn{writes: &o.writes, name: "udp"},
+			rawConn: oracleConn{writes: &o.writes, name: "raw"},
+			bcastIP: s4.conf.broadcastIP.AsSlice(),
+			srcMAC:  mac,
+			srcIP:   ip,
+		}
+	}
+
+	if s6, ok := o.srv.srv6.(*v6Server); ok && s6.conf.Enabled {
+		s6.conf.dnsIPAddrs = []net.IP{net.ParseIP("2001:db8::1")}
+		s6.sid = &dhcpv6.DUIDLLT{HWType: iana.HWTypeEthernet, LinkLayerAddr: mac, Time: dhcpv6.GetTime()}
+	}
+
+	return nil
+}
+
+// packet4 does what server4.Server.Serve does for one datagram.
+func (o *oracleServer) packet4(st oracleStep, res *oracleStepResult) {
+	s4, ok := o.srv.srv4.(*v4Server)
+	if !ok || !s4.enabled() {
+		res.Outcome = "no_listener"
+
+		return
+	}
+
+	m, err := dhcpv4.FromBytes(st.Packet)
+	if err != nil {
+		res.Outcome, res.Errors = "parse_error", []string{err.Error()}
+
+		return
+	}
+
+	peer := &net.UDPAddr{IP: net.IPv4zero, Port: dhcpv4.ClientPort}
+	if st.Peer != "" {
+		peer = net.UDPAddrFromAddrPort(netip.MustParseAddrPort(st.Peer))
+	}
+	if peer.IP == nil || peer.IP.To4().Equal(net.IPv4zero) {
+		peer = &net.UDPAddr{IP: net.IPv4bcast, Port: peer.Port}
+	}
+
+	s4.packetHandler(o.conn, peer, m)
+}
+
+func (o *oracleServer) packet6(st oracleStep, res *oracleStepResult) {
+	s6, ok := o.srv.srv6.(*v6Server)
+	if !ok || !s6.conf.Enabled {
+		res.Outcome = "no_listener"
+
+		return
+	}
+
+	m, err := dhcpv6.FromBytes(st.Packet)
+	if err != nil {
+		res.Outcome, res.Errors = "parse_error", []string{err.Error()}
+
+		return
+	}
+
+	peer := &net.UDPAddr{IP: net.ParseIP("fe80::1"), Port: dhcpv6.DefaultClientPort}
+	if st.Peer != "" {
+		peer = net.UDPAddrFromAddrPort(netip.MustParseAddrPort(st.Peer))
+	}
+
+	s6.packetHandler(oracleConn{writes: &o.writes, name: "udp"}, peer, m)
+}
+
+func (o *oracleServer) step(ctx context.Context, st oracleStep) (res *oracleStepResult) {
+	res = &oracleStepResult{}
+	o.writes, o.errs, o.notify = nil, nil, nil
+
+	defer func() {
+		if r := recover(); r != nil {
+			res.Outcome = "panic"
+			o.errs = append(o.errs, fmt.Sprint(r))
+		}
+
+		res.Writes, res.Notify = o.writes, o.notify
+		res.Errors = append(res.Errors, o.errs...)
+		if data, err := os.ReadFile(filepath.Join(o.dir, dataFilename)); err == nil {
+			s := string(data)
+			res.File = &s
+		}
+	}()
+
+	switch st.Op {
+	case "v4", "v6":
+		if st.Op == "v4" {
+			o.packet4(st, res)
+		} else {
+			o.packet6(st, res)
+		}
+		if res.Outcome == "" {
+			res.Outcome = "silent"
+			if len(o.writes) > 0 {
+				res.Outcome = "reply"
+			}
+		}
+	case "advance":
+		// The clock of the synctest bubble is virtual.
+		time.Sleep(time.Duration(st.Seconds) * time.Second)
+	case "http":
+		w := httptest.NewRecorder()
+		o.mux.ServeHTTP(w, httptest.NewRequest(st.Method, st.Path, strings.NewReader(st.Body)))
+		res.HTTP = &oracleHTTP{Status: w.Code, Body: w.Body.String()}
+	case "restart":
+		if err := o.open(ctx); err != nil {
+			o.errs = append(o.errs, err.Error())
+		}
+	case "leases":
+		res.Leases = o.srv.Leases()
+		slices.SortFunc(res.Leases, func(a, b *dhcpsvc.Lease) int { return a.IP.Compare(b.IP) })
+	case "lookup":
+		res.Lookup = &oracleLookup{Host: o.srv.HostByIP(st.IP), MAC: o.srv.MACByIP(st.IP).String()}
+		if ip := o.srv.IPByHost(st.Host); ip.IsValid() {
+			res.Lookup.IP = ip.String()
+		}
+	default:
+		o.errs = append(o.errs, "unknown step "+st.Op)
+	}
+
+	return res
+}
+
+func oracleRun(ctx context.Context, req oracleRequest) (ans oracleAnswer) {
+	dir, err := os.MkdirTemp("", "agh-dhcp-legacy-")
+	if err != nil {
+		return oracleAnswer{Err: err.Error()}
+	}
+	defer func() {
+		if rmErr := os.RemoveAll(dir); rmErr != nil {
+			ans.Err = rmErr.Error()
+		}
+	}()
+
+	if req.File != nil {
+		if err = os.WriteFile(filepath.Join(dir, dataFilename), req.File, 0o600); err != nil {
+			return oracleAnswer{Err: err.Error()}
+		}
+	}
+
+	o := &oracleServer{dir: dir, conf: req.Config}
+	log.SetFlags(0)
+	log.SetOutput(oracleLog{lines: &o.errs})
+
+	if err = o.open(ctx); err != nil {
+		return oracleAnswer{Err: err.Error()}
+	}
+
+	for _, st := range req.Steps {
+		ans.OK = append(ans.OK, o.step(ctx, st))
+	}
+
+	return ans
+}
+
+// TestOracleLegacy serves JSONL requests from stdin when asked to by the DHCP
+// oracle.
+func TestOracleLegacy(t *testing.T) {
+	if os.Getenv("AGH_DHCP_LEGACY_ORACLE") != "1" {
+		t.Skip("not run by the oracle")
+	}
+
+	time.Local = time.UTC
+	lines := bufio.NewScanner(os.Stdin)
+	lines.Buffer(make([]byte, 64<<10), 8<<20)
+	enc := json.NewEncoder(os.Stdout)
+	for lines.Scan() {
+		var req oracleRequest
+		var ans oracleAnswer
+		if err := json.Unmarshal(lines.Bytes(), &req); err != nil {
+			ans.Err = err.Error()
+		} else {
+			synctest.Test(t, func(t *testing.T) { ans = oracleRun(t.Context(), req) })
+		}
+		if err := enc.Encode(ans); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+
+	os.Exit(0)
+}
