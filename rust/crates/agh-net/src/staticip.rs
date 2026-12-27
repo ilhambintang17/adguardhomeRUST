@@ -53,7 +53,7 @@ fn dhcpcd_static(data: &[u8], iface: &str) -> Result<bool, Error> {
     if found {
         for f in lines {
             if f.len() >= 2 && f[0] == "static" && f[1].starts_with("ip_address=") {
-                return if failed { Err(too_long()) } else { Ok(true) };
+                return Ok(true);
             }
             if f.first().is_some_and(|f| f == "interface") {
                 break;

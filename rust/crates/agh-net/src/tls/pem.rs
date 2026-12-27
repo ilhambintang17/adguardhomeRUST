@@ -5,6 +5,8 @@
 pub struct Block {
     pub kind: String,
     pub bytes: Vec<u8>,
+    /// Whether the block has one or more PEM headers.
+    pub has_headers: bool,
 }
 
 fn find(data: &[u8], needle: &[u8]) -> Option<usize> {
@@ -100,7 +102,7 @@ pub fn decode(data: &[u8]) -> Option<(Block, &[u8])> {
             continue;
         };
 
-        let mut headers = false;
+        let mut has_headers = false;
         loop {
             if rest.is_empty() {
                 return None;
@@ -109,12 +111,12 @@ pub fn decode(data: &[u8]) -> Option<(Block, &[u8])> {
             if !line.contains(&b':') {
                 break;
             }
-            headers = true;
+            has_headers = true;
             rest = next;
             end_index -= consumed as isize;
             end_trailer -= consumed as isize;
         }
-        if headers && end_index < 0 {
+        if has_headers && end_index < 0 {
             continue;
         }
 
@@ -147,7 +149,14 @@ pub fn decode(data: &[u8]) -> Option<(Block, &[u8])> {
         let at = usize::try_from(end_index + END.len() as isize - 1).ok()?;
         let (_, after, _) = get_line(rest.get(at..)?);
         let kind = String::from_utf8_lossy(kind).into_owned();
-        return Some((Block { kind, bytes }, after));
+        return Some((
+            Block {
+                kind,
+                bytes,
+                has_headers,
+            },
+            after,
+        ));
     }
 }
 

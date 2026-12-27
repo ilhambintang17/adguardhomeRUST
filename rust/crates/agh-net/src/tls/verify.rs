@@ -4,6 +4,8 @@ use std::collections::HashSet;
 use std::net::IpAddr;
 use std::path::PathBuf;
 
+use sha2::{Digest, Sha256};
+
 use crate::tls::der::Oid;
 use crate::tls::keys::{self, Hash, MlDsaLevel, PublicKey};
 use crate::tls::pem;
@@ -31,7 +33,8 @@ impl CertPool {
     pub fn append_pem(&mut self, data: &[u8]) -> bool {
         let mut added = false;
         for block in pem::blocks(data) {
-            if block.kind == "CERTIFICATE"
+            if !block.has_headers
+                && block.kind == "CERTIFICATE"
                 && let Ok(cert) = x509::parse(&block.bytes)
             {
                 self.add(cert);
@@ -354,10 +357,14 @@ fn is_valid(
         ))
     };
     // A certificate is valid through the whole second of its bounds.
-    if now.unix < c.not_before.unix {
+    if now.unix < c.not_before.unix
+        || (now.unix == c.not_before.unix && now.nanos < c.not_before.nanos)
+    {
         return expired("before", c.not_before);
     }
-    if now.unix > c.not_after.unix {
+    if now.unix > c.not_after.unix
+        || (now.unix == c.not_after.unix && now.nanos > c.not_after.nanos)
+    {
         return expired("after", c.not_after);
     }
     if position == Position::Intermediate && (!c.basic_constraints_valid || !c.is_ca) {
@@ -491,6 +498,57 @@ fn dns_within(name: &str, constraint: &str) -> bool {
     name == constraint || name.ends_with(&format!(".{constraint}"))
 }
 
+fn email_within(email: &x509::Mailbox, constraint: &str) -> bool {
+    if constraint.contains('@') {
+        return x509::parse_mailbox(constraint).is_some_and(|c| {
+            email.local == c.local && email.domain.eq_ignore_ascii_case(&c.domain)
+        });
+    }
+    dns_within(&email.domain, constraint)
+}
+
+fn uri_constraint_host(uri: &x509::UriName) -> Result<String, String> {
+    let host = uri.host.to_ascii_lowercase();
+    if host.is_empty() {
+        return Err(format!(
+            "URI with empty host ({}) cannot be matched against constraints",
+            agh_base::quote::quote(&uri.uri)
+        ));
+    }
+    let host = if !host.ends_with(']') {
+        if let Some((name, port)) = host.rsplit_once(':') {
+            if name.is_empty() || port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(format!(
+                    "cannot parse URI host {}",
+                    agh_base::quote::quote(&uri.host)
+                ));
+            }
+            name.to_owned()
+        } else {
+            host
+        }
+    } else {
+        host
+    };
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(&host);
+    if bare.parse::<IpAddr>().is_ok() || (host.starts_with('[') && host.ends_with(']')) {
+        return Err(format!(
+            "URI with IP ({}) cannot be matched against constraints",
+            agh_base::quote::quote(&uri.uri)
+        ));
+    }
+    if !x509::domain_name_valid(host.as_bytes(), false) {
+        return Err(format!(
+            "x509: internal error: URI SAN {} failed to parse",
+            agh_base::quote::quote(&uri.uri)
+        ));
+    }
+    Ok(host)
+}
+
 /// The DNS and address parts of `checkChainConstraints`.
 fn check_constraints(chain: &[&Certificate]) -> Result<(), String> {
     let fail = |text: String| {
@@ -500,8 +558,14 @@ fn check_constraints(chain: &[&Certificate]) -> Result<(), String> {
     };
     for (i, c) in chain.iter().enumerate() {
         for ca in chain.iter().skip(i + 1) {
+            if !ca.name_constraints_present {
+                continue;
+            }
             for name in &c.dns_names {
                 let quoted = agh_base::quote::quote(name);
+                if !x509::domain_name_valid(name.as_bytes(), false) {
+                    return Err(format!("x509: cannot parse dnsName {quoted}"));
+                }
                 if !ca.permitted.dns.is_empty()
                     && !ca.permitted.dns.iter().any(|p| dns_within(name, p))
                 {
@@ -535,9 +599,144 @@ fn check_constraints(chain: &[&Certificate]) -> Result<(), String> {
                     return fail(format!("IP address {quoted} is excluded by a constraint"));
                 }
             }
+            for name in &c.email_addresses {
+                let quoted = agh_base::quote::quote(name);
+                let email = x509::parse_mailbox(name)
+                    .ok_or_else(|| format!("x509: cannot parse rfc822Name {quoted}"))?;
+                if !ca.permitted.emails.is_empty()
+                    && !ca.permitted.emails.iter().any(|p| email_within(&email, p))
+                {
+                    return fail(format!(
+                        "email address {quoted} is not permitted by any constraint"
+                    ));
+                }
+                if let Some(p) = ca.excluded.emails.iter().find(|p| email_within(&email, p)) {
+                    return fail(format!(
+                        "email address {quoted} is excluded by constraint {}",
+                        agh_base::quote::quote(p)
+                    ));
+                }
+            }
+            for uri in &c.uri_names {
+                let host = uri_constraint_host(uri)?;
+                let quoted = agh_base::quote::quote(&uri.uri);
+                if !ca.permitted.uris.is_empty()
+                    && !ca.permitted.uris.iter().any(|p| dns_within(&host, p))
+                {
+                    return fail(format!("URI {quoted} is not permitted by any constraint"));
+                }
+                if let Some(p) = ca.excluded.uris.iter().find(|p| dns_within(&host, p)) {
+                    return fail(format!(
+                        "URI {quoted} is excluded by constraint {}",
+                        agh_base::quote::quote(p)
+                    ));
+                }
+            }
         }
     }
     Ok(())
+}
+
+fn policies_valid(chain: &[&Certificate]) -> bool {
+    if chain.len() <= 1 {
+        return true;
+    }
+    let n = chain.len() - 1;
+    let any = Oid(vec![2, 5, 29, 32, 0]);
+    let mut explicit = n + 1;
+    let mut inhibit_any = n + 1;
+    let mut policy_mapping = n + 1;
+    let mut expected = Some(vec![any.clone()]);
+
+    for i in (0..n).rev() {
+        let cert = chain[i];
+        let self_signed = cert.raw_issuer == cert.raw_subject;
+        if cert.policies.is_empty() {
+            expected = None;
+        } else if let Some(previous) = expected.take() {
+            let had_any = previous.contains(&any);
+            let has_any = cert.policies.contains(&any);
+            let mut next = Vec::new();
+            for policy in cert.policies.iter().filter(|p| **p != any) {
+                if had_any || previous.contains(policy) {
+                    next.push(policy.clone());
+                }
+            }
+            if has_any && (inhibit_any > 0 || (n - i < n && self_signed)) {
+                next.extend(previous);
+            }
+            expected = Some(next);
+        }
+
+        if explicit == 0 && expected.as_ref().is_none_or(Vec::is_empty) {
+            return false;
+        }
+        if i != 0 {
+            if !self_signed {
+                explicit = explicit.saturating_sub(1);
+                inhibit_any = inhibit_any.saturating_sub(1);
+                policy_mapping = policy_mapping.saturating_sub(1);
+            }
+            if let Some(value) = cert.require_explicit_policy {
+                explicit = explicit.min(value as usize);
+            }
+            if let Some(value) = cert.inhibit_policy_mapping {
+                policy_mapping = policy_mapping.min(value as usize);
+            }
+            if let Some(value) = cert.inhibit_any_policy {
+                inhibit_any = inhibit_any.min(value as usize);
+            }
+
+            if !cert.policy_mappings.is_empty()
+                && let Some(policies) = &mut expected
+            {
+                if policy_mapping > 0 {
+                    for (issuer, subject) in &cert.policy_mappings {
+                        if issuer == &any || subject == &any {
+                            return false;
+                        }
+                        if let Some(policy) = policies.iter_mut().find(|p| *p == issuer) {
+                            *policy = subject.clone();
+                        }
+                    }
+                } else {
+                    policies
+                        .retain(|p| !cert.policy_mappings.iter().any(|(issuer, _)| p == issuer));
+                }
+            }
+        }
+    }
+    explicit = explicit.saturating_sub(1);
+    if chain[0].require_explicit_policy == Some(0) {
+        explicit = 0;
+    }
+    explicit != 0 || expected.as_ref().is_some_and(|p| !p.is_empty())
+}
+
+fn is_distrusted_spki_hash(hash: &[u8; 32]) -> bool {
+    const DISTRUSTED: [&str; 8] = [
+        "ebed6475c2c2d80fcb199f3fe8dd6e6b3ce60b77eb15d4e42c3dec0c6f5b5105",
+        "49dd353dc2b919a3770645117d0e60c16115e7d1bc259eefe734b00ea434fe5f",
+        "e0254c7fcdc265e2f0f8a428dabb75ab4ae039b4872d62f5ee57f0877d5a8a41",
+        "5c0660a2b164910d8ff589c18e14552e9e0ec237dcefe2cb736d41a4811f81a0",
+        "43bffa19d6ef651451f6841e019931e96f6f2eaeff28ab4b6f1ce4576de2717b",
+        "63ecefee431d49523bc1136c4e72d0206a477086caf606cd5cf025686c109cf8",
+        "ec4ffa1ad0ac88081314b7aaffef6a91f97cd57291bb5ba686c5415f5eb4f6b6",
+        "92c063d67e8f14db71d288e11266ffdaf69cbf115f7bab14f3bc2f68d25e0e30",
+    ];
+    let mut text = String::with_capacity(64);
+    for byte in hash {
+        use std::fmt::Write as _;
+        let _ = write!(text, "{byte:02x}");
+    }
+    DISTRUSTED.contains(&text.as_str())
+}
+
+fn contains_distrusted_spki(chain: &[&Certificate]) -> bool {
+    chain.iter().any(|cert| {
+        let digest: [u8; 32] = Sha256::digest(&cert.raw_spki).into();
+        is_distrusted_spki_hash(&digest)
+    })
 }
 
 fn allows_server_auth(chain: &[&Certificate]) -> bool {
@@ -578,20 +777,163 @@ pub fn verify(
         .chains(&[leaf])?
     };
     let mut constraint_error = None;
-    let usable = chains
-        .iter()
-        .filter(|chain| allows_server_auth(chain))
-        .filter(|chain| match check_constraints(chain) {
-            Ok(()) => true,
-            Err(e) => {
-                constraint_error.get_or_insert(e);
-                false
-            }
-        })
-        .count();
+    let mut invalid_policies = 0;
+    let mut incompatible_usage = 0;
+    let mut usable = 0;
+    for chain in &chains {
+        if !policies_valid(chain) {
+            invalid_policies += 1;
+            continue;
+        }
+        if !allows_server_auth(chain) {
+            incompatible_usage += 1;
+            continue;
+        }
+        if let Err(e) = check_constraints(chain) {
+            constraint_error.get_or_insert(e);
+            continue;
+        }
+        if contains_distrusted_spki(chain) {
+            continue;
+        }
+        usable += 1;
+    }
     if usable > 0 {
         return Ok(());
     }
-    Err(constraint_error
-        .unwrap_or_else(|| "x509: certificate specifies an incompatible key usage".into()))
+    if let Some(e) = constraint_error {
+        return Err(e);
+    }
+    if incompatible_usage > 0 && invalid_policies == 0 {
+        return Err("x509: certificate specifies an incompatible key usage".into());
+    }
+    let mut details = Vec::new();
+    if incompatible_usage > 0 {
+        details.push(format!(
+            "{incompatible_usage} candidate chains with incompatible key usage"
+        ));
+    }
+    if invalid_policies > 0 {
+        details.push(format!(
+            "{invalid_policies} candidate chains with invalid policies"
+        ));
+    }
+    let detail = details.join(", ");
+    Err(if detail.is_empty() {
+        "x509: no valid chains built".into()
+    } else {
+        format!("x509: no valid chains built: {detail}")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn certificate_expires_after_the_fractional_end_time() {
+        let bound = Time {
+            unix: 10,
+            offset: 0,
+            nanos: 0,
+        };
+        let cert = Certificate {
+            not_before: Time { unix: 0, ..bound },
+            not_after: bound,
+            ..Certificate::default()
+        };
+        let at_end = Time { unix: 10, ..bound };
+        let half_second_later = Time {
+            nanos: 500_000_000,
+            ..at_end
+        };
+
+        assert!(is_valid(&cert, Position::Leaf, &[], at_end).is_ok());
+        assert!(is_valid(&cert, Position::Leaf, &[], half_second_later).is_err());
+    }
+
+    #[test]
+    fn email_and_uri_constraints_reject_outside_names() {
+        let leaf = Certificate {
+            email_addresses: vec!["user@outside.test".into()],
+            uri_names: vec![x509::UriName {
+                uri: "https://outside.test/dns".into(),
+                host: "outside.test".into(),
+            }],
+            ..Certificate::default()
+        };
+        let ca = Certificate {
+            permitted: Constraints {
+                emails: vec!["inside.test".into()],
+                uris: vec!["inside.test".into()],
+                ..Constraints::default()
+            },
+            name_constraints_present: true,
+            ..Certificate::default()
+        };
+
+        assert!(check_constraints(&[&leaf, &ca]).is_err());
+    }
+
+    #[test]
+    fn email_and_uri_constraints_allow_matching_domains_and_ports() {
+        let leaf = Certificate {
+            email_addresses: vec!["user@api.example.test".into()],
+            uri_names: vec![x509::UriName {
+                uri: "https://api.example.test:8443/dns".into(),
+                host: "api.example.test:8443".into(),
+            }],
+            ..Certificate::default()
+        };
+        let ca = Certificate {
+            permitted: Constraints {
+                emails: vec![".example.test".into()],
+                uris: vec![".example.test".into()],
+                ..Constraints::default()
+            },
+            name_constraints_present: true,
+            ..Certificate::default()
+        };
+
+        assert!(check_constraints(&[&leaf, &ca]).is_ok());
+    }
+
+    #[test]
+    fn explicit_policy_zero_rejects_leaf_without_policy() {
+        let leaf = Certificate::default();
+        let intermediate = Certificate {
+            require_explicit_policy: Some(0),
+            ..Certificate::default()
+        };
+        let root = Certificate::default();
+
+        assert!(!policies_valid(&[&leaf, &intermediate, &root]));
+    }
+
+    #[test]
+    fn explicit_policy_zero_accepts_a_policy_common_to_leaf_and_intermediate() {
+        let policy = Oid(vec![1, 2, 3, 4]);
+        let leaf = Certificate {
+            policies: vec![policy.clone()],
+            ..Certificate::default()
+        };
+        let intermediate = Certificate {
+            policies: vec![policy],
+            require_explicit_policy: Some(0),
+            ..Certificate::default()
+        };
+        let root = Certificate::default();
+
+        assert!(policies_valid(&[&leaf, &intermediate, &root]));
+    }
+
+    #[test]
+    fn distrusted_spki_hash_is_rejected() {
+        let hash = [
+            0xeb, 0xed, 0x64, 0x75, 0xc2, 0xc2, 0xd8, 0x0f, 0xcb, 0x19, 0x9f, 0x3f, 0xe8, 0xdd,
+            0x6e, 0x6b, 0x3c, 0xe6, 0x0b, 0x77, 0xeb, 0x15, 0xd4, 0xe4, 0x2c, 0x3d, 0xec, 0x0c,
+            0x6f, 0x5b, 0x51, 0x05,
+        ];
+        assert!(is_distrusted_spki_hash(&hash));
+    }
 }

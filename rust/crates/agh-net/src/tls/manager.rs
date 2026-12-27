@@ -261,6 +261,7 @@ impl DefaultManager {
         for task in self.tasks.lock().drain(..) {
             task.abort();
         }
+        self.shared.watcher.shutdown();
     }
 
     /// Asks for a reload of the certificate file.

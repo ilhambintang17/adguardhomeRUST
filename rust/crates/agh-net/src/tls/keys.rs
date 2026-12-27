@@ -536,6 +536,53 @@ pub(crate) fn verify_mldsa(
     level.verify(public, message, signature)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn der_integer(value: &BigUint) -> Vec<u8> {
+        let mut bytes = value.to_bytes_be();
+        if bytes.first().is_some_and(|b| b & 0x80 != 0) {
+            bytes.insert(0, 0);
+        }
+        let mut out = vec![der::INTEGER, bytes.len() as u8];
+        out.extend(bytes);
+        out
+    }
+
+    fn ecdsa_signature(r: &BigUint, s: &BigUint) -> Vec<u8> {
+        let mut body = der_integer(r);
+        body.extend(der_integer(s));
+        let mut out = vec![der::SEQUENCE, body.len() as u8];
+        out.extend(body);
+        out
+    }
+
+    #[test]
+    fn ecdsa_rejects_zero_order_and_trailing_signatures() {
+        let domain = Curve::P256.domain();
+        let zero_r = ecdsa_signature(&BigUint::from(0_u8), &BigUint::from(1_u8));
+        let order_s = ecdsa_signature(&BigUint::from(1_u8), &domain.n);
+        let mut trailing = ecdsa_signature(&BigUint::from(1_u8), &BigUint::from(1_u8));
+        trailing.push(0);
+
+        assert!(!verify_ecdsa(Curve::P256, &domain.g, &[0; 32], &zero_r));
+        assert!(!verify_ecdsa(Curve::P256, &domain.g, &[0; 32], &order_s));
+        assert!(!verify_ecdsa(Curve::P256, &domain.g, &[0; 32], &trailing));
+    }
+
+    #[test]
+    fn rsa_pkcs1_rejects_bad_padding_and_trailing_signature_byte() {
+        let n = (BigUint::from(1_u8) << 1023) + BigUint::from(1_u8);
+        let bad_padding = vec![0; 128];
+        let mut trailing = vec![0; 128];
+        trailing.push(0);
+
+        assert!(verify_pkcs1v15(&n, 3, Hash::Sha256, &[0; 32], &bad_padding).is_err());
+        assert!(verify_pkcs1v15(&n, 3, Hash::Sha256, &[0; 32], &trailing).is_err());
+    }
+}
+
 /// A parsed private key, reduced to its public half.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrivateKey {

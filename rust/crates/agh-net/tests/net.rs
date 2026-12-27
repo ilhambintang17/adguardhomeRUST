@@ -640,6 +640,35 @@ fn has_static_ip_cases() {
     }
 }
 
+#[test]
+fn has_static_dhcpcd_address_before_a_too_long_line() {
+    let root = tmp("static-ip-long-after-match");
+    let mut body = String::from("interface wlan0\nstatic ip_address=192.0.2.10/24\n");
+    body.push_str(&"x".repeat(64 * 1024));
+    body.push('\n');
+    write(&root, &[("etc/dhcpcd.conf", &body)]);
+
+    assert_eq!(
+        agh_net::staticip::has_static_ip(&root, "wlan0").map_err(|e| e.to_string()),
+        Ok(true)
+    );
+}
+
+#[test]
+fn set_static_ip_changes_only_a_temporary_dhcpcd_file() {
+    let root = tmp("set-static-ip-file");
+    write(&root, &[("etc/dhcpcd.conf", "# existing config\n")]);
+    let subnet = Prefix::parse("192.0.2.20/24").unwrap();
+    let gateway = Addr::parse("192.0.2.1").unwrap();
+
+    agh_net::staticip::set_static_ip(&root, "test0", &subnet, &gateway).unwrap();
+
+    let contents = std::fs::read_to_string(root.join("etc/dhcpcd.conf")).unwrap();
+    assert!(contents.starts_with("# existing config\n"));
+    assert!(contents.contains("interface test0\nstatic ip_address=192.0.2.20/24\n"));
+    assert!(contents.contains("static routers=192.0.2.1\n"));
+}
+
 /// Generated hosts files give the records of Go.  Run longer with
 /// `AGH_FUZZ_SECONDS`.
 #[tokio::test]

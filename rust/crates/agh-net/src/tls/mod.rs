@@ -16,6 +16,7 @@ pub use manager::DefaultManager;
 pub use verify::{CertPool, system_roots, verify};
 pub use x509::{Certificate, Name, Time, parse as parse_certificate};
 
+use std::fmt;
 use std::path::Path;
 
 use agh_base::Error;
@@ -97,7 +98,7 @@ pub struct TlsConfigStatus {
 }
 
 /// `ExtendedTLSConfig`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ExtendedTlsConfig {
     pub private_key_path: String,
     pub private_key: String,
@@ -120,6 +121,34 @@ pub struct ExtendedTlsConfig {
     pub serve_plain_dns: bool,
 }
 
+impl fmt::Debug for ExtendedTlsConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExtendedTlsConfig")
+            .field("private_key_path", &self.private_key_path)
+            .field("private_key", &"[REDACTED]")
+            .field("server_name", &self.server_name)
+            .field("dnscrypt_config_file", &self.dnscrypt_config_file)
+            .field("certificate_path", &self.certificate_path)
+            .field("certificate_chain", &self.certificate_chain)
+            .field("override_tls_ciphers", &self.override_tls_ciphers)
+            .field("certificate_chain_data", &self.certificate_chain_data)
+            .field(
+                "private_key_data",
+                &self.private_key_data.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("status", &self.status)
+            .field("port_dnscrypt", &self.port_dnscrypt)
+            .field("port_dns_over_quic", &self.port_dns_over_quic)
+            .field("port_dns_over_tls", &self.port_dns_over_tls)
+            .field("port_https", &self.port_https)
+            .field("enabled", &self.enabled)
+            .field("force_https", &self.force_https)
+            .field("strict_sni_check", &self.strict_sni_check)
+            .field("serve_plain_dns", &self.serve_plain_dns)
+            .finish()
+    }
+}
+
 impl ExtendedTlsConfig {
     /// `UsesPrivilegedPorts`.
     #[must_use]
@@ -132,13 +161,23 @@ impl ExtendedTlsConfig {
 }
 
 /// A certificate chain with the matching key.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct KeyPair {
     /// DER certificates, the leaf first.
     pub chain: Vec<Vec<u8>>,
     /// The DER of the private key.
     pub key: Vec<u8>,
     pub leaf: Certificate,
+}
+
+impl fmt::Debug for KeyPair {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KeyPair")
+            .field("chain", &self.chain)
+            .field("key", &"[REDACTED]")
+            .field("leaf", &self.leaf)
+            .finish()
+    }
 }
 
 /// `tls.X509KeyPair`.
@@ -421,4 +460,20 @@ pub fn root_cas(logger: &Logger) -> CertPool {
         }
     }
     if added { pool } else { system_roots() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_pair_debug_redacts_private_key_material() {
+        let pair = KeyPair {
+            chain: Vec::new(),
+            key: b"private-key-secret".to_vec(),
+            leaf: Certificate::default(),
+        };
+
+        assert!(!format!("{pair:?}").contains("private-key-secret"));
+    }
 }

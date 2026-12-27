@@ -4,7 +4,9 @@
 
 mod common;
 
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use agh_json::Value;
@@ -12,6 +14,7 @@ use agh_net::tls::DefaultManager;
 use agh_net::tls::{CertPool, ExtendedTlsConfig, TlsConfigStatus, load_tls_config, pem, verify};
 use agh_os::log::Logger;
 use agh_os::watcher::EmptyWatcher;
+use agh_os::watcher::FsWatcher;
 use common::{Oracle, b64, field, items, text, unb64};
 
 #[derive(Debug, Clone)]
@@ -263,6 +266,75 @@ fn verify_needs_roots() {
     let empty = CertPool::default();
     let err = verify(&leaf, "", &empty, &empty, agh_net::tls::Time::now()).unwrap_err();
     assert_eq!(err, "x509: certificate signed by unknown authority");
+}
+
+#[test]
+fn root_certificates_with_pem_headers_are_skipped_like_go() {
+    let mut go = Oracle::start("tls-pem-headers");
+    let mut case = corpus(&mut go)
+        .into_iter()
+        .find(|c| c.name == "chain/ok")
+        .unwrap();
+    let root = String::from_utf8(case.root.clone()).unwrap();
+    case.root = root
+        .replacen(
+            "-----BEGIN CERTIFICATE-----\n",
+            "-----BEGIN CERTIFICATE-----\nProc-Type: 4,ENCRYPTED\n\n",
+            1,
+        )
+        .into_bytes();
+
+    assert_eq!(go_validate(&mut go, &case), rust_validate(&case));
+}
+
+#[test]
+fn extended_tls_config_debug_redacts_private_key_material() {
+    let conf = ExtendedTlsConfig {
+        private_key: "private-key-secret".into(),
+        private_key_data: Some(b"private-key-bytes-secret".to_vec()),
+        ..ExtendedTlsConfig::default()
+    };
+    let debug = format!("{conf:?}");
+    assert!(!debug.contains("private-key-secret"));
+    assert!(!debug.contains("private-key-bytes-secret"));
+}
+
+struct ShutdownWatcher(AtomicUsize);
+
+impl FsWatcher for ShutdownWatcher {
+    fn events(&self) -> Option<tokio::sync::mpsc::Receiver<()>> {
+        None
+    }
+
+    fn add(&self, _: &Path) -> Result<(), agh_base::Error> {
+        Ok(())
+    }
+
+    fn remove(&self, _: &Path) -> Result<(), agh_base::Error> {
+        Ok(())
+    }
+
+    fn shutdown(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn tls_manager_shutdown_stops_its_watcher() {
+    let watcher = Arc::new(ShutdownWatcher(AtomicUsize::new(0)));
+    let (manager, err) = DefaultManager::new(
+        Logger::discard(),
+        watcher.clone(),
+        ExtendedTlsConfig::default(),
+        true,
+        Some(CertPool::default()),
+    )
+    .unwrap();
+    assert!(err.is_none());
+
+    manager.shutdown();
+
+    assert_eq!(watcher.0.load(Ordering::SeqCst), 1);
 }
 
 fn manager(dir: &std::path::Path, c: &Case) -> DefaultManager {

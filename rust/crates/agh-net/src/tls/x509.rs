@@ -21,6 +21,8 @@ const ZERO_UNIX: i64 = -62_135_596_800;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Time {
     pub unix: i64,
+    /// Nanoseconds after `unix`, from zero through 999,999,999.
+    pub nanos: u32,
     /// Offset from UTC in seconds.
     pub offset: i32,
 }
@@ -29,6 +31,7 @@ impl Default for Time {
     fn default() -> Self {
         Self {
             unix: ZERO_UNIX,
+            nanos: 0,
             offset: 0,
         }
     }
@@ -60,8 +63,12 @@ impl Time {
     #[must_use]
     pub fn now() -> Self {
         let now = jiff::Timestamp::now();
+        let since_epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
         Self {
             unix: now.as_second(),
+            nanos: since_epoch.subsec_nanos(),
             offset: agh_os::log::local_time_zone().to_offset(now).seconds(),
         }
     }
@@ -142,7 +149,11 @@ impl Time {
         }
         let unix = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second
             - i64::from(offset);
-        Some(Self { unix, offset })
+        Some(Self {
+            unix,
+            nanos: 0,
+            offset,
+        })
     }
 }
 
@@ -305,6 +316,22 @@ pub struct IpNet {
 pub struct Constraints {
     pub dns: Vec<String>,
     pub ips: Vec<IpNet>,
+    pub emails: Vec<String>,
+    pub uris: Vec<String>,
+}
+
+/// An rfc822Name in a certificate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mailbox {
+    pub local: String,
+    pub domain: String,
+}
+
+/// A URI SAN and the host used for name-constraint checking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UriName {
+    pub uri: String,
+    pub host: String,
 }
 
 /// The parts of a parsed certificate that validation needs.
@@ -335,16 +362,24 @@ pub struct Certificate {
     pub san: Option<Vec<u8>>,
     pub dns_names: Vec<String>,
     pub ip_addresses: Vec<IpAddr>,
+    pub email_addresses: Vec<String>,
+    pub uri_names: Vec<UriName>,
     pub permitted: Constraints,
     pub excluded: Constraints,
+    pub name_constraints_present: bool,
     pub authority_key_id: Vec<u8>,
     pub subject_key_id: Vec<u8>,
     pub ext_key_usage: Vec<Oid>,
+    pub policies: Vec<Oid>,
+    pub policy_mappings: Vec<(Oid, Oid)>,
+    pub require_explicit_policy: Option<u64>,
+    pub inhibit_policy_mapping: Option<u64>,
+    pub inhibit_any_policy: Option<u64>,
     pub unhandled_critical: bool,
 }
 
 /// `domainNameValid`.
-fn domain_name_valid(s: &[u8], constraint: bool) -> bool {
+pub(crate) fn domain_name_valid(s: &[u8], constraint: bool) -> bool {
     if s.is_empty() {
         return true;
     }
@@ -678,6 +713,79 @@ fn is_v4_mapped(data: &[u8]) -> bool {
     data.len() == 16 && data[..10] == [0; 10] && data[10..12] == [0xff, 0xff]
 }
 
+pub(crate) fn parse_mailbox(value: &str) -> Option<Mailbox> {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut local = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    if bytes[0] == b'"' {
+        at = 1;
+        let mut closed = false;
+        while let Some(&b) = bytes.get(at) {
+            at += 1;
+            if b == b'"' {
+                closed = true;
+                break;
+            }
+            if b == b'\\' {
+                let escaped = *bytes.get(at)?;
+                at += 1;
+                if !matches!(escaped, 1..=9 | 11 | 12 | 14..=127) {
+                    return None;
+                }
+                local.push(escaped);
+            } else if matches!(b, 11 | 12 | 32 | 33 | 127 | 1..=8 | 14..=31 | 35..=91 | 93..=126) {
+                local.push(b);
+            } else {
+                return None;
+            }
+        }
+        if !closed {
+            return None;
+        }
+    } else {
+        let atom = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~.".contains(&b);
+        while let Some(&b) = bytes.get(at) {
+            if b == b'@' {
+                break;
+            }
+            at += 1;
+            if b == b'\\' {
+                let escaped = *bytes.get(at)?;
+                at += 1;
+                if !atom(escaped) {
+                    return None;
+                }
+                local.push(escaped);
+            } else if atom(b) {
+                local.push(b);
+            } else {
+                break;
+            }
+        }
+        if local.is_empty()
+            || local[0] == b'.'
+            || local.last() == Some(&b'.')
+            || local.windows(2).any(|pair| pair == b"..")
+        {
+            return None;
+        }
+    }
+    if bytes.get(at) != Some(&b'@') {
+        return None;
+    }
+    let domain = &bytes[at + 1..];
+    if domain.contains(&b'@') || !domain_name_valid(domain, false) {
+        return None;
+    }
+    Some(Mailbox {
+        local: String::from_utf8(local).ok()?,
+        domain: String::from_utf8_lossy(domain).to_ascii_lowercase(),
+    })
+}
+
 fn parse_san(cert: &mut Certificate, value: &[u8]) -> Result<bool> {
     let mut seq = Reader(value)
         .sequence()
@@ -689,7 +797,8 @@ fn parse_san(cert: &mut Certificate, value: &[u8]) -> Result<bool> {
         let text = || std::str::from_utf8(data).ok().filter(|s| s.is_ascii());
         match e.tag ^ 0x80 {
             1 => {
-                text().ok_or("x509: SAN rfc822Name is malformed")?;
+                let email = text().ok_or("x509: SAN rfc822Name is malformed")?;
+                cert.email_addresses.push(email.to_owned());
                 any = true;
             }
             2 => {
@@ -706,6 +815,10 @@ fn parse_san(cert: &mut Certificate, value: &[u8]) -> Result<bool> {
                 if !host.is_empty() && !domain_name_valid(host, false) {
                     return err(format!("x509: cannot parse URI {quoted}: invalid domain"));
                 }
+                cert.uri_names.push(UriName {
+                    uri: url.to_string(),
+                    host: String::from_utf8_lossy(host).into_owned(),
+                });
                 any = true;
             }
             7 => {
@@ -802,9 +915,37 @@ fn parse_name_constraints(cert: &mut Certificate, value: &[u8]) -> Result<bool> 
                     });
                 }
                 // E-mail and URI constraints are checked for encoding only;
-                // see HANDOFF.md.
-                t if t == der::context(1) || t == der::context(6) => {
-                    ia5()?;
+                // checks are applied while verifying the certificate chain.
+                t if t == der::context(1) => {
+                    let email = ia5()?;
+                    let valid = if email.contains('@') {
+                        parse_mailbox(email).is_some()
+                    } else {
+                        domain_name_valid(v, true)
+                    };
+                    if !valid {
+                        return err(format!(
+                            "x509: failed to parse rfc822Name constraint {}",
+                            agh_base::quote::quote(email)
+                        ));
+                    }
+                    out.emails.push(email.to_owned());
+                }
+                t if t == der::context(6) => {
+                    let domain = ia5()?;
+                    if domain.parse::<IpAddr>().is_ok() {
+                        return err(format!(
+                            "x509: failed to parse URI constraint {}: cannot be IP address",
+                            agh_base::quote::quote(domain)
+                        ));
+                    }
+                    if !domain_name_valid(v, true) {
+                        return err(format!(
+                            "x509: failed to parse URI constraint {}",
+                            agh_base::quote::quote(domain)
+                        ));
+                    }
+                    out.uris.push(domain.to_owned());
                 }
                 _ => unhandled = true,
             }
@@ -813,12 +954,14 @@ fn parse_name_constraints(cert: &mut Certificate, value: &[u8]) -> Result<bool> 
     };
     cert.permitted = values(permitted)?;
     cert.excluded = values(excluded)?;
+    cert.name_constraints_present = true;
     Ok(unhandled)
 }
 
-fn parse_policies(value: &[u8]) -> Option<()> {
+fn parse_policies(value: &[u8]) -> Option<Vec<Oid>> {
     let mut seq = Reader(value).sequence()?;
     let mut seen: Vec<&[u8]> = Vec::new();
+    let mut policies = Vec::new();
     while !seq.is_empty() {
         let oid = seq.sequence()?.read(der::OID)?;
         // Go's `newOIDFromDER`: minimal base 128 numbers of any size.
@@ -831,8 +974,47 @@ fn parse_policies(value: &[u8]) -> Option<()> {
             return None;
         }
         seen.push(oid);
+        policies.push(Oid::parse(oid)?);
     }
-    Some(())
+    Some(policies)
+}
+
+fn parse_policy_mappings(value: &[u8]) -> Result<Vec<(Oid, Oid)>> {
+    const BAD: &str = "x509: invalid policy mappings extension";
+    let mut seq = Reader(value).sequence().ok_or(BAD)?;
+    let mut mappings = Vec::new();
+    while !seq.is_empty() {
+        let mut pair = seq.sequence().ok_or(BAD)?;
+        mappings.push((pair.oid().ok_or(BAD)?, pair.oid().ok_or(BAD)?));
+        if !pair.is_empty() {
+            return err(BAD);
+        }
+    }
+    Ok(mappings)
+}
+
+fn parse_policy_constraints(value: &[u8]) -> Result<(Option<u64>, Option<u64>)> {
+    const BAD: &str = "x509: invalid policy constraints extension";
+    let mut seq = Reader(value).sequence().ok_or(BAD)?;
+    let mut explicit = None;
+    let mut mapping = None;
+    for n in [0, 1] {
+        if let Some(bytes) = seq.optional(der::context(n)).map_err(|()| BAD)? {
+            if !der::minimal_integer(bytes) || bytes.len() > 8 {
+                return err(BAD);
+            }
+            if bytes.first().is_some_and(|byte| byte & 0x80 != 0) {
+                continue;
+            }
+            let value = bytes.iter().fold(0_u64, |n, b| (n << 8) | u64::from(*b));
+            if n == 0 {
+                explicit = Some(value);
+            } else {
+                mapping = Some(value);
+            }
+        }
+    }
+    Ok((explicit, mapping))
 }
 
 /// Checks an extension that only has to be well formed.
@@ -854,7 +1036,9 @@ fn check_extension(kind: u32, value: &[u8]) -> Result<()> {
                 }
             }
         }
-        32 => parse_policies(value).ok_or("x509: invalid certificate policies")?,
+        32 => {
+            parse_policies(value).ok_or("x509: invalid certificate policies")?;
+        }
         33 => {
             const BAD: &str = "x509: invalid policy mappings extension";
             let mut seq = Reader(value).sequence().ok_or(BAD)?;
@@ -912,7 +1096,23 @@ fn process_extension(cert: &mut Certificate, e: &Extension<'_>) -> Result<()> {
             unhandled = !parse_san(cert, value)?;
         }
         [2, 5, 29, 30] => unhandled = parse_name_constraints(cert, value)?,
-        [2, 5, 29, n @ (31 | 32 | 33 | 36 | 54)] => check_extension(n, value)?,
+        [2, 5, 29, 31] => check_extension(31, value)?,
+        [2, 5, 29, 32] => {
+            cert.policies = parse_policies(value).ok_or("x509: invalid certificate policies")?;
+        }
+        [2, 5, 29, 33] => {
+            cert.policy_mappings = parse_policy_mappings(value)?;
+        }
+        [2, 5, 29, 36] => {
+            (cert.require_explicit_policy, cert.inhibit_policy_mapping) =
+                parse_policy_constraints(value)?;
+        }
+        [2, 5, 29, 54] => {
+            let value = Reader(value)
+                .int64()
+                .ok_or("x509: invalid inhibit any policy extension")?;
+            cert.inhibit_any_policy = u64::try_from(value).ok();
+        }
         [2, 5, 29, 35] => {
             if e.critical {
                 return err("x509: authority key identifier incorrectly marked critical");
@@ -1077,4 +1277,46 @@ pub fn parse(input: &[u8]) -> Result<Certificate> {
         return err("x509: trailing data");
     }
     Ok(cert)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_email_and_uri_name_constraints() {
+        let value = [
+            0x30, 0x23, 0xa0, 0x21, 0x30, 0x0e, 0x81, 0x0c, b'e', b'x', b'a', b'm', b'p', b'l',
+            b'e', b'.', b't', b'e', b's', b't', 0x30, 0x0f, 0x86, 0x0d, b'.', b'e', b'x', b'a',
+            b'm', b'p', b'l', b'e', b'.', b't', b'e', b's', b't',
+        ];
+        let mut cert = Certificate::default();
+
+        assert!(!parse_name_constraints(&mut cert, &value).unwrap());
+        assert!(cert.name_constraints_present);
+        assert_eq!(cert.permitted.emails, ["example.test"]);
+        assert_eq!(cert.permitted.uris, [".example.test"]);
+    }
+
+    #[test]
+    fn parses_policy_extensions_needed_by_chain_validation() {
+        let policies = [0x30, 0x08, 0x30, 0x06, 0x06, 0x04, 0x55, 0x1d, 0x20, 0x00];
+        let constraints = [0x30, 0x06, 0x80, 0x01, 0x00, 0x81, 0x01, 0x01];
+        let constraints_with_ignored_trailing_value = [
+            0x30, 0x0a, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01,
+        ];
+
+        assert_eq!(
+            parse_policies(&policies),
+            Some(vec![Oid(vec![2, 5, 29, 32, 0])])
+        );
+        assert_eq!(
+            parse_policy_constraints(&constraints),
+            Ok((Some(0), Some(1)))
+        );
+        assert_eq!(
+            parse_policy_constraints(&constraints_with_ignored_trailing_value),
+            Ok((None, None))
+        );
+    }
 }
