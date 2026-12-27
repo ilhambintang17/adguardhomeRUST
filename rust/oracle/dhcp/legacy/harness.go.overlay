@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -320,6 +321,16 @@ func (o *oracleServer) step(ctx context.Context, st oracleStep) (res *oracleStep
 		w := httptest.NewRecorder()
 		o.mux.ServeHTTP(w, httptest.NewRequest(st.Method, st.Path, strings.NewReader(st.Body)))
 		res.HTTP = &oracleHTTP{Status: w.Code, Body: w.Body.String()}
+	case "db_dir":
+		// Makes the lease database impossible to read and to replace.
+		path := filepath.Join(o.dir, dataFilename)
+		if err := errors.Join(os.RemoveAll(path), os.Mkdir(path, 0o700)); err != nil {
+			o.errs = append(o.errs, err.Error())
+		}
+	case "db_noperm":
+		if err := os.Chmod(filepath.Join(o.dir, dataFilename), 0); err != nil {
+			o.errs = append(o.errs, err.Error())
+		}
 	case "restart":
 		if err := o.open(ctx); err != nil {
 			o.errs = append(o.errs, err.Error())

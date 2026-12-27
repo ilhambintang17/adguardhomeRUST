@@ -1,12 +1,14 @@
 //! `leases.json`, `internal/dhcpd/db.go`.
 
 use std::fs;
+use std::io::Read as _;
 use std::net::IpAddr;
 use std::path::Path;
 
 use agh_base::netip::Addr;
 use agh_base::netutil::{Mac, format_mac};
 use agh_json::{Encode as _, GoSlice, Time, json_struct};
+use agh_os::errno::PathError;
 
 use crate::{Error, Lease, Result};
 
@@ -49,10 +51,14 @@ impl LeaseDb {
     /// Reads leases from `path`. Leases with a bad hardware address or expiry
     /// time are ignored, as in Go. A missing file means an empty database.
     pub fn load(path: &Path) -> Result<Vec<Lease>> {
-        let data = match fs::read(path) {
-            Ok(data) => data,
+        // `os.ReadFile` names the operation that failed.
+        let failed =
+            |op, err| Error::Validation(format!("reading db: {}", PathError::new(op, path, err)));
+        let mut data = Vec::new();
+        match fs::File::open(path) {
+            Ok(mut file) => file.read_to_end(&mut data).map_err(|e| failed("read", e))?,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => return Err(Error::Validation(format!("reading db: {err}"))),
+            Err(err) => return Err(failed("open", err)),
         };
         let mut db = DbLeases::default();
         agh_json::unmarshal(&data, &mut db)
@@ -103,7 +109,8 @@ impl LeaseDb {
             data.push(b'}');
         }
         data.extend_from_slice(b"]}");
-        agh_os::renameio::write_file(path, &data, 0o600)?;
+        agh_os::renameio::write_file(path, &data, 0o600)
+            .map_err(|e| Error::Validation(format!("writing db: {e}")))?;
 
         Ok(())
     }

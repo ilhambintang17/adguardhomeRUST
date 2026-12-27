@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -141,6 +142,10 @@ enum Step {
     Advance(u32),
     Http(&'static str, &'static str, String),
     Restart,
+    /// Puts a directory in place of the lease database.
+    DbDir,
+    /// Takes all permissions from the lease database.
+    DbNoPerm,
     Leases,
     Lookup(&'static str, &'static str),
 }
@@ -250,6 +255,8 @@ fn request(config: &Config, file: Option<&[u8]>, steps: &[Step]) -> Value {
                 json!({"op": "http", "method": method, "path": path, "body": body})
             }
             Step::Restart => json!({"op": "restart"}),
+            Step::DbDir => json!({"op": "db_dir"}),
+            Step::DbNoPerm => json!({"op": "db_noperm"}),
             Step::Leases => json!({"op": "leases"}),
             Step::Lookup(ip, host) => json!({"op": "lookup", "ip": ip, "host": host}),
         })
@@ -395,6 +402,15 @@ impl Service {
                 let (dhcp, notified) = open(&self.settings, &self.host)?;
                 self.dhcp = dhcp;
                 self.notified = notified;
+            }
+            Step::DbDir => {
+                let path = self.settings.data_dir.join("leases.json");
+                std::fs::remove_file(&path)?;
+                std::fs::create_dir(path)?;
+            }
+            Step::DbNoPerm => {
+                let path = self.settings.data_dir.join("leases.json");
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0))?;
             }
             Step::Leases => {
                 let mut leases = self.dhcp.leases();
@@ -1274,6 +1290,86 @@ fn hostnames_match_go() -> Res {
         cases.push((Config::default(), None, steps));
     }
     check(&cases, &mut Seen::default())
+}
+
+/// The same text with every path replaced: the two sides use their own
+/// temporary directories and file names.
+fn without_paths(text: &str) -> String {
+    text.trim_end()
+        .split(' ')
+        .map(|word| match word.strip_prefix('/') {
+            Some(_) if word.ends_with(':') => "<path>:",
+            Some(_) => "<path>",
+            None => word,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn database_io_errors_match_go() -> Res {
+    let lease = |n: u8| {
+        let ip = format!("192.0.2.{n}");
+        let mac = format!("02:00:00:00:00:{n:02x}");
+        post(
+            "/control/dhcp/add_static_lease",
+            json!({"mac": mac, "ip": ip, "hostname": format!("host{n}")}).to_string(),
+        )
+    };
+    let reset = || post("/control/dhcp/reset_leases", "");
+    let cases = [
+        // The database cannot be replaced, then cannot be read.
+        vec![lease(50), Step::DbDir, lease(51), reset(), Step::Restart],
+        // The database cannot be opened.  Root can, on both sides.
+        vec![lease(50), Step::DbNoPerm, Step::Restart],
+    ];
+    let config = Config::default();
+    let requests: Vec<Value> = cases
+        .iter()
+        .map(|steps| request(&config, None, steps))
+        .collect();
+    let answers = go(&requests)?;
+    assert_eq!(answers.len(), cases.len(), "answers of the Go harness");
+
+    let mut failures = 0;
+    for (steps, answer) in cases.iter().zip(&answers) {
+        let data_dir = temp_dir("agh-dhcp-io")?;
+        let settings = settings(&config, data_dir.clone())?;
+        let host = Arc::new(Mock::default());
+        let (dhcp, notified) = open(&settings, &host)?;
+        let mut service = Service {
+            dhcp,
+            host,
+            settings,
+            notified,
+        };
+        let results = answer["ok"].as_array().ok_or("no results")?;
+        for (step, go) in steps.iter().zip(results) {
+            let mut want = normalize(expected(go, step), step);
+            match service.step(step) {
+                Ok(got) => {
+                    let mut got = normalize(got, step);
+                    for side in [&mut want, &mut got] {
+                        if let Some(body) = side["http"]["body"].as_str() {
+                            side["http"]["body"] = json!(without_paths(body));
+                        }
+                    }
+                    assert_eq!(want, got, "{step:?}: {}", go["errors"]);
+                }
+                Err(err) => {
+                    let errors = go["errors"].as_array().ok_or("go did not fail")?;
+                    let go = errors.last().and_then(Value::as_str).ok_or("no error")?;
+                    assert_eq!(without_paths(go), without_paths(&err.to_string()));
+                    failures += 1;
+                }
+            }
+        }
+        std::fs::remove_dir_all(data_dir)?;
+    }
+    // A directory stops even root from loading.
+    assert!(failures >= 1, "no restart failed");
+
+    Ok(())
 }
 
 const SET: &str = "/control/dhcp/set_config";
