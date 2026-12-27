@@ -178,6 +178,79 @@ fn invalid_empty_domain_or_client_entries_are_ignored() {
 }
 
 #[test]
+fn monthly_oracle_case_matches_go_aggregate_and_recent_window() {
+    let mut stats = Stats::new(
+        StatsConfig {
+            enabled: true,
+            limit_hours: 720,
+            ignored_domains: vec!["ignored.example".to_owned()],
+            ignored_client_ids: vec!["no-stats".to_owned()],
+        },
+        499_281,
+    );
+    stats.update(StatsEntry {
+        unit_id: 499_281,
+        domain: "ads.month.example".to_owned(),
+        client: "192.0.2.10".to_owned(),
+        result: ResultCode::Filtered,
+        processing_time_micros: 7_000,
+        upstreams: vec![("127.0.0.1:53".to_owned(), 5_000, false, false)],
+    });
+    stats.update(StatsEntry {
+        unit_id: 499_952,
+        domain: "mid.month.example".to_owned(),
+        client: "192.0.2.13".to_owned(),
+        result: ResultCode::NotFiltered,
+        processing_time_micros: 3_000,
+        upstreams: Vec::new(),
+    });
+    stats.update(StatsEntry {
+        unit_id: 500_000,
+        domain: "ok.month.example".to_owned(),
+        client: "192.0.2.11".to_owned(),
+        result: ResultCode::NotFiltered,
+        processing_time_micros: 11_000,
+        upstreams: vec![
+            ("127.0.0.1:53".to_owned(), 9_000, true, false),
+            ("127.0.0.2:53".to_owned(), 13_000, false, true),
+        ],
+    });
+
+    let monthly = stats.snapshot(None);
+    assert_eq!(monthly.num_dns_queries, 3);
+    assert_eq!(monthly.num_blocked_filtering, 1);
+    assert_eq!(monthly.avg_processing_time, 0.006999999999999999);
+    assert_eq!(monthly.time_units, "days");
+    assert_eq!(monthly.dns_queries.len(), 30);
+    assert_eq!(monthly.dns_queries[27], 1);
+    assert_eq!(monthly.dns_queries[29], 1);
+    assert_eq!(monthly.dns_queries.iter().sum::<u64>(), 2);
+    assert_eq!(
+        monthly.top_blocked_domains,
+        [("ads.month.example".to_owned(), 1)]
+    );
+    assert_eq!(
+        monthly.top_upstreams_responses,
+        [("127.0.0.1:53".to_owned(), 1)]
+    );
+    assert_eq!(
+        monthly.top_upstreams_avg_time,
+        [("127.0.0.1:53".to_owned(), 0.005)]
+    );
+
+    let recent = stats.snapshot(Some(24));
+    assert_eq!(recent.num_dns_queries, 1);
+    assert_eq!(recent.avg_processing_time, 0.011);
+    assert_eq!(
+        recent.top_queried_domains,
+        [("ok.month.example".to_owned(), 1)]
+    );
+    assert_eq!(recent.dns_queries.len(), 24);
+    assert_eq!(recent.dns_queries[23], 1);
+    assert!(recent.top_upstreams_responses.is_empty());
+}
+
+#[test]
 fn writes_and_reopens_go_gob_units_in_bbolt() {
     let path = std::env::temp_dir().join(format!(
         "agh-stats-{}-{}.db",

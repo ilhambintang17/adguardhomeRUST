@@ -372,7 +372,7 @@ fn collect_stats(units: &[Unit], current_id: u32, limit: u32, ignored: &[String]
         collect_map(&mut upstream_time, &unit.upstream_time, &[]);
     }
     if time_units != 0 {
-        out.avg_processing_time = (time_sum / time_units) as f64 / 1_000_000.0;
+        out.avg_processing_time = (time_sum / time_units) as f64 * 1e-6;
     }
     out.top_queried_domains = top(&domains, 100);
     out.top_blocked_domains = top(&blocked, 100);
@@ -382,8 +382,7 @@ fn collect_stats(units: &[Unit], current_id: u32, limit: u32, ignored: &[String]
         .iter()
         .filter_map(|(name, count)| {
             let sum = upstream_time.get(name).copied().unwrap_or_default();
-            (*count > 0 && sum > 0)
-                .then(|| (name.clone(), sum as f64 / *count as f64 / 1_000_000.0))
+            (*count > 0 && sum > 0).then(|| (name.clone(), sum / *count as f64 * 1e-6))
         })
         .collect();
     out.top_upstreams_avg_time

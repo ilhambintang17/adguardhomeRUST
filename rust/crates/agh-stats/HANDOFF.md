@@ -7,7 +7,7 @@ Status: **WIP / partial scope 9**. The crate has hourly aggregation, response ro
 - Go oracle baseline passed before the current Rust edits:
   `go test -count=1 ./rust/oracle/querylog ./rust/oracle/stats` (querylog 13.005 s; stats 3.270 s).
 - Before the latest static parity edits, `cargo test --manifest-path rust/Cargo.toml -p agh-querylog -p agh-stats` passed 4 querylog and 4 stats tests. The latest changes have not been compiled or tested yet because the coordinator reserved the Cargo slot for a 600-second fuzz run.
-- Rust tests cover basic result/client/upstream aggregation, recent windows, 12,000 updates, and Rust-written DB reopen. The persistence test does not prove that `agh-stats::Stats` reads a Go-written database.
+- Rust tests cover basic result/client/upstream aggregation, recent windows, the monthly fixture's aggregate outputs, daily midnight alignment, average-time rounding, 12,000 updates, and Rust-written DB reopen. The persistence test does not prove that `agh-stats::Stats` reads a Go-written database.
 - `agh-bbolt` has its own Go-written stats DB interoperability evidence, but that evidence validates the database/gob layer rather than this crate's aggregate semantics.
 
 ## Known parity gaps
