@@ -46,3 +46,19 @@ python3 rust/oracle/installdiff.py bin/agh-go <binary>
 rust-anything app replay . --build ./<binary>
 python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --lists both --rounds 5
 ```
+
+## Scope 12 Go-only preparation
+
+- Added `rust/spec/home.md` with the four worker groups, the live Go route
+  inventory, app/first-run mux behavior, pure request shapes, and explicit
+  side-effect boundaries.
+- Added `rust/oracle/home/GO-TEST-MAP.md` mapping exact current Go test names to
+  route behavior and existing module-oracle evidence. `rust/oracle/home/` and
+  `rust/crates/agh-home/` were absent at this worktree HEAD; no Go oracle,
+  fixture, Rust source, or frontend file was added.
+- No Go tests, Cargo, build, fuzz, benchmark, host interface operation, DHCP
+  probe, service command, or updater request was run. The map's missing and
+  blocked rows remain unproven.
+- Next: coordinator defines the shared Scope 12 app harness and Rust crate
+  skeleton; the first Go-backed test should cover auth/profile and the
+  first-run/installed route split before the other three groups are ported.

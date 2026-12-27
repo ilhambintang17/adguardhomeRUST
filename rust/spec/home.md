@@ -1,0 +1,180 @@
+# Scope 12: Home dan HTTP API
+
+Status: persiapan kontrak berdasarkan kode Go dan tes yang ada. Belum ada crate
+`agh-home` atau oracle route-level di worktree ini. Dokumen ini tidak menyatakan
+paritas Rust.
+
+## Susunan aplikasi dan mode rute
+
+`main.go` menanam direktori `build` ke binary melalui `embed.FS`, lalu memanggil
+`home.Main`. `internal/home/home.go::run` membuat satu mux dan registrar HTTP,
+kemudian memberikan registrar yang sama kepada DNS, filtering, querylog, stats,
+client, dan DHCP. Implementasi Rust harus mempertahankan komposisi tersebut di
+`agh-home`; crate subsistem yang sudah ada belum membuktikan mux, middleware,
+auth, atau perilaku first-run aplikasi.
+
+`internal/home/web.go::initHandlers` membedakan dua keadaan:
+
+- First run: `/` dan `/install.html` memakai frontend dan hanya endpoint install
+  yang didaftarkan. Permintaan untuk kontrol yang belum tersedia diarahkan ke
+  halaman install oleh middleware.
+- Setelah install: halaman frontend dan control handlers didaftarkan. Modul
+  runtime mendaftarkan endpoint mereka melalui registrar yang sama.
+
+Route masuk melalui `webMw` serta wrapper registrar. Urutan dan hasil
+`preInstallHandler`, `postInstallHandler`, autentikasi, pemeriksaan metode,
+Content-Type, dan gzip adalah kontrak API. Route module yang diuji langsung
+belum membuktikan hasil setelah wrapper dan mux aplikasi dipasang.
+
+## Kelompok kerja dan route yang terdaftar Go
+
+Metode dan path di bawah berasal dari registrasi aktual di `internal/home`,
+`internal/dnsforward`, `internal/filtering`, `internal/querylog`,
+`internal/stats`, dan `internal/dhcpd`. `/control/version.json` serta route
+mobileconfig dipasang dengan `mux.Handle(path, ...)`, tanpa pembatas metode di
+pola mux; jangan menganggap GET atau POST sebagai satu-satunya metode kecuali
+tes atau implementasi handler membuktikannya.
+
+### 1. Auth, sesi, install, profile, mobileconfig
+
+| Metode dan path | Sumber Go | Catatan kontrak |
+|---|---|---|
+| `POST /control/login` | `internal/home/authhttp.go` | Login publik; JSON nama/password; sesi dan cookie dikelola auth. |
+| `GET /control/logout` | `internal/home/authhttp.go` | Mengakhiri sesi dan mengarahkan respons sesuai handler Go. |
+| `GET /control/install/get_addresses` | `internal/home/controlinstall.go` | Respons memuat versi, port web/DNS, dan interface host. |
+| `POST /control/install/check_config` | `internal/home/controlinstall.go` | JSON web/DNS IP dan port, bahasa, `autofix`, serta `set_static_ip`; validasi dapat mencoba mengubah interface. |
+| `POST /control/install/configure` | `internal/home/controlinstall.go` | Mengubah konfigurasi, membuat user, memulai modul, menulis file konfigurasi, dan mendaftarkan control routes. |
+| `GET /control/profile` | `internal/home/profilehttp.go` | Profil pengguna; termasuk keadaan userless dan autentikasi. |
+| `PUT /control/profile/update` | `internal/home/profilehttp.go` | JSON bahasa dan tema; validasi metode, tipe konten, body, bahasa, dan enum tema. |
+| `/apple/doh.mobileconfig` | `internal/home/mobileconfig.go` | Profil konfigurasi DNS-over-HTTPS dalam plist. |
+| `/apple/dot.mobileconfig` | `internal/home/mobileconfig.go` | Profil konfigurasi DNS-over-TLS dalam plist. |
+| `/install.html` dan `/` | `internal/home/web.go` | Frontend tertanam; `/install.html` didaftarkan khusus saat first run. |
+
+`authhttp.go::isPublicResource` mencantumkan login, install, mobileconfig,
+frontend asset/login/forgot-password sebagai resource publik. Jangan menyimpulkan
+bahwa handler control tersedia saat first run: route table
+`TestAuth_ServeHTTP_firstRun` membuktikan perilaku redirect pada keadaan itu.
+
+### 2. DNS, filtering, client, access, rewrite, blocked services
+
+**DNS/admin (`internal/dnsforward/http.go`):**
+
+| Metode dan path |
+|---|
+| `GET /control/dns_info` |
+| `POST /control/dns_config` |
+| `POST /control/test_upstream_dns` |
+| `POST /control/protection` |
+| `GET /control/access/list` |
+| `POST /control/access/set` |
+| `POST /control/cache_clear` |
+
+**Clients (`internal/home/clientshttp.go`):** `GET /control/clients`, `POST
+/control/clients/add`, `POST /control/clients/delete`, `POST
+/control/clients/update`, `POST /control/clients/search`.
+
+**Filtering (`internal/filtering/http.go`):**
+
+- Safe browsing: `PUT /control/safebrowsing`, `POST
+  /control/safebrowsing/enable`, `POST /control/safebrowsing/disable`, `GET
+  /control/safebrowsing/status`.
+- Parental: `PUT /control/parental`, `POST /control/parental/enable`, `POST
+  /control/parental/disable`, `GET /control/parental/status`.
+- Safe Search: `GET /control/safesearch/status`, `PUT
+  /control/safesearch/settings`.
+- Rewrites: `GET /control/rewrite/list`, `GET /control/rewrite/settings`, `POST
+  /control/rewrite/add`, `POST /control/rewrite/delete`, `PUT
+  /control/rewrite/settings/update`, `PUT /control/rewrite/update`.
+- Blocked services: `GET /control/blocked_services/all`, `GET
+  /control/blocked_services/get`, `PUT /control/blocked_services/update`.
+- Filter lists: `GET /control/filtering/status`, `POST
+  /control/filtering/config`, `POST /control/filtering/add_url`, `POST
+  /control/filtering/remove_url`, `POST /control/filtering/set_url`, `POST
+  /control/filtering/refresh`, `POST /control/filtering/set_rules`, `GET
+  /control/filtering/check_host`.
+
+Inputs that download a list must use an in-process loopback stub bound to
+`127.0.0.1` on an ephemeral port. Do not fetch a public list.
+
+### 3. Querylog, stats, DHCP, TLS, status, update
+
+**Querylog (`internal/querylog/http.go`):** `GET /control/querylog`, `POST
+/control/querylog_clear`, `GET /control/querylog/config`, `PUT
+/control/querylog/config/update`.
+
+**Stats (`internal/stats/http.go`):** `GET /control/stats`, `POST
+/control/stats_reset`, `GET /control/stats/config`, `PUT
+/control/stats/config/update`.
+
+**DHCP (`internal/dhcpd/http_unix.go`):** `GET /control/dhcp/status`, `GET
+/control/dhcp/interfaces`, and `POST` to each of `/control/dhcp/set_config`,
+`/control/dhcp/find_active_dhcp`, `/control/dhcp/add_static_lease`,
+`/control/dhcp/remove_static_lease`, `/control/dhcp/update_static_lease`,
+`/control/dhcp/reset`, and `/control/dhcp/reset_leases`. The Windows source
+registers the same paths but returns its not-implemented response.
+
+**TLS and app status (`internal/home/control.go`):** `GET
+/control/tls/status`, `POST /control/tls/configure`, `POST
+/control/tls/validate`, `GET /control/status`.
+
+**Version/update (`internal/home/control.go`, `internal/home/controlupdate.go`):**
+`/control/version.json` is registered by path without a method pattern. `POST
+/control/update` requests updater execution. ADR-007 requires the Rust endpoint
+to remain present while the updater is disabled; do not invoke the Go updater.
+
+### 4. main, CLI, signals, log, frontend
+
+There is no separate route for these. `main.go` embeds `build`; `home.Main`
+parses options and starts the service; `home.go::run` wires the modules and
+servers; `signal.go` reloads client ARP/TLS state on SIGHUP and shuts services
+down on other signals; `log.go` and shared middleware affect responses/logging.
+`web.go` serves the embedded frontend. `internal/next` is outside this scope.
+
+## Pure request/response cases and test boundary
+
+Start with deterministic handler semantics that can be exercised with in-memory
+requests and temporary files:
+
+- Login accepts the Go `loginJSON` fields (`name`, `password`); compare status,
+  redirect, and session-cookie attributes. Use only dummy test credentials.
+- Profile update uses the Go `profileJSON` fields (`language`, `theme`); the Go
+  test fixes method, content-type, empty-body, invalid-language, and invalid
+  theme responses.
+- Querylog, stats, filtering, rewrite, clients, DNS config, and static DHCP
+  handlers can be tested with fixed JSON bodies and temporary state. Preserve
+  status, response bytes/JSON, headers, and the resulting state transition.
+- Existing tests use `httptest` directly in places. A future home oracle must
+  additionally exercise the shared mux and wrappers with the same request,
+  because direct handler tests do not cover app registration or auth policy.
+- Keep times, session databases, filter inputs, and config files in test-owned
+  temporary directories. If a response includes generated identifiers or
+  timestamps, first identify the Go source of that value and make the input
+  deterministic where possible; do not strip fields or normalize broad output.
+
+The following operations are explicitly blocked from real host effects in an
+oracle or app replay:
+
+- No `POST /control/update`, updater fetch/install, or external version request.
+- No interface configuration, `autofix`, `set_static_ip`, or dependency on the
+  machine's real interface inventory for expected values.
+- No DHCP discovery/probe, live interface enumeration as a compatibility
+  golden, raw socket, or DHCP server start. Inject a fake where the Go API
+  permits it; otherwise mark that behavior untested.
+- No public DNS/list endpoint or external HTTP request. Upstream DNS and list
+  fetches must be local stubs on `127.0.0.1` and high ephemeral ports.
+- No service install/start against the host and no host signal delivery. Use
+  temporary paths and test-owned signal channels if a pure unit boundary exists.
+- Do not edit `client_v2/`. Frontend smoke checks may serve the already-built
+  embedded artifact and assert route/static responses.
+
+## Smallest implementation order
+
+1. Establish a home-owned test harness with injected subsystem traits and a
+   single loopback-only mux; first-run mode and installed mode must be separate.
+2. Port test-first cases for auth/profile/mobileconfig and route registration.
+3. Add DNS/filter/client routes using existing crate APIs and local stubs.
+4. Add querylog/stats/DHCP/TLS/status with fake dependencies and explicit
+   blocked side-effect cases.
+5. Add CLI, shutdown/reload, logs, and embedded frontend smoke cases. Keep each
+   Go test row in `rust/oracle/home/GO-TEST-MAP.md` marked partial until its
+   response and observable state have matching Rust evidence.
