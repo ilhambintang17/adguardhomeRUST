@@ -1,32 +1,36 @@
 # Scope 7 Go test map: filtering
 
-Go source baseline: `internal/filtering/...` (including `hashprefix`, `rewrite`, `rulelist`, and `safesearch`). Fixed oracle inputs are in `cases.jsonl`; `cases_test.go` compares the whole result of all 13 cases with `golden.jsonl` (reason, rewrite addresses, rule text, filter list ID, service name). `refresh_test.go` drives `rulelist.Engine.Refresh` against a loopback HTTP stub and proves that the old rule leaves and the new rule matches.
+Go source: `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`,
+`safesearch`. Rust paths are under `rust/crates/agh-filtering`.
 
-| Go test | Oracle case or status | What the evidence covers / remains open |
+| Go test | Rust test |
+|---|---|
+| `filtering_internal_test.go`: `TestDNSFilter_CheckHost_hostRules` | `tests/filtering.rs::host_rules` |
+| `TestSafeBrowsing`, `TestParentalControl` | `tests/filtering.rs::safe_browsing_and_parental` |
+| `TestParallelSB` | `tests/filtering.rs::parallel_safe_browsing` |
+| `TestMatching`, `TestWhitelist`, `TestClientSettings` | `tests/filtering.rs::matching`, `allow_lists`, `client_settings` |
+| `hosts_test.go` | `tests/filtering.rs::hosts_files` |
+| `dnsrewrite_test.go` | `tests/filtering.rs::dns_rewrite_rules` |
+| `rewrites_internal_test.go` | `tests/filtering.rs::rewrites_table`, `rewrite_levels`, `rewrite_exceptions`, `rewrite_trailing_dot` |
+| `filter_internal_test.go` | `tests/updates.rs::add_refresh_and_remove`, `names_from_titles` |
+| `idgenerator_internal_test.go`, `path_unix_internal_test.go` | unit tests in `src/lists.rs` (Go's panics on invalid input are not ported) |
+| `path_windows_internal_test.go` | not applicable (Linux only) |
+| `hashprefix/*_test.go` | unit tests in `src/hashprefix.rs` (cache hit counters are not checked) |
+| `rewrite/storage_internal_test.go`, `item_internal_test.go` | `tests/rewrite.rs` |
+| `rulelist/*_test.go` | `tests/rulelist.rs`; `FuzzParser_Parse` by the differential fuzz in `src/download.rs` |
+| `rulelist/rulelist_test.go`: `TestIDs` | constants in `src/result.rs::list_id` |
+| `safesearch/*_test.go` | `tests/filtering.rs::safe_search_yandex`, `safe_search_cnames`, `safe_search_disabled_and_update` (`searchHost` and the cache lookup are private) |
+| `rewritehttp_test.go`, `http_internal_test.go` | scope 12; the operations behind them are in `tests/updates.rs` and `tests/ops.rs` |
+
+## Differential tests
+
+| Rust test | Go oracle | Compares |
 |---|---|---|
-| `internal/filtering/filtering_internal_test.go::TestDNSFilter_CheckHost_hostRules` | `host_rule_null_ip`; `host_rule_two_ips`; Rust unit `hosts_syntax_rules_match_go_family_and_name_cases` | Ported Go matrix covers IPv4/IPv6, cross-family fallback, exact names, subdomain non-match, null-IP blocks, and multiple addresses for one name. |
-| `::TestSafeBrowsing`; `::TestParentalControl` | `safe_browsing_stub_hit`; `parental_stub_hit` | Fixed local hashprefix-stub hits. Cache, error, and concurrency paths remain open. |
-| `::TestParallelSB` | PARTIAL | Fixed safe-browsing hit exists; concurrent checker behavior has no oracle case. |
-| `::TestMatching` | `network_rule` (partial) | One adblock network rule; the pattern/option matrix is not represented. |
-| `::TestWhitelist` | `whitelist_precedence` (partial) | Allow list wins over a matching block rule for the fixed input. |
-| `::TestClientSettings` | `client/persistent_mutations_and_conflict` | Per-client filtering, parental, and blocked-service settings are applied; complete settings matrix remains open. |
-| `internal/filtering/hosts_test.go::TestDNSFilter_CheckHost_hostsContainer` | `hosts_container`; Rust unit `hosts_container_matches_families_ptr_and_deduplicates` | Ported Go case matrix covers A/AAAA, mapped IPv6, IPv4 and IPv6 PTR, family mismatch, duplicate entries, misses, and unsupported types. Hosts-file watching is owned by the hosts-container runtime scope. |
-| `internal/filtering/dnsrewrite_test.go::TestDNSFilter_CheckHostRules_dnsrewrite` | `dnsrewrite_rule` | Fixed `$dnsrewrite` A rule and `RewriteRule` result. Full DNS rewrite type matrix remains open. |
-| `internal/filtering/rewrites_internal_test.go::TestRewrites` | `legacy_rewrite`; `rewrite_beats_block` (partial) | Wildcard A rewrite, and a rewrite returning before a matching block rule. |
-| `::TestRewritesLevels`; `::TestRewritesExceptionCNAME`; `::TestRewritesExceptionIP`; `::TestLegacyRewrite_trailingDot` | PARTIAL | Only a legacy wildcard rewrite is fixed. Level precedence, CNAME/IP exceptions, and trailing-dot cases remain open. |
-| `internal/filtering/filter_internal_test.go::TestDNSFilter_Update`; `::TestFilterYAML_EnsureName` | NOT_REPRESENTABLE | Runtime filter updates/name normalization are config/storage operations not exposed by `filter_check`; source: `internal/filtering/filter.go::DNSFilter.Update` and `filter_internal_test.go`. |
-| `internal/filtering/rulelist/engine_test.go::TestEngine_Refresh` | `TestEngineRefreshReplacesRulesOracle` | Real refresh with local HTTP stub, including replacement semantics. |
-| `internal/filtering/rulelist/filter_test.go::TestFilter_Refresh`; `internal/filtering/rulelist/storage_test.go::TestStorage_Refresh` | PARTIAL | Engine refresh is covered end to end; direct Filter and Storage refresh error/metadata cases are not exposed by current oracle operations. |
-| `internal/filtering/rulelist/textengine_test.go::TestNewTextEngine`; `internal/filtering/rulelist/rulelist_test.go::TestIDs` | NOT_REPRESENTABLE | Parser/storage construction and ID generation are not DNS check inputs; source: `internal/filtering/rulelist/{textengine.go,rulelist.go}`. |
-| `internal/filtering/rulelist/parser_test.go::TestParser_Parse`; `::TestParser_Parse_writeError`; `::TestParser_Parse_checksums`; `::FuzzParser_Parse` | NOT_REPRESENTABLE | Rule-list parser output, write failures, checksums, and fuzz corpus need a parser-specific oracle operation; `filter_check` only accepts already-materialized rule text. Fuzz target was not run in this Go-only audit. |
-| `internal/filtering/rewrite/item_internal_test.go::TestItem_equal`; `::TestItem_toRule` | NOT_REPRESENTABLE | Rewrite storage item serialization/equality is outside DNS response inputs; source: `internal/filtering/rewrite/item.go`. |
-| `internal/filtering/rewrite/storage_internal_test.go::TestNewDefaultStorage`; `::TestDefaultStorage_CRUD`; `::TestDefaultStorage_MatchRequest`; `::TestDefaultStorage_MatchRequest_Levels`; `::TestDefaultStorage_MatchRequest_ExceptionCNAME`; `::TestDefaultStorage_MatchRequest_ExceptionIP` | PARTIAL | DNS-facing legacy and `$dnsrewrite` cases exist. Default rewrite storage CRUD, levels, and exception semantics are not represented by the fixed oracle. |
-| `internal/filtering/hashprefix/cache_internal_test.go::TestCacheItem`; `internal/filtering/hashprefix/hashprefix_internal_test.go::TestChcker_getQuestion`; `::TestHostnameToHashes`; `::TestChecker_storeInCache`; `::TestChecker_Check` | PARTIAL | Safe Browsing and parental fixed stub hits exist. Hash construction, TXT question format, cache hits/expiry, and transport errors are open. |
-| `internal/filtering/safesearch/safesearch_internal_test.go::TestSafeSearch`; `::TestSafeSearchCacheYandex`; `internal/filtering/safesearch/safesearch_test.go::TestDefault_CheckHost_google` | `safe_search_google`; Rust unit `built_in_safe_search_rules_match_go_providers` | Google CNAME and all seven built-in provider lists are covered; cache behavior remains open. |
-| `internal/filtering/safesearch/safesearch_test.go::TestDefault_CheckHost_yandex`; `::TestDefault_CheckHost_duckduckgoAAAA`; `::TestDefault_Update` | Rust unit `built_in_safe_search_rules_match_go_providers` (partial) | Yandex A/AAAA and DuckDuckGo AAAA provider results are covered; cache invalidation and dynamic update semantics remain open. |
-| `internal/filtering/idgenerator_internal_test.go::TestIDGenerator_Fix`; `internal/filtering/path_unix_internal_test.go::TestPathInAnyDir` | NOT_APPLICABLE | Internal ID repair and platform path helper are not runtime DNS behavior. Unix variant ran; Windows-only variant is build-tagged and was not run here. |
-| `internal/filtering/rewritehttp_test.go::TestDNSFilter_HandleRewriteHTTP`; `::TestDNSFilter_HandleRewriteHTTP_errors`; `::TestDNSFilter_HandleRewriteSettings` | SCOPE 12 | Admin HTTP handlers; keep with `agh-home` route tests, not scope 7 runtime filtering. |
-| `internal/filtering/http_internal_test.go::TestDNSFilter_handleFilteringSetURL`; `::TestDNSFilter_handleSettings`; `::TestDNSFilter_handleSafeBrowsingStatus`; `::TestDNSFilter_handleParentalStatus`; `::TestDNSFilter_HandleCheckHost` | SCOPE 12 | Admin HTTP handlers; keep with `agh-home` route tests, not scope 7 runtime filtering. |
-| Blocked-service weekly pause schedule (`internal/filtering/blocked.go::ApplyBlockedServices`) | `blocked_service_list`; `blocked_service_schedule_paused`; `partial_day_blocked_service_schedule_matches_live_go` (partial) | Empty schedule blocks; a full-week UTC pause does not; a live-Go oracle case builds a two-hour partial UTC interval around the current minute and populates an adjacent weekday when it crosses midnight. Named timezone/DST and deterministic interval-edge matrices remain open. |
+| `tests/oracle.rs` | `rust/oracle/runtime` (`filter_check`) | the whole `filtering.Result` |
+| `src/download.rs` | `rust/oracle/filtering/parser` | parser output, counts, checksum, title, error |
+| `tests/ops.rs` | `rust/oracle/filtering/ops` | status and body of the HTTP handlers over random operation sequences |
+| `tests/rewrite.rs::catalogue_is_generated_from_go` | `rust/oracle/filtering/gencatalogue` | the blocked-service catalogue |
 
-`go test` and `go vet` evidence is recorded in [`../runtime/HANDOFF.md`](../runtime/HANDOFF.md). All rows marked PARTIAL, NOT_REPRESENTABLE, or SCOPE 12 remain visibly unproven for Rust parity.
+`AGH_FUZZ_SECS` and `AGH_FUZZ_SEED` set the length and seed of the three
+randomized tests. `cases.jsonl`, `golden.jsonl`, `cases_test.go` and
+`refresh_test.go` here are the earlier fixed cases.

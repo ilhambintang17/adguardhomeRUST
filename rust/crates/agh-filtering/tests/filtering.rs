@@ -779,3 +779,30 @@ fn safe_search_disabled_and_update() {
         assert!(!ss.check_host("www.yandex.com", TYPE_A).unwrap().is_filtered);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parallel_safe_browsing() {
+    let (sb, _) = checker(SB_BLOCKED, "sb.dns.adguard.com.");
+    let env = Arc::new(env(|conf| conf.safe_browsing_checker = Some(sb), "", ""));
+    let tasks: Vec<_> = (0..100)
+        .map(|_| {
+            let env = Arc::clone(&env);
+            tokio::spawn(async move {
+                let mut setts = settings();
+                setts.safe_browsing_enabled = true;
+                for (host, want) in [
+                    (SB_BLOCKED, true),
+                    ("test.wmconvirus.narod.ru", true),
+                    ("yandex.ru", false),
+                    (PC_BLOCKED, false),
+                ] {
+                    let r = check(&env, host, TYPE_A, &setts).await;
+                    assert_eq!(r.is_filtered, want, "{host}");
+                }
+            })
+        })
+        .collect();
+    for task in tasks {
+        task.await.unwrap();
+    }
+}
