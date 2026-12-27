@@ -454,6 +454,42 @@ async fn fixed_cases_match_go() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn filtered_cname_with_dnssec_keeps_do_and_querylog() {
+    // The query name passes pre-request filtering; the CNAME target is blocked
+    // only after the upstream reply. Repetition also exercises the cache path.
+    let case = json!({
+        "case_id": "filtered_laptop_lan_cname_dnssec_do",
+        "op": "dnsforward_script",
+        "dnsforward": {
+            "filtering": {
+                "block_filters": [{"id": 7, "data": "||blocked.test^\n"}],
+                "filtering_enabled": true,
+                "protection_enabled": true
+            },
+            "stub_records": [{"host": "Laptop.LAN", "cname": "blocked.test"}],
+            "cache": true,
+            "dnssec": true,
+            "queries": [
+                {"host": "Laptop.LAN", "qtype": 5},
+                {"host": "Laptop.LAN", "qtype": 5}
+            ]
+        }
+    });
+    let go = Oracle::start().run(&case);
+    let raw = go["steps"][0]["raw_packet"]
+        .as_str()
+        .expect("Go response packet");
+    let expected = Msg::unpack(&unbase64(raw)).expect("unpack Go response");
+    assert!(
+        expected.edns0().is_some_and(|opt| opt.do_bit()),
+        "Go oracle response must retain the DNSSEC DO bit"
+    );
+
+    let diffs = compare(&case, &go).await;
+    assert!(diffs.is_empty(), "{}", diffs.join("\n"));
+}
+
 struct Rng(u64);
 
 impl Rng {

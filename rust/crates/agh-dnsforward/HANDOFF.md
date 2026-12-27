@@ -70,6 +70,12 @@ Fields needed from `agh-dnsproxy` (being added on branch `s3-dnsproxy`): `Reques
 
 Open failure (`AGH_FUZZ_SECS=60`, seed 2026122701, case 7, with cache and DNSSEC): for a filtered `Laptop.LAN` CNAME query Go answers with an OPT record (DO set) and Rust without; the query log differs too. Not analysed. The failing case is in `target/slots/*/tmp/dnsforward-failed.json`.
 
+## Deterministic regression staged (2026-12-27)
+
+- Added `filtered_cname_with_dnssec_keeps_do_and_querylog` in `tests/oracle.rs`. It constructs a filtered `Laptop.LAN` CNAME response with cache and DNSSEC enabled, repeats the query, calls the live Go oracle, asserts that Go's response has the DO bit, then compares Rust response packets and query logs.
+- This is test-only: no production code or recorded `cases.jsonl` / `golden.jsonl` files changed. The expected RED against Rust is **unverified** because the Cargo slot is held by A2; the Go assertion itself is also unrun.
+- Pending focused command from `rust/`: `sh tools/slot.sh cargo test -p agh-dnsforward --test oracle filtered_cname_with_dnssec_keeps_do_and_querylog -- --exact --nocapture`.
+
 Not run since the last edits: fmt check, clippy, `--lib --test behavior`, the fixed oracle cases, the Go tests of `rust/oracle/dnsforward`, the 600 s differential, aarch64 (blocked).
 
 Next commands, from `rust/` (S is `/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh`):
