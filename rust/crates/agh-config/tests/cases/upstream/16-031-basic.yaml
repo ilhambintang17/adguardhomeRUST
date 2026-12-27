@@ -1,0 +1,3 @@
+dns:
+  statistics_interval: 1
+schema_version: 15

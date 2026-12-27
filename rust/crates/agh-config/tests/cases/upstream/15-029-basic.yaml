@@ -1,0 +1,6 @@
+dns:
+  querylog_enabled: true
+  querylog_file_enabled: true
+  querylog_interval: 2160h
+  querylog_size_memory: 1000
+schema_version: 14

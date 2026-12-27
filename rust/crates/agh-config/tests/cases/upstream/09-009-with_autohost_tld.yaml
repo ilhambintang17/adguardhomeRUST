@@ -1,0 +1,3 @@
+dns:
+  autohost_tld: foo
+schema_version: 8

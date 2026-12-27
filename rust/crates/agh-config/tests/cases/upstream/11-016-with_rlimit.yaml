@@ -1,0 +1,2 @@
+rlimit_nofile: 42
+schema_version: 10

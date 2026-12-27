@@ -1,0 +1,4 @@
+dns:
+  blocked_services:
+    - .inf
+? s`chema_version: 18446744073709551616

@@ -1,0 +1,4 @@
+dns:
+  all_servers: false
+  fastest_addr: false
+schema_version: 27

@@ -80,6 +80,34 @@ rule list as bytes and returns references into the stored snapshot.
 - `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo fmt --manifest-path rust/Cargo.toml --all --check` — PASS.
 - `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings` — PASS.
 - `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup cargo check --manifest-path rust/Cargo.toml --workspace --target aarch64-unknown-linux-gnu` — PASS.
+- Per-rule RSS and query timing used the identical synthetic 100,000-rule list
+  `||adN.blocked.example^`, with five alternating Go/Rust release runs and no
+  concurrent builds. Both used `RUSTUP_TOOLCHAIN=1.97`,
+  `CARGO_BUILD_JOBS=2`, and worktree-local `TMPDIR=rust/target/tmp-urlfilter-a1-current`;
+  Go also used `GOCACHE=rust/target/go-cache-urlfilter-a1-current`. The exact
+  command tails were `sh rust/tools/slot.sh --solo go run
+  ./rust/oracle/urlfilter --bench-rules=100000` and `sh
+  rust/tools/slot.sh --solo cargo run --release --manifest-path rust/Cargo.toml
+  -p agh-urlfilter --example memory_per_rule -- 100000`.
+  Rust measured `/proc/self/smaps_rollup` RSS after indexing and one hit pass;
+  bytes/rule is `(warmed_kib - baseline_kib) * 1024 / 100000`, matching Go's
+  calculation. Each pair (Go; Rust) recorded:
+  1. `baseline/warmed KiB 8120/668640; 6763.72 B/rule; cold/hit/miss ns
+     16505.4/3653.5/1525.7`; `2660/18132; 158.43 B/rule;
+     373.1/388.2/365.6`.
+  2. `7964/680668; 6888.49 B/rule; 16601.2/3535.5/1565.3`;
+     `2680/18112; 158.02 B/rule; 392.6/401.8/388.7`.
+  3. `8004/674424; 6824.14 B/rule; 16667.7/3540.0/1496.0`;
+     `2704/18100; 157.66 B/rule; 397.2/380.0/393.8`.
+  4. `8140/691580; 6998.43 B/rule; 16867.8/3569.3/1670.7`;
+     `2688/18044; 157.25 B/rule; 395.3/386.1/355.3`.
+  5. `8008/679476; 6875.83 B/rule; 16365.6/3391.7/1459.8`;
+     `2628/18140; 158.84 B/rule; 383.2/372.8/357.5`.
+  Medians: Go `679476 KiB`, `6875.83 B/rule`, `16601.2/3540.0/1525.7 ns`
+  cold/hit/miss; Rust `18112 KiB`, `158.02 B/rule`,
+  `392.6/386.1/365.6 ns`. Rust used 43.51x fewer RSS bytes per rule on this
+  corpus; this synthetic result does not replace the coordinator's final
+  multi-scenario benchmark.
 - `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test --manifest-path rust/Cargo.toml -p agh-urlfilter --test oracle -- --nocapture` — PASS; 5,866 fixed, 3,752,928 generated, 0 differences, 600.011494471s fuzz time, test total 601.06s.
 - Plain `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp-urlfilter-followup cargo test --manifest-path rust/Cargo.toml --workspace` — BLOCKED at `agh-sys/tests/service.rs::services_same_as_go`: `[rootlesskit:parent] error: failed to setup UID/GID map: newuidmap 385838 [0 1000 1 1 100000 65536] failed: newuidmap: write to uid_map failed: Operation not permitted`; test then panicked with `rootlesskit unshare -nm does not work here; set AGH_SKIP_NAMESPACE_TESTS=1 to skip`. No skip variable was set.
 - Full workspace suite — PASS with a temporary adapter in `rust/target/tmp-urlfilter-followup/bin/rootlesskit`:
@@ -95,8 +123,9 @@ rule list as bytes and returns references into the stored snapshot.
 
 ## Remaining work
 
-- The coordinator owns the solo benchmark window. Per-rule memory and
-  performance measurement have not been run here.
+- The per-rule synthetic memory and timing check above is complete. The
+  coordinator still owns the final multi-scenario benchmark and its median
+  comparisons against the full Go binary and `goslice`.
 - Independent review is pending. Do not treat this handoff as a review.
 - Direct workspace execution still hits the host UID-map permission above; the same full suite passes with the temporary native-unshare adapter.
 

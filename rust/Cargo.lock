@@ -27,6 +27,18 @@ name = "agh-bbolt"
 version = "0.108.0"
 
 [[package]]
+name = "agh-config"
+version = "0.108.0"
+dependencies = [
+ "agh-base",
+ "agh-json",
+ "agh-os",
+ "base64 0.22.1",
+ "bcrypt",
+ "serde_json",
+]
+
+[[package]]
 name = "agh-dnscrypt"
 version = "0.108.0"
 dependencies = [
