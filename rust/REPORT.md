@@ -120,3 +120,10 @@ Urutan pekerjaan berikutnya dan pembagian tiga subagen ada di [PROMPT-LANJUT.md]
 - `cargo test --workspace` dengan adapter `unshare -Urnm`: 236 lulus, 0 gagal, 1 ignored, 38 suite, tanpa skip.
 - Tiga tanda `features.done` dari branch itu dicabut: buktinya tes crate, belum ada binary aplikasi Rust yang menjalankan fitur tersebut. `features.py` 0/447.
 - Review `prep-config` dan `prep-runtime`: ISSUES (celah oracle yang meloloskan port salah). Belum digabung; perbaikan config berjalan.
+
+## 2026-12-27: merge `prep-config`
+
+- `prep-config` `6b20ba85` (perbaikan temuan review: subkasus migrasi, dump hosts utuh, jam sesi, golden config home, TLS server_name/mismatch) digabung di `d37100a8`.
+- Sebelum merge: `go test -count=1 ./rust/oracle/config ./internal/configmigrate` dan `go vet` lulus (diverifikasi koordinator).
+- Sesudah merge: `sh rust/target/coord/gate.sh` → 236 lulus, 0 gagal, 1 ignored, 38 suite.
+- Tetap terbuka (tak terjangkau API ekspor): enumerasi interface, `HasStaticIP` Linux, `configFilePath`, glob `pathsToPatterns`, state map parsial setelah migrasi gagal. Belum ada parity Rust.
