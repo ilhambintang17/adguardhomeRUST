@@ -33,9 +33,15 @@ behavior. The branch `prep-dhcp` is local and unmerged.
   permitted`, Rust reports `no such network interface`. Native `unshare -Urnm`
   and the temporary `rootlesskit unshare -nm` adapter both return
   `unshare: Operation not permitted`.
-- Differential fuzz after the parser/source fixes: seed `2026122601`, 601.31 s,
-  11,500 sequences, 396,097 steps, 194,833 writes, 0 Go panics, statuses
-  `{200, 400}`. The coordinator requested an independent rerun.
+- Coordinator rerun of `cargo test --offline --manifest-path rust/Cargo.toml
+  -p agh-dhcp`: unit 5/5, database 42/42, service 8/9. The sole failure is
+  still `configuration_requests_match_go` at case 0 step 69, for the host
+  namespace error text above. The initial run without writable `GOCACHE`
+  failed because Go attempted to write its read-only default cache; the rerun
+  used `GOCACHE=rust/target/coord-dhcp-cache` and reached all tests.
+- Coordinator differential fuzz rerun: seed `2026122601`, 601.28 s,
+  11,650 sequences, 401,612 steps, 197,530 writes, 0 Go panics, statuses
+  `{200, 400}`. `random_sequences_match_go` passed.
 - `cargo fmt -p agh-dhcp -- --check`: PASS.
 - `cargo clippy -p agh-dhcp --all-targets -- -D warnings`: PASS.
 - `cargo check --target aarch64-unknown-linux-gnu -p agh-dhcp`: PASS.
@@ -45,7 +51,6 @@ All Cargo commands used `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2` through
 
 ## Remaining gaps / next actions
 
-- Repeat the full DHCP fuzz from seed `2026122601` under coordinator review.
 - Namespace/veth evidence is stale: the historical 28-frame-per-side run
   predates the current code, and this environment cannot execute `unshare`.
 - Permission/read/write I/O failures and their exact Go error text are not
