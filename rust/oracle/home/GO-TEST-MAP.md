@@ -1,9 +1,8 @@
 # Scope 12 Go test map: home routes and application
 
-This is a Go-source inventory for planning the Scope 12 oracle. It is not proof
-of Rust parity. At the audited HEAD, `rust/oracle/home/` and
-`rust/crates/agh-home/` did not exist. No new Go oracle or test was added in this
-preparation change.
+This is a Go-source inventory for Scope 12. It is not proof of Rust parity.
+`rust/oracle/home/` now contains a profile-only live Go oracle. The
+`agh-home` crate and all Rust route comparisons remain absent.
 
 `internal/home` installs routes on a shared mux. The module tests listed below
 often call a handler directly and therefore do not cover the application mux,
@@ -19,6 +18,8 @@ Status labels:
 - **UNTESTED IN GO**: no direct test for that route behavior was found in the
   listed Go package; do not invent an expected response.
 - **BLOCKED SIDE EFFECT**: do not call the real host/network/updater path.
+- **GO ORACLE PASS**: the input ran against the live Go handler/mux and the
+  test passed; this is Go-side evidence only.
 
 ## Group 1 — auth, session, install, profile, mobileconfig
 
@@ -26,7 +27,7 @@ Status labels:
 |---|---|---|---|
 | `POST /control/login`, `GET /control/logout` | `internal/home/authhttp_internal_test.go::TestAuth_ServeHTTP_firstRun`, `::TestAuth_ServeHTTP_auth`, `::TestAuth_ServeHTTP_logout`, `::TestAuthMiddlewareDefault`, `::TestAuthMiddlewareDefault_public`; `internal/home/authglinet_internal_test.go::TestAuthMiddlewareGLiNet`; `internal/home/auth_internal_test.go::TestAuth_UsersList`; `internal/home/authratelimiter_internal_test.go::TestAuthRateLimiter_Cleanup`, `::TestAuthRateLimiter_Check`, `::TestAuthRateLimiter_Inc`, `::TestAuthRateLimiter_Remove` | NO RUST HOME ORACLE | Auth tests exercise cookie/basic-auth, first-run redirects, public routes, logout, and rate limiting at handler/middleware boundaries. No home route differential for cookie attributes, complete status/header/body, session persistence/reopen, or combined mux policy. Use a temporary sessions DB and dummy credentials. |
 | `GET /control/install/get_addresses`, `POST /control/install/check_config`, `POST /control/install/configure`, `/install.html` | `internal/home/authhttp_internal_test.go::TestAuth_ServeHTTP_firstRun` subtests `get_addresses`, `check_config`, `configure`; the root/install/mobileconfig rows in the same test assert first-run redirect behavior | NO RUST HOME ORACLE | The three endpoint cases mostly assert status for minimal requests; no successful configure/rollback matrix. `get_addresses` reads real interface inventory; check/configure can run `autofix`, set a static IP, bind DNS/web ports, start modules, create users, and write config. Keep those effects blocked. |
-| `GET /control/profile`, `PUT /control/profile/update` | `internal/home/profilehttp_internal_test.go::TestWeb_HandleGetProfile`, `::TestWeb_HandlePutProfile`; auth wrapper cases in `TestAuth_ServeHTTP_auth` and `TestAuth_ServeHTTP_logout` | NO RUST HOME ORACLE | Profile PUT directly fixes method/content-type/body/language/theme errors and a successful config modifier callback. Missing app-level auth + mux + JSON response parity. |
+| `GET /control/profile`, `PUT /control/profile/update` | `internal/home/profilehttp_internal_test.go::TestWeb_HandleGetProfile`, `::TestWeb_HandlePutProfile`; auth wrapper cases in `TestAuth_ServeHTTP_auth` and `TestAuth_ServeHTTP_logout` | **GO ORACLE PASS**, `profile_cases.jsonl` and `profile_overlay.go.overlay`; still NO RUST HOME ORACLE | The live oracle calls the installed-mode mux with `webMw` and auth middleware, records raw headers/body/config state, and writes the handler update through a recording `ConfigModifier` to a test-owned temp file. Userless GET, protected unauthenticated GET, successful PUT, no-op PUT, method/content-type/body/language/theme validation are included. It does not compare Rust. |
 | `/apple/doh.mobileconfig`, `/apple/dot.mobileconfig` | `internal/home/mobileconfig_internal_test.go::TestMobileConfigHandler_HandleMobileConfigDoH`, `::TestMobileConfigHandler_HandleMobileConfigDoT`; first-run redirect cases in `TestAuth_ServeHTTP_firstRun` | NO RUST HOME ORACLE | Existing tests target handler payloads; no application wrapper/mux comparison. Check generated UUID/payload identifiers before choosing deterministic comparison; do not normalize without source-backed justification. |
 
 Cross-cutting Go tests: `internal/home/middlewares_internal_test.go::TestLimitRequestBody`, `internal/home/authhttp_internal_test.go::TestRealIP`. These do not prove the whole request path.
@@ -61,6 +62,49 @@ Cross-cutting Go tests: `internal/home/middlewares_internal_test.go::TestLimitRe
 | Main/service lifecycle, signals, reload, logging | `internal/home/home_internal_test.go::TestMain` is package test setup, not an app lifecycle test. No direct signal/service lifecycle test was found in `internal/home`. | No Scope 12 oracle | UNTESTED IN GO for end-to-end lifecycle, SIGHUP reload, shutdown, and output behavior. Keep signals inside test-owned channels; never signal host services. |
 | Mux and transport wrapper | `internal/home/doh_internal_test.go::TestWebAPI_wrapMux`; `internal/home/middlewares_internal_test.go::TestLimitRequestBody`; `internal/home/httpclient_internal_test.go::TestCustomUserAgentTransport_RoundTrip` | No Scope 12 oracle | These are component tests, not full route registration or middleware composition. |
 | Embedded frontend/static files | `main.go` embeds `build`; no Go test for full embedded artifact contents or browser workflow was found under `internal/home`. | No Scope 12 oracle | Keep `client_v2/` unchanged. Future smoke test may request the existing embedded index/assets; full E2E remains a Scope 13 gate. |
+
+## Implemented Go oracle: profile routes
+
+`profile_oracle.go` builds an overlay mapping a virtual test file into
+`internal/home`; no file under `internal/` is edited. The overlay test reads
+`profile_cases.jsonl` and emits one `AGH_HOME_PROFILE_ORACLE<TAB>JSON` line per
+input with method/path/request body, Go status, response headers/body, config
+before/after, modifier call count, and the recorded temp config snapshot. The
+input file contains requests only; there is no synthetic body/header golden.
+The test asserts statuses already covered by Go tests and checks that only the
+first valid config change invokes `ConfigModifier.Apply`. The temporary JSON
+file records the two profile fields; it does not test Go YAML serialization or
+the production config writer.
+
+| Input case | Go status | Additional observed behavior |
+|---|---:|---|
+| `get_userless_initial` | 200 | Raw userless profile JSON and headers captured. |
+| `put_basic` | 200 | Config changes from empty language/theme to `en`/`auto`; modifier writes one temp snapshot. |
+| `get_after_put` | 200 | GET returns updated language/theme. |
+| `put_unchanged` | 200 | No second modifier call. |
+| `put_invalid_method` | 405 | Exact Go method error, headers, and body emitted. |
+| `put_invalid_content_type`, `put_empty_body` | 415 | Exact Go error responses emitted; config unchanged. |
+| `put_invalid_language`, `put_invalid_theme`, `put_null_theme`, `put_empty_theme` | 400 | Exact Go error responses emitted; config unchanged. |
+| `get_protected_without_session` | 401 | Auth wrapper denies configured-user route without a session. |
+
+Executed from the repository root with a fresh writable temporary directory:
+
+```sh
+set -eu
+tmpdir=$(mktemp -d /tmp/agh-home-profile-s1os-XXXXXX)
+trap 'rm -rf "$tmpdir"' EXIT
+GOCACHE="$tmpdir/gocache" TMPDIR="$tmpdir" rtk go run ./rust/oracle/home/profile_oracle.go
+```
+
+The runner invokes only `TestHomeProfileOracle`,
+`TestWeb_HandleGetProfile`, and `TestWeb_HandlePutProfile` in
+`./internal/home`, with `-count=1 -v -overlay <temporary overlay>`. Result:
+PASS; the two upstream tests and the 12-input oracle passed. The actual run used
+an isolated `/tmp/agh-home-profile-s1os-*` directory and removed it afterwards.
+
+Not covered by this oracle: a successful authenticated profile GET with a
+session/name, login/logout, first-run install, mobileconfig, and any Rust
+comparison. These remain open.
 
 ## Oracle-first queue
 

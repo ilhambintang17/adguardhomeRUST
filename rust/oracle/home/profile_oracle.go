@@ -1,0 +1,77 @@
+// Command profile_oracle runs the live Go home profile handlers through their
+// real ServeMux and middleware, without changing files under internal/.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+)
+
+func main() {
+	if err := run(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) (err error) {
+	root, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("get working directory: %w", err)
+	}
+	if _, err = os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		return fmt.Errorf("run from repository root: %w", err)
+	}
+
+	tempDir, err := os.MkdirTemp("", "agh-home-profile-oracle-")
+	if err != nil {
+		return fmt.Errorf("create overlay directory: %w", err)
+	}
+	defer func() {
+		if removeErr := os.RemoveAll(tempDir); err == nil && removeErr != nil {
+			err = fmt.Errorf("remove overlay directory: %w", removeErr)
+		}
+	}()
+
+	virtualTest := filepath.Join(root, "internal", "home", "zz_oracle_home_profile_test.go")
+	replacement := filepath.Join(root, "rust", "oracle", "home", "profile_overlay.go.overlay")
+	overlayData, err := json.Marshal(struct {
+		Replace map[string]string `json:"Replace"`
+	}{Replace: map[string]string{virtualTest: replacement}})
+	if err != nil {
+		return fmt.Errorf("marshal Go overlay: %w", err)
+	}
+	overlayPath := filepath.Join(tempDir, "overlay.json")
+	if err = os.WriteFile(overlayPath, overlayData, 0o600); err != nil {
+		return fmt.Errorf("write Go overlay: %w", err)
+	}
+
+	cmd := exec.CommandContext(
+		ctx,
+		"go",
+		"test",
+		"-count=1",
+		"-v",
+		"-overlay",
+		overlayPath,
+		"-run",
+		"^(TestHomeProfileOracle|TestWeb_HandleGetProfile|TestWeb_HandlePutProfile)$",
+		"./internal/home",
+	)
+	cmd.Dir = root
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Env = append(os.Environ(),
+		"AGH_HOME_PROFILE_ORACLE=1",
+		"AGH_HOME_PROFILE_CASES="+filepath.Join(root, "rust", "oracle", "home", "profile_cases.jsonl"),
+	)
+	if err = cmd.Run(); err != nil {
+		return fmt.Errorf("run Go profile oracle: %w", err)
+	}
+
+	return nil
+}

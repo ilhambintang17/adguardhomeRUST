@@ -1,0 +1,235 @@
+//go:build linux
+
+// This file is overlaid into internal/home for a live Go profile-route oracle.
+// It only constructs in-memory handlers and uses test-owned temporary files.
+package home
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AdguardTeam/AdGuardHome/internal/aghhttp"
+	"github.com/AdguardTeam/AdGuardHome/internal/aghtest"
+	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
+	"github.com/AdguardTeam/AdGuardHome/internal/aghuser"
+	"github.com/AdguardTeam/golibs/testutil"
+	"github.com/stretchr/testify/require"
+)
+
+type homeProfileOracleCase struct {
+	ID          string `json:"id"`
+	Auth        string `json:"auth"`
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	ContentType string `json:"content_type"`
+	Body        string `json:"body"`
+}
+
+type homeProfileOracleState struct {
+	Language string `json:"language"`
+	Theme    string `json:"theme"`
+}
+
+type homeProfileOracleObservation struct {
+	ID             string                 `json:"id"`
+	Auth           string                 `json:"auth"`
+	Method         string                 `json:"method"`
+	Path           string                 `json:"path"`
+	RequestBody    string                 `json:"request_body"`
+	Status         int                    `json:"status"`
+	Headers        http.Header            `json:"headers"`
+	ResponseBody   string                 `json:"response_body"`
+	ConfigBefore   homeProfileOracleState `json:"config_before"`
+	ConfigAfter    homeProfileOracleState `json:"config_after"`
+	ApplyCalls     int                    `json:"apply_calls"`
+	RecordedConfig string                 `json:"recorded_config,omitempty"`
+}
+
+func TestHomeProfileOracle(t *testing.T) {
+	if os.Getenv("AGH_HOME_PROFILE_ORACLE") != "1" {
+		t.Skip("run through rust/oracle/home/profile_oracle.go")
+	}
+
+	storeGlobals(t)
+	t.Setenv("ADGUARD_HOME_DEFAULT_WEB_PORT", "18080")
+	config.Language = ""
+	config.Theme = ""
+
+	casesPath := os.Getenv("AGH_HOME_PROFILE_CASES")
+	require.NotEmpty(t, casesPath)
+	casesFile, err := os.Open(casesPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, casesFile.Close()) })
+
+	statePath := filepath.Join(t.TempDir(), "profile-config.json")
+	applyCalls := 0
+	var recordedConfig string
+	var modifierErr error
+	configModifier := &aghtest.ConfigModifier{
+		OnApply: func(_ context.Context) {
+			applyCalls++
+			state := homeProfileOracleState{Language: config.Language, Theme: config.Theme}
+			data, marshalErr := json.Marshal(state)
+			if marshalErr != nil {
+				modifierErr = marshalErr
+				return
+			}
+			data = append(data, '\n')
+			modifierErr = os.WriteFile(statePath, data, 0o600)
+			if modifierErr == nil {
+				recordedConfig = string(data)
+			}
+		},
+	}
+
+	userlessHandler := newHomeProfileOracleHandler(t, nil, configModifier)
+	protectedUser := &aghuser.User{
+		Login:    aghuser.Login("profile-oracle-user"),
+		Password: aghuser.NewDefaultPassword("unused-oracle-password-hash"),
+		ID:       aghuser.NewUserID(),
+	}
+	protectedHandler := newHomeProfileOracleHandler(t, []*aghuser.User{protectedUser}, &aghtest.ConfigModifier{})
+
+	wantStatus := map[string]int{
+		"get_userless_initial":          http.StatusOK,
+		"put_basic":                     http.StatusOK,
+		"get_after_put":                 http.StatusOK,
+		"put_unchanged":                 http.StatusOK,
+		"put_invalid_method":            http.StatusMethodNotAllowed,
+		"put_invalid_content_type":      http.StatusUnsupportedMediaType,
+		"put_empty_body":                http.StatusUnsupportedMediaType,
+		"put_invalid_language":          http.StatusBadRequest,
+		"put_invalid_theme":             http.StatusBadRequest,
+		"put_null_theme":                http.StatusBadRequest,
+		"put_empty_theme":               http.StatusBadRequest,
+		"get_protected_without_session": http.StatusUnauthorized,
+	}
+	wantApplyCalls := map[string]int{
+		"get_userless_initial":          0,
+		"put_basic":                     1,
+		"get_after_put":                 1,
+		"put_unchanged":                 1,
+		"put_invalid_method":            1,
+		"put_invalid_content_type":      1,
+		"put_empty_body":                1,
+		"put_invalid_language":          1,
+		"put_invalid_theme":             1,
+		"put_null_theme":                1,
+		"put_empty_theme":               1,
+		"get_protected_without_session": 1,
+	}
+
+	scanner := bufio.NewScanner(casesFile)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	for scanner.Scan() {
+		var oracleCase homeProfileOracleCase
+		require.NoError(t, json.Unmarshal(scanner.Bytes(), &oracleCase))
+		require.NotEmpty(t, oracleCase.ID)
+
+		handler := userlessHandler
+		if oracleCase.Auth == "protected" {
+			handler = protectedHandler
+		} else {
+			require.Equal(t, "userless", oracleCase.Auth)
+		}
+
+		before := homeProfileOracleState{Language: config.Language, Theme: config.Theme}
+		var requestBody io.Reader
+		if oracleCase.Body != "" {
+			requestBody = strings.NewReader(oracleCase.Body)
+		}
+		req := httptest.NewRequest(oracleCase.Method, oracleCase.Path, requestBody)
+		if oracleCase.ContentType != "" {
+			req.Header.Set("Content-Type", oracleCase.ContentType)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+
+		want, ok := wantStatus[oracleCase.ID]
+		require.Truef(t, ok, "missing upstream status expectation for %q", oracleCase.ID)
+		require.Equalf(t, want, w.Code, "case %q", oracleCase.ID)
+		wantApply, ok := wantApplyCalls[oracleCase.ID]
+		require.Truef(t, ok, "missing upstream config-update expectation for %q", oracleCase.ID)
+		require.Equalf(t, wantApply, applyCalls, "config modifier calls after case %q", oracleCase.ID)
+		require.NoError(t, modifierErr)
+		after := homeProfileOracleState{Language: config.Language, Theme: config.Theme}
+		if oracleCase.ID == "put_basic" {
+			var requestProfile profileJSON
+			require.NoError(t, json.Unmarshal([]byte(oracleCase.Body), &requestProfile))
+			require.Equal(t, requestProfile.Language, after.Language)
+			require.Equal(t, string(requestProfile.Theme), after.Theme)
+		} else {
+			require.Equalf(t, before, after, "unexpected config change for case %q", oracleCase.ID)
+		}
+
+		observation := homeProfileOracleObservation{
+			ID:           oracleCase.ID,
+			Auth:         oracleCase.Auth,
+			Method:       oracleCase.Method,
+			Path:         oracleCase.Path,
+			RequestBody:  oracleCase.Body,
+			Status:       w.Code,
+			Headers:      w.Header().Clone(),
+			ResponseBody: w.Body.String(),
+			ConfigBefore: before,
+			ConfigAfter:  after,
+			ApplyCalls:   applyCalls,
+		}
+		if recordedConfig != "" {
+			observation.RecordedConfig = recordedConfig
+		}
+		line, marshalErr := json.Marshal(observation)
+		require.NoError(t, marshalErr)
+		fmt.Printf("AGH_HOME_PROFILE_ORACLE\t%s\n", line)
+	}
+	require.NoError(t, scanner.Err())
+}
+
+func newHomeProfileOracleHandler(
+	t *testing.T,
+	users []*aghuser.User,
+	configModifier *aghtest.ConfigModifier,
+) http.Handler {
+	t.Helper()
+
+	tempDir := t.TempDir()
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+	auth, err := newAuth(ctx, &authConfig{
+		baseLogger:     testLogger,
+		rateLimiter:    emptyRateLimiter{},
+		trustedProxies: testTrustedProxies,
+		dbFilename:     filepath.Join(tempDir, "sessions.db"),
+		users:          users,
+		sessionTTL:     time.Minute,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { auth.close(testutil.ContextWithTimeout(t, testTimeout)) })
+
+	tlsManager, err := aghtls.NewDefaultManager(ctx, &aghtls.DefaultManagerConfig{Logger: testLogger})
+	require.NoError(t, err)
+
+	mw := &webMw{}
+	mux := http.NewServeMux()
+	httpReg := aghhttp.NewDefaultRegistrar(mux, mw.wrap)
+	web := newTestWeb(t, &webConfig{
+		auth:           auth,
+		baseLogger:     testLogger,
+		configModifier: configModifier,
+		httpReg:        httpReg,
+		mux:            mux,
+		tlsManager:     tlsManager,
+	})
+	mw.set(web)
+
+	return auth.middleware().Wrap(mux)
+}

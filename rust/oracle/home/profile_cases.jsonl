@@ -1,0 +1,12 @@
+{"id":"get_userless_initial","auth":"userless","method":"GET","path":"/control/profile"}
+{"id":"put_basic","auth":"userless","method":"PUT","path":"/control/profile/update","content_type":"application/json","body":"{\"language\":\"en\",\"theme\":\"auto\"}"}
+{"id":"get_after_put","auth":"userless","method":"GET","path":"/control/profile"}
+{"id":"put_unchanged","auth":"userless","method":"PUT","path":"/control/profile/update","content_type":"application/json","body":"{\"language\":\"en\",\"theme\":\"auto\"}"}
+{"id":"put_invalid_method","auth":"userless","method":"GET","path":"/control/profile/update","content_type":"application/json","body":"{\"language\":\"en\",\"theme\":\"auto\"}"}
+{"id":"put_invalid_content_type","auth":"userless","method":"PUT","path":"/control/profile/update","body":"{\"language\":\"en\",\"theme\":\"auto\"}"}
+{"id":"put_empty_body","auth":"userless","method":"PUT","path":"/control/profile/update","content_type":"application/json","body":""}
+{"id":"put_invalid_language","auth":"userless","method":"PUT","path":"/control/profile/update","content_type":"application/json","body":"{\"language\":\"invalid_lang\",\"theme\":\"auto\"}"}
+{"id":"put_invalid_theme","auth":"userless","method":"PUT","path":"/control/profile/update","content_type":"application/json","body":"{\"language\":\"en\",\"theme\":\"invalid_theme\"}"}
+{"id":"put_null_theme","auth":"userless","method":"PUT","path":"/control/profile/update","content_type":"application/json","body":"{\"language\":\"en\",\"theme\":null}"}
+{"id":"put_empty_theme","auth":"userless","method":"PUT","path":"/control/profile/update","content_type":"application/json","body":"{\"language\":\"en\",\"theme\":\"\"}"}
+{"id":"get_protected_without_session","auth":"protected","method":"GET","path":"/control/profile"}

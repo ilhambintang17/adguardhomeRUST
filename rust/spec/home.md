@@ -146,6 +146,11 @@ requests and temporary files:
 - Existing tests use `httptest` directly in places. A future home oracle must
   additionally exercise the shared mux and wrappers with the same request,
   because direct handler tests do not cover app registration or auth policy.
+- A live Go-only profile oracle is now implemented in
+  `rust/oracle/home/profile_oracle.go`. Its input rows are in
+  `profile_cases.jsonl`; the overlay test records actual Go status, headers,
+  body, config state, and `ConfigModifier` calls after `ServeMux` routing. It
+  has no response golden and proves no Rust behavior.
 - Keep times, session databases, filter inputs, and config files in test-owned
   temporary directories. If a response includes generated identifiers or
   timestamps, first identify the Go source of that value and make the input
@@ -166,6 +171,12 @@ oracle or app replay:
   temporary paths and test-owned signal channels if a pure unit boundary exists.
 - Do not edit `client_v2/`. Frontend smoke checks may serve the already-built
   embedded artifact and assert route/static responses.
+
+The profile oracle passed for userless GET, protected unauthenticated GET,
+valid and unchanged PUT, wrong-method and request-validation errors. It uses
+temporary sessions/config snapshot files. Authenticated profile identity, the
+rest of the route groups, and all Rust comparisons are still open; see
+`rust/oracle/home/GO-TEST-MAP.md` for exact case IDs and status evidence.
 
 ## Smallest implementation order
 

@@ -52,13 +52,28 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Added `rust/spec/home.md` with the four worker groups, the live Go route
   inventory, app/first-run mux behavior, pure request shapes, and explicit
   side-effect boundaries.
-- Added `rust/oracle/home/GO-TEST-MAP.md` mapping exact current Go test names to
-  route behavior and existing module-oracle evidence. `rust/oracle/home/` and
-  `rust/crates/agh-home/` were absent at this worktree HEAD; no Go oracle,
-  fixture, Rust source, or frontend file was added.
-- No Go tests, Cargo, build, fuzz, benchmark, host interface operation, DHCP
-  probe, service command, or updater request was run. The map's missing and
-  blocked rows remain unproven.
-- Next: coordinator defines the shared Scope 12 app harness and Rust crate
-  skeleton; the first Go-backed test should cover auth/profile and the
-  first-run/installed route split before the other three groups are ported.
+- Added `rust/oracle/home/GO-TEST-MAP.md` with exact Go test names and module
+  oracle boundaries. Added a profile-only live Go oracle: input cases in
+  `profile_cases.jsonl`, overlay test in `profile_overlay.go.overlay`, and runner
+  in `profile_oracle.go`. No source under `internal/`, Rust crate, or frontend
+  file was changed.
+- Exact rerun command from repo root, with a fresh writable Go cache and temp
+  directory:
+  ```sh
+  set -eu
+  tmpdir=$(mktemp -d /tmp/agh-home-profile-s1os-XXXXXX)
+  trap 'rm -rf "$tmpdir"' EXIT
+  GOCACHE="$tmpdir/gocache" TMPDIR="$tmpdir" rtk go run ./rust/oracle/home/profile_oracle.go
+  ```
+  It invokes only `TestHomeProfileOracle`, `TestWeb_HandleGetProfile`, and
+  `TestWeb_HandlePutProfile` with `go test -count=1 -v -overlay ...`; all
+  passed, including 12 live profile route cases. Raw Go headers/body and
+  recorded config updates are emitted as JSONL; there is no hand-authored body
+  golden. The actual temporary GOCACHE/TMPDIR was removed.
+- No Cargo, build, fuzz, benchmark, host interface operation, DHCP probe,
+  service command, updater request, or Rust comparison was run. Authenticated
+  profile identity, login/logout, install, mobileconfig, all other route
+  groups, and every Rust route result remain unverified.
+- Next: coordinator defines the shared Scope 12 harness/crate skeleton and
+  reviews the profile oracle before work moves to auth/session or other route
+  groups.
