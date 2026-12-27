@@ -12,6 +12,7 @@ Status: **WIP / partial scope 9**. The crate currently implements bounded in-mem
 - The HTTP oracle includes resolved client-name search, `IsFiltered`/reason disagreement, and generated response values including answer/original answer, DNSSEC, protocol, cache, upstream, client ID, elapsed time, result rule, and service name. These are Go oracle expectations; Rust does not yet model or serialize all those response fields.
 - `pagination_edge_cases_match_go_fallbacks` ports Go's negative offset, both-negative, integer overflow, and limit-plus-offset overflow expectations from `internal/querylog/http_internal_test.go::TestQuerylog_ParseSearchParams_pagination`. Its focused test and the full package suite passed on current source.
 - The package clippy warnings were fixed without changing behavior: the nested optional-reason check is a let-chain, and both descending timestamp sorts use `sort_by_key(Reverse(..))`. No lint allowances or test changes were used for this cleanup.
+- Coordinator rerun on `fb3e9818`: `cargo test --offline --manifest-path rust/Cargo.toml -p agh-querylog` passed 15/15 core tests and doc tests; `cargo fmt --manifest-path rust/Cargo.toml -p agh-querylog -- --check`, `cargo clippy --offline --manifest-path rust/Cargo.toml -p agh-querylog --all-targets -- -D warnings`, and `cargo check --offline --manifest-path rust/Cargo.toml -p agh-querylog --target aarch64-unknown-linux-gnu` all passed. The initial coordinator package command had a missing TMPDIR, then passed unchanged after creating it.
 
 ## Remaining parity gaps
 
