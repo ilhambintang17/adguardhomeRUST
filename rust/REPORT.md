@@ -139,3 +139,9 @@ Urutan pekerjaan berikutnya dan pembagian tiga subagen ada di [PROMPT-LANJUT.md]
 ## 2026-12-27: fuzz ulang agh-os dan agh-sys
 
 `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-os -p agh-sys --test oracle` di `0b6aad94` (adapter namespace, tanpa skip): `agh-os` 45 kasus tetap + 1.814.400 acak, 0 beda, 609,49 s; `agh-sys` 4 tetap + 602.262 acak, 0 beda, 600,46 s. Syarat fuzz 1 jam per parser masih terbuka.
+
+## 2026-12-27: M1 putaran pertama, GAGAL (1 ukuran)
+
+`taskset -c 6-11 python3 rust/bench/bench.py go=… goslice=… rust=… --lists both --rounds 5`, server dipin `taskset -c 0-5` lewat skrip pembungkus, di `e22feda9`. Hasil mentah: `rust/bench/results/m1-e22feda9.{md,json}`.
+Rust menang di QPS, p50, p99, CPU/query dan RSS kecuali `real dot block c=32` p50: rust 149 µs (per putaran 147–150), goslice 137 µs (137–141). Di skenario itu QPS 191k lawan 83k, p99 426 lawan 2.232 µs. M1 belum lulus.
+Temuan: `goslice` dan `agh-slice` tidak menjawab aturan gaya hosts; `agh-go` menjawabnya. Skenario "block" daftar nyata pada kedua irisan jadi meneruskan query.
