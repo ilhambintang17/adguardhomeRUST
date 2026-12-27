@@ -11,7 +11,7 @@ use std::time::Duration;
 use agh_dnsmsg::{MAX_MSG_SIZE, Msg};
 use bytes::Bytes;
 use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
-use http::{HeaderValue, Method, Request as HttpRequest, Response, StatusCode};
+use http::{HeaderValue, Method, Request as HttpRequest, Response, StatusCode, Uri};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::server::conn::{http1, http2};
@@ -205,30 +205,43 @@ async fn answer(
 /// The DNS message of a request, or the status that refuses it. Every path is
 /// served, because dnsproxy registers `/` besides `/dns-query`.
 async fn read_packet(request: HttpRequest<Incoming>) -> Result<Bytes, StatusCode> {
-    match *request.method() {
-        Method::GET => request
-            .uri()
+    let (parts, body) = request.into_parts();
+    let content_type = parts.headers.get(CONTENT_TYPE);
+    match parts.method {
+        Method::GET => decode_doh_packet(&parts.method, &parts.uri, content_type, Bytes::new()),
+        Method::POST => {
+            let packet = Limited::new(body, MAX_MSG_SIZE)
+                .collect()
+                .await
+                .map(http_body_util::Collected::to_bytes)
+                .map_err(|_| StatusCode::BAD_REQUEST)?;
+            decode_doh_packet(&parts.method, &parts.uri, content_type, packet)
+        }
+        method => decode_doh_packet(&method, &parts.uri, content_type, Bytes::new()),
+    }
+}
+
+/// Decodes the common HTTP/1, HTTP/2, and HTTP/3 DoH request forms.
+pub(crate) fn decode_doh_packet(
+    method: &Method,
+    uri: &Uri,
+    content_type: Option<&HeaderValue>,
+    body: Bytes,
+) -> Result<Bytes, StatusCode> {
+    match *method {
+        Method::GET => uri
             .query()
             .and_then(|query| query_value(query, b"dns"))
             .and_then(|value| decode_base64url(&value))
             .filter(|packet| !packet.is_empty())
             .map(Bytes::from)
             .ok_or(StatusCode::BAD_REQUEST),
-        Method::POST => {
-            if request
-                .headers()
-                .get(CONTENT_TYPE)
-                .map(HeaderValue::as_bytes)
-                != Some(DNS_MESSAGE.as_bytes())
-            {
-                return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
-            }
-            Limited::new(request.into_body(), MAX_MSG_SIZE)
-                .collect()
-                .await
-                .map(http_body_util::Collected::to_bytes)
-                .map_err(|_| StatusCode::BAD_REQUEST)
+        Method::POST if content_type.map(HeaderValue::as_bytes) == Some(DNS_MESSAGE.as_bytes()) => {
+            (body.len() <= MAX_MSG_SIZE)
+                .then_some(body)
+                .ok_or(StatusCode::BAD_REQUEST)
         }
+        Method::POST => Err(StatusCode::UNSUPPORTED_MEDIA_TYPE),
         _ => Err(StatusCode::METHOD_NOT_ALLOWED),
     }
 }

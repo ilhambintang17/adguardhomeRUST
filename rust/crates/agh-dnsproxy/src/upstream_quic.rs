@@ -1,0 +1,618 @@
+//! QUIC-based DNS upstream transports.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use agh_dnsmsg::{MAX_MSG_SIZE, Msg};
+use bytes::{Buf, Bytes};
+use http::{Method, Request as HttpRequest, Uri, header::ACCEPT};
+use quinn::{
+    ClientConfig as QuinnClientConfig, Endpoint,
+    crypto::rustls::QuicClientConfig as QuicTlsClientConfig,
+};
+use rustls::ClientConfig;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Mutex;
+use tokio::time::timeout;
+
+use crate::upstream::validate_question;
+use crate::{Error, Exchange, Upstream};
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// A DNS-over-QUIC upstream with a reconnectable shared QUIC connection.
+pub struct DoqUpstream {
+    endpoint: Endpoint,
+    target: SocketAddr,
+    server_name: String,
+    address: String,
+    deadline: Duration,
+    connection: Mutex<Option<quinn::Connection>>,
+    #[cfg(test)]
+    early_data_accepted: AtomicBool,
+}
+
+impl DoqUpstream {
+    /// Creates a DoQ upstream from a resolved address and a TLS client config.
+    pub fn new(
+        target: SocketAddr,
+        server_name: impl Into<String>,
+        mut tls: ClientConfig,
+        deadline: Duration,
+    ) -> Result<Self, Error> {
+        let server_name = server_name.into();
+        tls.alpn_protocols = vec![b"doq".to_vec()];
+        let endpoint = client_endpoint(target, tls)?;
+        Ok(Self {
+            endpoint,
+            target,
+            address: format!(
+                "quic://{}",
+                crate::upstream_tls::authority(&server_name, target.port())
+            ),
+            server_name,
+            deadline: effective_timeout(deadline),
+            connection: Mutex::new(None),
+            #[cfg(test)]
+            early_data_accepted: AtomicBool::new(false),
+        })
+    }
+
+    async fn request(&self, request: &Msg) -> Result<Msg, Error> {
+        let mut wire = request
+            .pack()
+            .map_err(|error| Error::new(error.to_string()))?;
+        wire[..2].copy_from_slice(&0u16.to_be_bytes());
+        let mut allow_0rtt = true;
+        for attempt in 0..=2 {
+            let (connection, cached, early_data) = self.connection(allow_0rtt).await?;
+            let used_early_data = early_data.is_some();
+            let result = self.exchange_connection(&connection, request, &wire).await;
+            let early_rejected = if let Some(accepted) = early_data {
+                let accepted = timeout(self.deadline, accepted)
+                    .await
+                    .map_err(|_| Error::new("exchanging over quic: i/o timeout"))?;
+                #[cfg(test)]
+                self.early_data_accepted.store(accepted, Ordering::Relaxed);
+                !accepted
+            } else {
+                false
+            };
+            let should_retry = early_rejected || ((cached || used_early_data) && result.is_err());
+            if !should_retry || attempt == 2 {
+                return result;
+            }
+            connection.close(0u32.into(), b"retrying failed cached connection");
+            self.clear_connection(&connection).await;
+            allow_0rtt = !used_early_data && !early_rejected;
+        }
+        Err(Error::new("failed to reconnect over quic"))
+    }
+
+    async fn connection(
+        &self,
+        allow_0rtt: bool,
+    ) -> Result<(quinn::Connection, bool, Option<quinn::ZeroRttAccepted>), Error> {
+        let mut current = self.connection.lock().await;
+        if let Some(connection) = current.as_ref() {
+            return Ok((connection.clone(), true, None));
+        }
+        let connecting = self
+            .endpoint
+            .connect(self.target, &self.server_name)
+            .map_err(|error| Error::new(format!("connecting over quic: {error}")))?;
+        let (connection, early_data) = if allow_0rtt {
+            match connecting.into_0rtt() {
+                Ok((connection, accepted)) => (connection, Some(accepted)),
+                Err(connecting) => {
+                    let connection = timeout(self.deadline, connecting)
+                        .await
+                        .map_err(|_| Error::new("exchanging over quic: i/o timeout"))?
+                        .map_err(|error| Error::new(format!("connecting over quic: {error}")))?;
+                    (connection, None)
+                }
+            }
+        } else {
+            let connection = timeout(self.deadline, connecting)
+                .await
+                .map_err(|_| Error::new("exchanging over quic: i/o timeout"))?
+                .map_err(|error| Error::new(format!("connecting over quic: {error}")))?;
+            (connection, None)
+        };
+        *current = Some(connection.clone());
+        Ok((connection, false, early_data))
+    }
+
+    async fn clear_connection(&self, failed: &quinn::Connection) {
+        let mut current = self.connection.lock().await;
+        if current
+            .as_ref()
+            .is_some_and(|connection| connection.stable_id() == failed.stable_id())
+        {
+            *current = None;
+        }
+    }
+
+    async fn exchange_connection(
+        &self,
+        connection: &quinn::Connection,
+        request: &Msg,
+        wire: &[u8],
+    ) -> Result<Msg, Error> {
+        let exchange = async {
+            let (mut send, mut receive) = connection
+                .open_bi()
+                .await
+                .map_err(|error| Error::new(format!("opening quic stream: {error}")))?;
+            send.write_u16(wire.len() as u16)
+                .await
+                .map_err(|error| Error::new(format!("writing quic query length: {error}")))?;
+            send.write_all(wire)
+                .await
+                .map_err(|error| Error::new(format!("writing quic query: {error}")))?;
+            send.finish()
+                .map_err(|error| Error::new(format!("finishing quic query: {error}")))?;
+            let packet = read_quic_frame(&mut receive).await?;
+            let response = Msg::unpack(&packet)
+                .map_err(|error| Error::new(format!("unpacking quic response: {error}")))?;
+            if response.id != 0 {
+                return Err(Error::new("exchanging over quic: dns: id mismatch"));
+            }
+            if !response.response {
+                return Err(Error::new("dns: upstream returned a query"));
+            }
+            validate_question(request, &response)?;
+            Ok(response)
+        };
+        let mut response = timeout(self.deadline, exchange)
+            .await
+            .map_err(|_| Error::new("exchanging over quic: i/o timeout"))??;
+        response.id = request.id;
+        Ok(response)
+    }
+}
+
+async fn read_quic_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>, Error> {
+    let size = usize::from(
+        reader
+            .read_u16()
+            .await
+            .map_err(|error| Error::new(format!("reading quic response length: {error}")))?,
+    );
+    if size == 0 || size > MAX_MSG_SIZE {
+        return Err(Error::new("invalid quic response length"));
+    }
+    let mut packet = vec![0; size];
+    reader
+        .read_exact(&mut packet)
+        .await
+        .map_err(|error| Error::new(format!("reading quic response: {error}")))?;
+    Ok(packet)
+}
+
+impl Upstream for DoqUpstream {
+    fn address(&self) -> &str {
+        &self.address
+    }
+
+    fn exchange<'a>(&'a self, request: &'a Msg) -> Exchange<'a> {
+        Box::pin(self.request(request))
+    }
+}
+
+/// A DNS-over-HTTP/3 upstream.
+pub struct Doh3Upstream {
+    endpoint: Endpoint,
+    target: SocketAddr,
+    server_name: String,
+    uri: Uri,
+    address: String,
+    deadline: Duration,
+    client: Mutex<Option<H3Client>>,
+    #[cfg(test)]
+    early_data_accepted: AtomicBool,
+}
+
+struct H3Client {
+    connection: quinn::Connection,
+    sender: h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
+    _driver: AbortOnDrop,
+}
+
+impl Doh3Upstream {
+    /// Creates an HTTP/3 upstream using the supplied DNS path and TLS config.
+    pub fn new(
+        target: SocketAddr,
+        server_name: impl Into<String>,
+        path: &str,
+        mut tls: ClientConfig,
+        deadline: Duration,
+    ) -> Result<Self, Error> {
+        let server_name = server_name.into();
+        let path = if path.starts_with('/') {
+            path.to_owned()
+        } else {
+            format!("/{path}")
+        };
+        let uri = format!(
+            "https://{}{}",
+            crate::upstream_tls::authority(&server_name, target.port()),
+            path
+        )
+        .parse()
+        .map_err(|error| Error::new(format!("parsing doh uri: {error}")))?;
+        let address = format!(
+            "https://{}{}",
+            crate::upstream_tls::authority(&server_name, target.port()),
+            path
+        );
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let endpoint = client_endpoint(target, tls)?;
+        Ok(Self {
+            endpoint,
+            target,
+            server_name,
+            uri,
+            address,
+            deadline: effective_timeout(deadline),
+            client: Mutex::new(None),
+            #[cfg(test)]
+            early_data_accepted: AtomicBool::new(false),
+        })
+    }
+
+    async fn request(&self, request: &Msg) -> Result<Msg, Error> {
+        let mut wire = request
+            .pack()
+            .map_err(|error| Error::new(error.to_string()))?;
+        wire[..2].copy_from_slice(&0u16.to_be_bytes());
+        let encoded = encode_base64url(&wire);
+        let separator = if self.uri.query().is_some() { "&" } else { "?" };
+        let uri: Uri = format!("{}{separator}dns={encoded}", self.uri)
+            .parse()
+            .map_err(|error| Error::new(format!("parsing doh query uri: {error}")))?;
+        let mut allow_0rtt = true;
+        for attempt in 0..=2 {
+            let (connection, sender, cached, early_data) = self.client(allow_0rtt).await?;
+            let used_early_data = early_data.is_some();
+            let result = timeout(self.deadline, exchange_h3(&sender, &uri, request))
+                .await
+                .map_err(|_| Error::new("exchanging over h3: i/o timeout"))?;
+            let early_rejected = if let Some(accepted) = early_data {
+                let accepted = timeout(self.deadline, accepted)
+                    .await
+                    .map_err(|_| Error::new("exchanging over h3: i/o timeout"))?;
+                #[cfg(test)]
+                self.early_data_accepted.store(accepted, Ordering::Relaxed);
+                !accepted
+            } else {
+                false
+            };
+            let should_retry = early_rejected || ((cached || used_early_data) && result.is_err());
+            if !should_retry || attempt == 2 {
+                return result;
+            }
+            connection.close(0u32.into(), b"retrying failed cached connection");
+            self.clear_client(&connection).await;
+            allow_0rtt = !used_early_data && !early_rejected;
+        }
+        Err(Error::new("failed to reconnect over h3"))
+    }
+
+    async fn client(
+        &self,
+        allow_0rtt: bool,
+    ) -> Result<
+        (
+            quinn::Connection,
+            h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
+            bool,
+            Option<quinn::ZeroRttAccepted>,
+        ),
+        Error,
+    > {
+        let mut current = self.client.lock().await;
+        if let Some(client) = current.as_ref() {
+            return Ok((client.connection.clone(), client.sender.clone(), true, None));
+        }
+        let connecting = self
+            .endpoint
+            .connect(self.target, &self.server_name)
+            .map_err(|error| Error::new(format!("connecting over h3: {error}")))?;
+        let (connection, early_data) = if allow_0rtt {
+            match connecting.into_0rtt() {
+                Ok((connection, accepted)) => (connection, Some(accepted)),
+                Err(connecting) => {
+                    let connection = timeout(self.deadline, connecting)
+                        .await
+                        .map_err(|_| Error::new("exchanging over h3: i/o timeout"))?
+                        .map_err(|error| Error::new(format!("connecting over h3: {error}")))?;
+                    (connection, None)
+                }
+            }
+        } else {
+            let connection = timeout(self.deadline, connecting)
+                .await
+                .map_err(|_| Error::new("exchanging over h3: i/o timeout"))?
+                .map_err(|error| Error::new(format!("connecting over h3: {error}")))?;
+            (connection, None)
+        };
+        let (mut driver, sender) = h3::client::builder()
+            .build(h3_quinn::Connection::new(connection.clone()))
+            .await
+            .map_err(|error| Error::new(format!("starting h3 connection: {error}")))?;
+        let driver_task = tokio::spawn(async move { driver.wait_idle().await });
+        *current = Some(H3Client {
+            connection: connection.clone(),
+            sender: sender.clone(),
+            _driver: AbortOnDrop(driver_task.abort_handle()),
+        });
+        Ok((connection, sender, false, early_data))
+    }
+
+    async fn clear_client(&self, failed: &quinn::Connection) {
+        let mut current = self.client.lock().await;
+        if current
+            .as_ref()
+            .is_some_and(|client| client.connection.stable_id() == failed.stable_id())
+        {
+            *current = None;
+        }
+    }
+}
+
+async fn exchange_h3(
+    sender: &h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
+    uri: &Uri,
+    request: &Msg,
+) -> Result<Msg, Error> {
+    let mut sender = sender.clone();
+    let http_request = HttpRequest::builder()
+        .method(Method::GET)
+        .uri(uri.clone())
+        .header(ACCEPT, "application/dns-message")
+        .body(())
+        .map_err(|error| Error::new(format!("building doh request: {error}")))?;
+    let mut stream = sender
+        .send_request(http_request)
+        .await
+        .map_err(|error| Error::new(format!("sending doh request: {error}")))?;
+    stream
+        .finish()
+        .await
+        .map_err(|error| Error::new(format!("finishing doh request: {error}")))?;
+    let response = stream
+        .recv_response()
+        .await
+        .map_err(|error| Error::new(format!("reading doh response: {error}")))?;
+    if response.status() != http::StatusCode::OK {
+        return Err(Error::new(format!(
+            "doh: status {}",
+            response.status().as_u16()
+        )));
+    }
+    let mut packet = Vec::new();
+    while let Some(mut chunk) = stream
+        .recv_data()
+        .await
+        .map_err(|error| Error::new(format!("reading doh response body: {error}")))?
+    {
+        let size = chunk.remaining();
+        if size > MAX_MSG_SIZE.saturating_sub(packet.len()) {
+            return Err(Error::new("doh: response overflows DNS message buffer"));
+        }
+        packet.extend_from_slice(&chunk.copy_to_bytes(size));
+    }
+    let mut response = Msg::unpack(&packet)
+        .map_err(|error| Error::new(format!("unpacking doh response: {error}")))?;
+    if response.id != 0 {
+        return Err(Error::new("exchanging over h3: dns: id mismatch"));
+    }
+    if !response.response {
+        return Err(Error::new("dns: upstream returned a query"));
+    }
+    validate_question(request, &response)?;
+    response.id = request.id;
+    Ok(response)
+}
+
+impl Upstream for Doh3Upstream {
+    fn address(&self) -> &str {
+        &self.address
+    }
+
+    fn exchange<'a>(&'a self, request: &'a Msg) -> Exchange<'a> {
+        Box::pin(self.request(request))
+    }
+}
+
+fn client_endpoint(target: SocketAddr, mut tls: ClientConfig) -> Result<Endpoint, Error> {
+    // DNS questions are idempotent, so QUIC early data can be replayed safely.
+    tls.enable_early_data = true;
+    let local_ip = match target.ip() {
+        IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    };
+    let crypto = QuicTlsClientConfig::try_from(tls)
+        .map_err(|error| Error::new(format!("configuring quic TLS: {error}")))?;
+    let mut endpoint = Endpoint::client(SocketAddr::new(local_ip, 0))
+        .map_err(|error| Error::new(format!("binding quic client: {error}")))?;
+    endpoint.set_default_client_config(QuinnClientConfig::new(Arc::new(crypto)));
+    Ok(endpoint)
+}
+
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn effective_timeout(deadline: Duration) -> Duration {
+    if deadline.is_zero() {
+        DEFAULT_TIMEOUT
+    } else {
+        deadline
+    }
+}
+
+pub(crate) fn encode_base64url(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut output = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0];
+        let second = chunk.get(1).copied();
+        let third = chunk.get(2).copied();
+        output.push(char::from(TABLE[usize::from(first >> 2)]));
+        output.push(char::from(
+            TABLE[usize::from(((first & 0x03) << 4) | second.map_or(0, |value| value >> 4))],
+        ));
+        if let Some(second) = second {
+            output.push(char::from(
+                TABLE[usize::from(((second & 0x0f) << 2) | third.map_or(0, |value| value >> 6))],
+            ));
+        }
+        if let Some(third) = third {
+            output.push(char::from(TABLE[usize::from(third & 0x3f)]));
+        }
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{path::Path, sync::Arc, sync::atomic::Ordering, time::Duration};
+
+    use agh_dnsmsg::{Msg, TYPE_A};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+    use tokio::io::AsyncWriteExt;
+
+    use crate::{Config, Exchange, ListenerConfig, Proxy, Upstream};
+
+    use super::{Doh3Upstream, DoqUpstream, read_quic_frame};
+
+    struct Echo;
+
+    impl Upstream for Echo {
+        fn address(&self) -> &str {
+            "echo"
+        }
+
+        fn exchange<'a>(&'a self, request: &'a Msg) -> Exchange<'a> {
+            Box::pin(async move {
+                let mut response = Msg::default();
+                response.set_reply(request);
+                Ok(response)
+            })
+        }
+    }
+
+    fn server_tls() -> Result<rustls::ServerConfig, Box<dyn std::error::Error>> {
+        let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/testdata");
+        let certificates = CertificateDer::pem_file_iter(testdata.join("transport-leaf-cert.pem"))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let key = PrivateKeyDer::from_pem_file(testdata.join("transport-leaf-key.pem"))?;
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        Ok(rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(certificates, key)?)
+    }
+
+    fn client_tls() -> Result<rustls::ClientConfig, Box<dyn std::error::Error>> {
+        let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app-inputs");
+        let certificate = CertificateDer::pem_file_iter(inputs.join("cert.pem"))?
+            .next()
+            .ok_or("test CA certificate is missing")??;
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(certificate)?;
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        Ok(rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth())
+    }
+
+    #[tokio::test]
+    async fn quic_frame_reader_handles_one_byte_reads() {
+        let payload = vec![0x5a; 127];
+        let mut frame = (payload.len() as u16).to_be_bytes().to_vec();
+        frame.extend_from_slice(&payload);
+        let (mut writer, mut reader) = tokio::io::duplex(1);
+        let write = tokio::spawn(async move {
+            for byte in frame {
+                if writer.write_all(&[byte]).await.is_err() {
+                    return false;
+                }
+            }
+            true
+        });
+        let result = read_quic_frame(&mut reader).await;
+        assert_eq!(result.as_deref(), Ok(payload.as_slice()));
+        assert!(matches!(write.await, Ok(true)));
+    }
+
+    #[tokio::test]
+    async fn quic_upstreams_accept_resumed_0rtt() -> Result<(), Box<dyn std::error::Error>> {
+        let proxy = Arc::new(Proxy::new(Config {
+            upstreams: vec![Arc::new(Echo)],
+            ..Config::default()
+        })?);
+        let listeners = proxy
+            .listen(ListenerConfig {
+                doq: vec!["127.0.0.1:0".parse()?],
+                https3: vec!["127.0.0.1:0".parse()?],
+                tls_config: Some(Arc::new(server_tls()?)),
+                ..ListenerConfig::default()
+            })
+            .await?;
+        let doq = DoqUpstream::new(
+            listeners.doq[0],
+            "dns.example.com",
+            client_tls()?,
+            Duration::from_secs(2),
+        )?;
+        let doh3 = Doh3Upstream::new(
+            listeners.https3[0],
+            "dns.example.com",
+            "/dns-query",
+            client_tls()?,
+            Duration::from_secs(2),
+        )?;
+        let mut request = Msg::default();
+        request.set_question(b"early.example.test.".to_vec(), TYPE_A);
+        request.id = 0x7d01;
+        assert_eq!(doq.exchange(&request).await?.id, request.id);
+        assert_eq!(doh3.exchange(&request).await?.id, request.id);
+
+        // Allow the server's TLS resumption tickets to reach the clients.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let doq_connection = doq
+            .connection
+            .lock()
+            .await
+            .take()
+            .ok_or("DoQ connection missing after first exchange")?;
+        doq_connection.close(0u32.into(), b"test resumption");
+        let doh3_client = doh3
+            .client
+            .lock()
+            .await
+            .take()
+            .ok_or("DoH3 client missing after first exchange")?;
+        doh3_client
+            .connection
+            .close(0u32.into(), b"test resumption");
+
+        assert_eq!(doq.exchange(&request).await?.id, request.id);
+        assert_eq!(doh3.exchange(&request).await?.id, request.id);
+        assert!(doq.early_data_accepted.load(Ordering::Relaxed));
+        assert!(doh3.early_data_accepted.load(Ordering::Relaxed));
+        listeners.shutdown().await;
+        Ok(())
+    }
+}

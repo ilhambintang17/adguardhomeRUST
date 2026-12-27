@@ -10,6 +10,16 @@ Implementasi dasar `dnsproxy` v0.87.1. Modul mencakup UDP/TCP, cache, route upst
 - Harness oracle menutup stub Rust sebelum menjalankan Go; proses Go dibersihkan dengan RAII. Pengikatan pasangan UDP/TCP memakai retry terbatas untuk mengatasi benturan port ephemeral. Untuk `UpstreamModeParallel`, oracle Go menunggu bounded sampai kedua stub mencatat semua query sebelum mengambil counter; Go memang meluncurkan semua upstream serentak tetapi dapat mengembalikan jawaban cepat sebelum handler upstream lambat dijadwalkan.
 - Temuan coverage P2 DNS64 ditangani dengan fixed Go-parity scripts untuk SOA TTL, CNAME chain synthesis, filtering AAAA di prefix DNS64, dan PTR local/global. Pemetaan test Go ke kasus Rust ada di [GO-TEST-MAP.md](GO-TEST-MAP.md). Perubahan ini menambah kasus uji saja; core DNS64 tidak diubah.
 
+## Scope 5: encrypted DNS transports (A3)
+
+- Implemented DoT, DoH HTTP/1.1 and HTTP/2, DoH3, DoQ, and DNSCrypt upstream/server coverage. DoH H1/H2/H3 sends GET with an unpadded base64url `dns` parameter and DNS ID 0; DoT negotiates ALPN `dot`; DoQ uses DNS ID 0. `DohRaceUpstream` races HTTP/3 against automatic H2/H1 and returns the first successful result.
+- `upstream_from_stamp` follows Go stamp routing: the stamp server address is the bootstrap IP, the provider remains the TLS name/authority, and transport default ports are used. Plain stamps retain their explicit address/port. The new Go-oracle mode compares valid local addresses and all five stamp protocols.
+- After those scope 5 changes, `cargo test -p agh-dnsproxy --all-targets` passed: 2 unit, 10 behavior, 2 Go-oracle, and 16 transport tests. It required local-loopback and Go build-cache access. `upstream_address_parser_matches_go` passed valid local scheme/stamp cases plus unknown-scheme, empty-port, and out-of-range-port error parity.
+- QUIC clients enable rustls early data, and the shared DoQ/DoH3 listener TLS config accepts early data. `src/upstream_quic.rs::tests::quic_upstreams_accept_resumed_0rtt` warms both session caches, forces fresh connections, and asserts the resumed DoQ and H3 early-data acceptance futures resolve to `true`; its targeted run passed 1/1 after the change.
+- After the final 0-RTT source change, `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122606 cargo test -p agh-dnsproxy --test oracle -- --nocapture` passed 15,288 scripts with 0 differences; the random phase took 600 seconds and the suite 601.67 seconds.
+- After the 0-RTT change, `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` passed. `cargo test -p agh-dnsproxy --all-targets` passed 31 tests (3 unit, 10 behavior, 2 oracle, 16 transport). `cargo test --workspace` passed preceding crates and stopped at `agh-sys::services_same_as_go`: rootlesskit could not map UID/GID (`newuidmap` write to `uid_map` denied); no namespace test was skipped. The AArch64 check remains blocked because `aarch64-linux-gnu-gcc` is unavailable.
+- Remaining scope 5 gaps: tests do not assert latency-based DoH race winner selection; invalid address error strings beyond the tested cases and configurable custom bootstrap are not at Go parity yet.
+
 ## Bukti yang sudah dijalankan
 
 - `go test ./proxy` di modul `github.com/AdguardTeam/dnsproxy@v0.87.1`: 336 test lolos.
@@ -29,7 +39,7 @@ Implementasi dasar `dnsproxy` v0.87.1. Modul mencakup UDP/TCP, cache, route upst
 
 ## Belum diverifikasi
 
-- `cargo test --workspace` penuh belum PASS karena blocker namespace di atas. Run P2 terbaru gagal pada `agh-sys::services_same_as_go` dengan `rootlesskit unshare -nm does not work here`; tidak menggunakan `AGH_SKIP_NAMESPACE_TESTS`.
+- `cargo test --workspace` penuh belum PASS karena blocker namespace di atas. Run terbaru gagal pada `agh-sys::services_same_as_go` dengan `rootlesskit unshare -nm does not work here`; tidak menggunakan `AGH_SKIP_NAMESPACE_TESTS`.
 - Review independen terhadap P2 DNS64 coverage masih menunggu sesudah commit.
 - Review independen DNS proxy oleh agen lain, integrasi dan penggabungan oleh koordinator.
 - Benchmark ditahan untuk koordinator dan hanya boleh dijalankan saat tidak ada build/fuzz lain.

@@ -35,6 +35,7 @@ type query struct {
 type script struct {
 	Queries        []query `json:"queries"`
 	Mode           string  `json:"mode"`
+	Address        string  `json:"address"`
 	CacheSize      uint64  `json:"cache_size"`
 	MinTTL         uint32  `json:"min_ttl"`
 	MaxTTL         uint32  `json:"max_ttl"`
@@ -55,6 +56,7 @@ type result struct {
 	TCP      uint64   `json:"tcp"`
 	OtherUDP uint64   `json:"other_udp"`
 	OtherTCP uint64   `json:"other_tcp"`
+	Address  string   `json:"address,omitempty"`
 }
 
 type upstreamBehavior struct {
@@ -256,6 +258,15 @@ func exchange(ctx context.Context, addr string, q query) (reply string, err erro
 }
 
 func runScript(s script) (res result, err error) {
+	if s.Mode == "address" {
+		log := slog.New(slog.DiscardHandler)
+		u, parseErr := upstream.AddressToUpstream(s.Address, &upstream.Options{Logger: log})
+		if parseErr != nil {
+			return res, parseErr
+		}
+		return result{Address: u.Address()}, nil
+	}
+
 	mainBehavior := upstreamBehavior{octet: 1}
 	otherBehavior := upstreamBehavior{octet: 2}
 	switch s.UpstreamCase {

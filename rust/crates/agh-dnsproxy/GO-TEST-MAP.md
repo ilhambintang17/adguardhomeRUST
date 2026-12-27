@@ -11,3 +11,29 @@ Source: `github.com/AdguardTeam/dnsproxy@v0.87.1/proxy/dns64_test.go`.
 | `TestProxy_Resolve_dns64PTR/global` | `plain_proxy_go`, `upstream_case=dns64-ptr`, `8.8.8.8.in-addr.arpa. PTR` | A non-DNS64 public IPv4 PTR query uses the normal upstream. |
 
 The cases compare the complete DNS wire reply and upstream counters against the Go oracle. The repository did not contain a `GO-TEST-MAP.md` before this crate-local mapping was added.
+
+## Encrypted transport scope 5
+
+Source: `github.com/AdguardTeam/dnsproxy@v0.87.1/{proxy,upstream}`.
+
+| Go test | Rust counterpart | Status |
+|---|---|---|
+| `proxy.TestProxy_HandleDNSRequest_quic` | `tests/transports.rs::doq_listener_answers_one_length_prefixed_query` | PASS: one framed loopback DoQ query, DNS reply and ID. |
+| `proxy.TestProxy_HandleDNSRequest_quicLargePackets` | `tests/transports.rs::doq_listener_returns_large_response` | PASS: 45 KB TXT response crosses a framed DoQ stream without truncation. |
+| `upstream.TestDNSOverQUIC` | `tests/transports.rs::doq_and_doh3_upstreams_share_listener_and_restore_ids` | Partial: ten sequential exchanges restore caller IDs; connection reuse is not observed directly. |
+| `upstream.TestDNSOverQUIC_Exchange_quicCloseConn` | `tests/transports.rs::doq_and_doh3_upstreams_reconnect_after_server_restart` | PASS: eight concurrent exchanges recover after the server closes the cached connection and restarts on the same port. |
+| `upstream.TestDNSOverQUIC_serverRestart` | `tests/transports.rs::doq_and_doh3_upstreams_reconnect_after_server_restart` | PASS: same high port is rebound after shutdown and both DoQ/H3 clients answer again. |
+| `upstream.TestDNSOverQUIC_0RTT` | `src/upstream_quic.rs::tests::quic_upstreams_accept_resumed_0rtt` | PASS: after a first handshake, a resumed DoQ connection accepts early DNS data. |
+| `upstream.TestDNSOverQUIC_ReadMsg_partialRead` | `src/upstream_quic.rs::tests::quic_frame_reader_handles_one_byte_reads` | PASS: a duplex stream supplies the two-byte prefix and DNS payload one byte at a time. |
+| `upstream.TestUpstreamDoH` | `tests/transports.rs::dot_and_doh_http1_http2_upstreams_restore_ids`, `tests/transports.rs::doh_auto_falls_back_to_http1_when_server_offers_only_http1`, `tests/transports.rs::doh_race_falls_back_between_http2_and_http3`, `tests/transports.rs::doq_and_doh3_upstreams_share_listener_and_restore_ids` | Partial: DoT, H1, H2, H3, GET with DNS ID 0, and both HTTP-version fallback paths pass; simultaneous latency selection is not asserted. |
+| `upstream.TestUpstreamDoH_raceReconnect` | `tests/transports.rs::doh_race_handles_concurrent_requests_and_server_restart` | Partial: concurrent H2/H3 race recovers after a shared listener restart; latency-based protocol winner selection is not asserted. |
+| `upstream.TestUpstreamDoH_serverRestart` | `tests/transports.rs::doq_and_doh3_upstreams_reconnect_after_server_restart` | PASS: H3 upstream reconnects after the local listener restarts. |
+| `upstream.TestUpstreamDoH_hungTLSHandshake` | `tests/transports.rs::doh_upstream_deadlines_a_stalled_tls_handshake` | PASS: a loopback TCP peer accepts but does not complete TLS; the exchange returns by its deadline. |
+| `upstream.TestUpstreamDoH_0RTT` | `src/upstream_quic.rs::tests::quic_upstreams_accept_resumed_0rtt` | PASS: after a first handshake, a resumed H3 connection accepts early GET DNS data. |
+| `upstream.TestUpstreamDNSCrypt` | `tests/transports.rs::dnscrypt_upstream_uses_sdns_stamp_and_restores_query_id` | PASS: local resolver, `sdns://` stamp and caller ID restoration. |
+| `upstream.TestDNSCrypt_Exchange_truncated` | `tests/transports.rs::dnscrypt_upstream_retries_truncated_udp_over_tcp` | PASS: UDP truncation retries TCP and returns the full answer. |
+| `upstream.TestDNSCrypt_Exchange_deadline` | `tests/transports.rs::dnscrypt_upstream_defers_dial_and_observes_deadline` | PASS: lazy setup and a short dial deadline return an error. |
+| `upstream.TestDNSCrypt_Exchange_dialFail` | `tests/transports.rs::dnscrypt_upstream_recovers_after_resolver_restart` | PASS: the first dial fails after shutdown and the same lazy upstream succeeds after the resolver restarts at the same loopback port. |
+| `upstream.TestAddressToUpstream`, `TestAddressToUpstream_bads`, `TestAddPort` | `tests/oracle.rs::upstream_address_parser_matches_go`, `tests/transports.rs::upstream_address_parser_selects_schemes_and_default_ports` | Partial: valid local-IP schemes, all stamp protocols, unknown schemes, empty ports, and out-of-range ports match Go; other invalid-host messages and configurable custom bootstrap remain uncovered. Stamp TLS uses provider name and standard port, with stamp IP as bootstrap. |
+
+Until each row has a passing Rust case and differential evidence, this scope is incomplete.

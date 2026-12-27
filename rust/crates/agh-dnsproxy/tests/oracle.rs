@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::fmt::Write as _;
-use std::io::Write;
+use std::io::{BufRead as _, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -10,12 +10,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use agh_base::netip::Prefix;
+use agh_dnscrypt::{Stamp, StampProtocol, Transport as DnsCryptTransport};
 use agh_dnsmsg::{
     Edns0, Msg, RCODE_NAME_ERROR, RData, Record, Soa, Subnet, TYPE_A, TYPE_AAAA, TYPE_ANY,
     TYPE_CNAME, TYPE_PTR, TYPE_SOA,
 };
 use agh_dnsproxy::{
-    Config, ListenerConfig, PlainUpstream, Proxy, RateLimitConfig, Routes, Upstream, UpstreamMode,
+    Config, DohVersion, ListenerConfig, PlainUpstream, Proxy, RateLimitConfig, Routes, Upstream,
+    UpstreamMode, upstream_from_address,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -528,11 +530,13 @@ struct Oracle(std::path::PathBuf);
 
 impl Oracle {
     fn build() -> Self {
+        static BUILD_COUNTER: AtomicU64 = AtomicU64::new(0);
         let crate_path = Path::new(env!("CARGO_MANIFEST_DIR"));
         let repo = crate_path.ancestors().nth(3).unwrap();
         let path = repo.join(format!(
-            "rust/target/dnsproxy-oracle-{}",
-            std::process::id()
+            "rust/target/dnsproxy-oracle-{}-{}",
+            std::process::id(),
+            BUILD_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         assert!(
             Command::new("go")
@@ -565,6 +569,44 @@ impl Drop for OracleChild {
             let _ = self.0.wait();
         }
     }
+}
+
+fn go_address_result(
+    input: &mut std::process::ChildStdin,
+    output: &mut std::io::BufReader<std::process::ChildStdout>,
+    address: &str,
+) -> String {
+    go_address_field(input, output, address, "address")
+}
+
+fn go_address_field(
+    input: &mut std::process::ChildStdin,
+    output: &mut std::io::BufReader<std::process::ChildStdout>,
+    address: &str,
+    field: &str,
+) -> String {
+    writeln!(input, "{{\"mode\":\"address\",\"address\":\"{address}\"}}").unwrap();
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    let marker = format!("\"{field}\":\"");
+    let start = line.find(&marker).unwrap() + marker.len();
+    let mut value = String::new();
+    let mut chars = line[start..].chars();
+    while let Some(character) = chars.next() {
+        match character {
+            '"' => return value,
+            '\\' => match chars.next().unwrap() {
+                '"' => value.push('"'),
+                '\\' => value.push('\\'),
+                'n' => value.push('\n'),
+                'r' => value.push('\r'),
+                't' => value.push('\t'),
+                escaped => value.push(escaped),
+            },
+            character => value.push(character),
+        }
+    }
+    panic!("unterminated {field} in Go oracle result: {line}")
 }
 
 impl Drop for Oracle {
@@ -804,4 +846,78 @@ async fn plain_proxy_go() {
     eprintln!(
         "{exact} scripts, 0 differences, seed {seed_start} ({seed_start:#x}), random phase {fuzz_secs}s"
     );
+}
+
+#[tokio::test]
+async fn upstream_address_parser_matches_go() {
+    let oracle = Oracle::build();
+    let mut oracle = OracleChild(oracle.spawn());
+    let mut oracle_input = oracle.0.stdin.take().unwrap();
+    let mut oracle_output = std::io::BufReader::new(oracle.0.stdout.take().unwrap());
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(rustls::RootCertStore::empty())
+    .with_no_client_auth();
+    let mut addresses = vec![
+        "127.0.0.1",
+        "[::1]",
+        "udp://127.0.0.1:53053",
+        "tcp://127.0.0.1:53053",
+        "tls://127.0.0.1:53053",
+        "https://127.0.0.1:53053/dns-query",
+        "h3://127.0.0.1:53053/dns-query",
+        "quic://127.0.0.1:53053",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    let stamp = |protocol, path: &[u8]| Stamp {
+        protocol,
+        properties: 0,
+        address: b"127.0.0.1:53053".to_vec(),
+        provider: b"dns.example.com".to_vec(),
+        public_key: vec![0x31; 32],
+        hashes: Vec::new(),
+        path: path.to_vec(),
+    };
+    addresses.extend([
+        stamp(StampProtocol::Plain, b"").encode(),
+        stamp(StampProtocol::Dot, b"").encode(),
+        stamp(StampProtocol::Doh, b"/dns-query").encode(),
+        stamp(StampProtocol::Doq, b"").encode(),
+        stamp(StampProtocol::DnsCrypt, b"").encode(),
+    ]);
+
+    for address in addresses {
+        let go_address = go_address_result(&mut oracle_input, &mut oracle_output, &address);
+        let rust_upstream = upstream_from_address(
+            &address,
+            tls.clone(),
+            DohVersion::Auto,
+            DnsCryptTransport::Udp,
+            512,
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("Rust rejected {address}: {error}"));
+        assert_eq!(rust_upstream.address(), go_address, "address {address}");
+    }
+    for address in ["other://127.0.0.1", "quic://127.0.0.1:70000", "127.0.0.1:"] {
+        let go_error = go_address_field(&mut oracle_input, &mut oracle_output, address, "err");
+        let rust_error = upstream_from_address(
+            address,
+            tls.clone(),
+            DohVersion::Auto,
+            DnsCryptTransport::Udp,
+            512,
+            Duration::from_secs(1),
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("Rust accepted invalid address {address}"));
+        assert_eq!(rust_error.to_string(), go_error, "address {address}");
+    }
 }

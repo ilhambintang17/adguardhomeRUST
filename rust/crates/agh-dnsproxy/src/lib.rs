@@ -4,10 +4,14 @@ mod cache;
 mod ecs;
 mod fastest;
 mod https;
+mod https3;
 mod ratelimit;
 mod route;
 mod server;
 mod upstream;
+mod upstream_config;
+mod upstream_quic;
+mod upstream_tls;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -32,7 +36,10 @@ pub use cache::OptimisticCache;
 pub use ratelimit::RateLimitConfig;
 pub use route::Routes;
 pub use server::{ListenerConfig, Listeners};
-pub use upstream::{Error, Exchange, PlainUpstream, Upstream};
+pub use upstream::{DnsCryptUpstream, Error, Exchange, PlainUpstream, Upstream};
+pub use upstream_config::{DohRaceUpstream, upstream_from_address, upstream_from_stamp};
+pub use upstream_quic::{Doh3Upstream, DoqUpstream};
+pub use upstream_tls::{DohUpstream, DohVersion, DotUpstream};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum UpstreamMode {

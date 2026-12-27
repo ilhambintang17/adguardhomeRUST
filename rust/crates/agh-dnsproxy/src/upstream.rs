@@ -7,6 +7,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
 use std::time::Duration;
 
+use agh_dnscrypt::{
+    Client as DnsCryptClient, Stamp, StampProtocol, Transport as DnsCryptTransport,
+};
 use agh_dnsmsg::{MAX_MSG_SIZE, MIN_MSG_SIZE, Msg, type_text};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
@@ -209,6 +212,101 @@ impl Upstream for PlainUpstream {
     }
 }
 
+/// A DNSCrypt resolver configured with a DNS stamp.
+#[derive(Clone, Debug)]
+pub struct DnsCryptUpstream {
+    stamp: Stamp,
+    transport: DnsCryptTransport,
+    udp_size: usize,
+    deadline: Duration,
+    client: std::sync::Arc<tokio::sync::Mutex<Option<DnsCryptClient>>>,
+    address: String,
+}
+
+impl DnsCryptUpstream {
+    /// Connects to a DNSCrypt `sdns://` stamp and verifies its resolver
+    /// certificate before the upstream can be used.
+    pub async fn from_stamp(
+        text: &str,
+        transport: DnsCryptTransport,
+        udp_size: usize,
+        deadline: Duration,
+    ) -> Result<Self, Error> {
+        let stamp = Stamp::decode(text).map_err(|error| Error::new(error.to_string()))?;
+        if stamp.protocol != StampProtocol::DnsCrypt {
+            return Err(Error::new("invalid stamp"));
+        }
+        Ok(Self {
+            stamp,
+            transport,
+            udp_size,
+            deadline: if deadline.is_zero() {
+                Duration::from_secs(2)
+            } else {
+                deadline
+            },
+            client: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
+            address: text.to_owned(),
+        })
+    }
+
+    async fn request(&self, request: &Msg) -> Result<Msg, Error> {
+        let client = {
+            let mut cached = self.client.lock().await;
+            if cached.is_none() {
+                *cached = Some(
+                    DnsCryptClient::connect(
+                        &self.stamp,
+                        self.transport,
+                        self.udp_size,
+                        self.deadline,
+                    )
+                    .await
+                    .map_err(|error| Error::new(error.to_string()))?,
+                );
+            }
+            cached
+                .as_ref()
+                .cloned()
+                .ok_or_else(|| Error::new("DNSCrypt client initialization failed"))?
+        };
+        let mut response = client
+            .exchange(request)
+            .await
+            .map_err(|error| Error::new(error.to_string()))?;
+        if response.truncated {
+            let tcp = DnsCryptClient::connect(
+                &self.stamp,
+                DnsCryptTransport::Tcp,
+                self.udp_size,
+                self.deadline,
+            )
+            .await
+            .map_err(|error| Error::new(error.to_string()))?;
+            response = tcp
+                .exchange(request)
+                .await
+                .map_err(|error| Error::new(error.to_string()))?;
+        }
+        if !response.response {
+            return Err(Error::new("dns: upstream returned a query"));
+        }
+        validate_question(request, &response)?;
+        response.id = request.id;
+        Ok(response)
+    }
+}
+
+impl Upstream for DnsCryptUpstream {
+    fn address(&self) -> &str {
+        &self.address
+    }
+
+    fn exchange<'a>(&'a self, request: &'a Msg) -> Exchange<'a> {
+        Box::pin(self.request(request))
+    }
+}
+
 #[derive(Debug)]
 enum QueryError {
     Question(Error),
@@ -250,7 +348,7 @@ impl From<io::Error> for ReadError {
     }
 }
 
-fn validate_question(request: &Msg, response: &Msg) -> Result<(), Error> {
+pub(crate) fn validate_question(request: &Msg, response: &Msg) -> Result<(), Error> {
     let [response] = response.question.as_slice() else {
         return Err(Error::new(format!(
             "bad question section: only 1 question allowed; got {}",
