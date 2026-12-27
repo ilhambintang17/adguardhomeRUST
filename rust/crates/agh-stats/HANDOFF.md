@@ -4,9 +4,9 @@ Status: **WIP / partial scope 9**. The crate has hourly aggregation, response ro
 
 ## Evidence
 
-- Go oracle baseline passed before the current Rust edits:
-  `rtk proxy env TMPDIR=$PWD/rust/target/oracle-scope9-tmp GOCACHE=$PWD/rust/target/oracle-scope9-cache go test -count=1 ./rust/oracle/querylog ./rust/oracle/stats` (querylog 13.005 s; stats 3.270 s).
-- Before the latest static parity edits, `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-querylog -p agh-stats` passed 4 querylog and 4 stats tests. Current source has 8 stats tests. The latest changes have not been compiled or tested because the coordinator reserved the Cargo slot for another task.
+- Go oracle passed on the current scope-9 oracle source:
+  `rtk proxy env TMPDIR=$PWD/rust/target/oracle-scope9-tmp GOCACHE=$PWD/rust/target/oracle-scope9-cache go test -count=1 ./rust/oracle/querylog ./rust/oracle/stats` (querylog 1.144 s; stats 1.319 s). `TestAverageTimeRoundingOracle` confirms 10 µs serializes to `9.9999999999999991e-06` seconds using Go's float multiply.
+- Current Rust source passed `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo fmt --manifest-path rust/Cargo.toml --all -- --check` and `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-querylog -p agh-stats` (5 querylog tests, 8 stats tests, doc tests). Workspace, clippy, fuzz, and aarch64 checks remain open.
 - Rust tests cover basic result/client/upstream aggregation, recent windows, the monthly fixture's aggregate outputs, daily midnight alignment, average-time rounding, 12,000 updates, and Rust-written DB reopen. The persistence test does not prove that `agh-stats::Stats` reads a Go-written database.
 - `agh-bbolt` has its own Go-written stats DB interoperability evidence, but that evidence validates the database/gob layer rather than this crate's aggregate semantics.
 

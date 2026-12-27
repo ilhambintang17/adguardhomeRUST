@@ -149,7 +149,7 @@ fn average_processing_time_skips_units_whose_integer_mean_is_zero() {
         });
     }
 
-    assert_eq!(stats.snapshot(None).avg_processing_time, 0.000_010);
+    assert_eq!(stats.snapshot(None).avg_processing_time, 10.0 * 1e-6);
 }
 
 #[test]

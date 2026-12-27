@@ -382,7 +382,7 @@ fn collect_stats(units: &[Unit], current_id: u32, limit: u32, ignored: &[String]
         .iter()
         .filter_map(|(name, count)| {
             let sum = upstream_time.get(name).copied().unwrap_or_default();
-            (*count > 0 && sum > 0).then(|| (name.clone(), sum / *count as f64 * 1e-6))
+            (*count > 0 && sum > 0).then(|| (name.clone(), sum as f64 / *count as f64 * 1e-6))
         })
         .collect();
     out.top_upstreams_avg_time
