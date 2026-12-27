@@ -182,6 +182,10 @@ func TestQueryLogRuntimeCases(t *testing.T) {
 	if got := queryNames(strictBoundary); !equalStrings(got, []string{"rotated-one.example"}) {
 		t.Fatalf("older_than exact rotated record = %v", got)
 	}
+	nonexistentBoundary := decodeSearch(t, rows[7].OK.Steps[2].OK)
+	if got := queryNames(nonexistentBoundary); !equalStrings(got, []string{"rotated-two.example", "rotated-one.example"}) {
+		t.Fatalf("older_than between rotated records = %v", got)
+	}
 }
 
 func queryNames(result searchResult) (names []string) {

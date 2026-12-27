@@ -350,7 +350,7 @@ fn response_status_and_client_name_use_resolved_go_entry_fields() {
 }
 
 #[test]
-fn older_than_exact_rotated_record_returns_older_rows() {
+fn older_than_exact_and_between_rows_returns_older_rows() {
     let path = std::env::temp_dir().join(format!(
         "agh-querylog-older-than-{}-{}.json",
         std::process::id(),
@@ -373,18 +373,18 @@ fn older_than_exact_rotated_record_returns_older_rows() {
         is_filtered: false,
     };
     test_ok(rotated.append_all(&[
-        make_entry(1, "rotated-one.example"),
-        make_entry(2, "rotated-two.example"),
+        make_entry(1_000_000_000, "rotated-one.example"),
+        make_entry(2_000_000_000, "rotated-two.example"),
     ]));
     test_ok(active.append_all(&[
-        make_entry(3, "active-three.example"),
-        make_entry(4, "active-four.example"),
+        make_entry(3_000_000_000, "active-three.example"),
+        make_entry(4_000_000_000, "active-four.example"),
     ]));
 
     let result = test_ok(active.search(
         &[],
         &SearchParams {
-            older_than: Some(2),
+            older_than: Some(2_000_000_000),
             limit: 10,
             ..SearchParams::default()
         },
@@ -396,6 +396,22 @@ fn older_than_exact_rotated_record_returns_older_rows() {
             .map(|entry| entry.host.as_str())
             .collect::<Vec<_>>(),
         ["rotated-one.example"]
+    );
+    let between_rows = test_ok(active.search(
+        &[],
+        &SearchParams {
+            older_than: Some(2_500_000_000),
+            limit: 10,
+            ..SearchParams::default()
+        },
+    ));
+    assert_eq!(
+        between_rows
+            .entries
+            .iter()
+            .map(|entry| entry.host.as_str())
+            .collect::<Vec<_>>(),
+        ["rotated-two.example", "rotated-one.example"]
     );
     test_ok(active.clear());
     test_ok(rotated.clear());
