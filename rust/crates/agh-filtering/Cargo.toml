@@ -11,6 +11,17 @@ workspace = true
 
 [dependencies]
 agh-base.workspace = true
+agh-dnsmsg = { path = "../agh-dnsmsg" }
+agh-dnsproxy = { path = "../agh-dnsproxy" }
 agh-json.workspace = true
+agh-os.workspace = true
 agh-urlfilter = { path = "../agh-urlfilter" }
+arc-swap.workspace = true
+crc32fast = "=1.5.6"
+getrandom = "=0.4.4"
+parking_lot.workspace = true
+sha2 = "=0.10.9"
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "test-util"] }
