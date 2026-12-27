@@ -95,5 +95,17 @@ Local verification after that fix:
 
 These are local results awaiting coordinator rerun. No golden rows changed.
 
+Coordinator rerun on branch `s1-base`, commit `391f729d`: the focused oracle
+consumer selected exactly one test and passed. The full package command
+`cargo test --offline --manifest-path rust/Cargo.toml -p agh-client` passed
+15 unit, 6 identity, 3 IP set, 1 oracle, and 7 storage tests (0 doc tests).
+Coordinator also reran `cargo fmt --manifest-path rust/Cargo.toml -p
+agh-client -- --check`, `cargo clippy --offline --manifest-path rust/Cargo.toml
+-p agh-client --all-targets -- -D warnings`, and
+`cargo check --offline --manifest-path rust/Cargo.toml -p agh-client --target
+aarch64-unknown-linux-gnu`; all passed. These checks still do not cover the
+missing real Linux netfilter adapter, full partial Go map, 600-second client
+differential fuzz, or workspace gate.
+
 The crate remains incomplete. Do not mark Scope 8 complete from this
 checkpoint.
