@@ -48,29 +48,38 @@ Lihat `rust/KNOWN_BUGS.md`, bagian "Perilaku Go yang tidak ditiru". Selain itu:
 
 ## Status verifikasi 2026-12-26
 
-Scope ini belum selesai dan belum boleh dilaporkan PASS.
+Scope ini belum selesai dan belum boleh dilaporkan PASS. Worktree memiliki
+perubahan belum di-commit pada `yaml/reader.rs`, `yaml/scanner.rs`, dan fixture
+regresi baru.
 
-- `cargo clippy --workspace --all-targets -- -D warnings` lulus.
-- `cargo fmt --all` sudah dijalankan setelah pemeriksaan format menemukan
-  perbedaan.
-- `a_string_must_be_utf8` sekarang memakai byte UTF-8 mentah yang rusak; tes
-  terfokus lulus dengan error upgrade yang sama seperti parser. Fixture lama
-  memakai `!!binary /w==`, yang diterima Go sebagai string ber-byte bebas.
-- Run `cargo test --workspace` terakhir dengan `GOCACHE` di `rust/target/tmp`
-  melewati tes paket-paket sebelumnya. `agh-config/tests/oracle.rs` masih gagal:
-  `fixed_cases` dengan 40 perbedaan operasi dan `random_documents` dengan 12.
-- `fixed_cases` belum lulus. Run smoke 10 detik, seed `2026122601`, memeriksa
-  2.267 dokumen dalam 2,38 detik dan menemukan 12 perbedaan. Semua input sudah
-  disimpan dengan awalan `fuzz-600s-seed-2026122601-smoke-` di
-  `tests/cases/fixed/`.
-- Perbedaan yang tersisa mencakup pemilihan error reader UTF-8 versus error
-  parser. Perilakunya bergantung pada token lookahead dan state parser; memaksa
-  error reader lebih awal memperbaiki sebagian fixture tetapi membuat Go
-  mismatch pada fixture lain. Jangan menambahkan suppression atau menghapus
-  fixture.
-- Fuzz 600 detik belum terpenuhi. Run sebelumnya berhenti setelah 400 kasus
-  dalam 1,96 detik dengan 12 perbedaan; hasil itu hanya catatan historis.
-- `cargo check --target aarch64-unknown-linux-gnu` terblokir karena
+- Run fuzz pertama setelah perubahan tanpa suppression berhenti lebih awal pada
+  220,54 s: 64.914 dokumen, seed `2026122601`, 12 perbedaan. Semua input
+  disimpan di `tests/cases/fixed/fuzz-600s-seed-2026122601-000.yaml` sampai
+  `-011.yaml`; run itu gagal dan bukan bukti durasi fuzz terpenuhi.
+- Setelah perbaikan reader/refill dan parser UID, empat operasi pada fixture
+  `fuzz-600s-seed-2026122601-05.yaml` masih beda: `Yaml`, `Migrate { target: 35,
+  legacy: false }`, `Migrate { target: 35, legacy: true }`, dan `Load {
+  legacy: false }`. Go memberi `yaml: line 43: did not find expected key` pada
+  semuanya (migrasi/load membungkus pesan). Pemodelan refill lookahead empat
+  karakter di `check_token_start`, sebelum buffer diperluas, membuat keempatnya
+  lulus; BOM fixture itu berada pada byte 1020, sebelum batas refill 1024.
+- `fixed_cases` terakhir lulus 1/1, 0 beda, 0,98 s dengan
+  `cargo test --manifest-path rust/Cargo.toml -p agh-config --test oracle
+  fixed_cases -- --nocapture`.
+- Smoke 10 detik lulus: seed `2026122601`, 3.085 dokumen, 0 beda, 10,19 s.
+- Fuzz diferensial 600 detik tanpa suppression lulus: seed `2026122601`,
+  177.021 dokumen, 0 beda, 600,19 s. Ini memenuhi run fuzz 600 detik crate ini;
+  fuzz satu jam per parser pada gate akhir masih wajib.
+- `cargo test -p agh-config --test oracle -- --nocapture` pernah lulus 5/5,
+  termasuk 2.835 dokumen seed 1 tanpa perbedaan dan `upstream_fixtures`; run
+  tersebut mendahului fixture dan refill BOM terakhir.
+- Tidak ada suppression perbedaan. Fixture baru menangkap beda nomor baris
+  parser pada input dua BOM, flow sequence, dan CRLF; guard EOF dipersempit agar
+  cocok dengan fixture itu sekaligus mempertahankan fixture BOM lama.
+- `cargo fmt --manifest-path rust/Cargo.toml --all -- --check` lulus sesudah
+  perubahan terakhir. `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace`, dan check aarch64 belum dijalankan pada kode terbaru.
+- `cargo check --target aarch64-unknown-linux-gnu` sebelumnya terblokir karena
   `aarch64-linux-gnu-gcc` tidak terpasang; `aws-lc-sys` membutuhkan compiler C
   lintas tersebut.
 

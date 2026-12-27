@@ -7,12 +7,16 @@
 pub(super) struct Input {
     pub text: Vec<u8>,
     pub error: Option<Failure>,
+    /// Decoded byte positions at the ends of Go's 512-byte raw-buffer reads.
+    pub chunks: Vec<usize>,
 }
 
 /// What stopped the reader.
 pub(super) struct Failure {
     /// The position in `text` from which the scanner sees the error.
     pub at: usize,
+    /// Raw 512-byte buffer whose decode returns this error.
+    pub chunk: usize,
     /// Whether the input ends within a character, which Go only learns when
     /// it has used up what it decoded.
     pub at_end: bool,
@@ -99,6 +103,8 @@ pub(super) fn decode(input: &[u8]) -> Input {
 
     let mut raw_pos = input.len() - rest.len();
     let mut text = Vec::with_capacity(rest.len());
+    let mut next_boundary = 512;
+    let mut chunks = Vec::new();
     while !rest.is_empty() {
         let next = match wide {
             None => utf8(rest),
@@ -110,12 +116,31 @@ pub(super) fn decode(input: &[u8]) -> Input {
         });
         match next {
             Ok((ch, width)) => {
+                let text_start = text.len();
+                let raw_end = raw_pos + width;
+                while raw_pos < next_boundary && raw_end > next_boundary {
+                    chunks.push(text_start);
+                    next_boundary += 512;
+                }
                 text.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
                 rest = rest.get(width..).unwrap_or_default();
-                raw_pos += width;
+                raw_pos = raw_end;
+                while raw_pos == next_boundary {
+                    chunks.push(text.len());
+                    next_boundary += 512;
+                }
             }
             Err(message) => {
                 let at_end = message.starts_with("incomplete");
+                let error_raw_pos = if message.starts_with("invalid trailing UTF-8 octet") {
+                    rest.iter()
+                        .enumerate()
+                        .skip(1)
+                        .find_map(|(i, &octet)| (octet & 0xC0 != 0x80).then_some(raw_pos + i))
+                        .unwrap_or(raw_pos)
+                } else {
+                    raw_pos
+                };
                 // Go rejects controls while it fills its initial rune buffer,
                 // before the scanner can report an earlier-looking YAML error.
                 // Malformed UTF-8 stays latent until the scanner reaches it,
@@ -129,13 +154,22 @@ pub(super) fn decode(input: &[u8]) -> Input {
                     text,
                     error: Some(Failure {
                         at,
+                        chunk: error_raw_pos / 512,
                         at_end,
                         message,
                     }),
+                    chunks,
                 };
             }
         }
     }
 
-    Input { text, error: None }
+    if chunks.last().copied() != Some(text.len()) {
+        chunks.push(text.len());
+    }
+    Input {
+        text,
+        error: None,
+        chunks,
+    }
 }

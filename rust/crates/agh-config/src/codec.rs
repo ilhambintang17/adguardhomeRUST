@@ -422,7 +422,7 @@ impl ToOut for Uid {
 
 impl Target for Uid {
     fn type_name(&self) -> String {
-        "uuid.UUID".to_owned()
+        "rulelist.UID".to_owned()
     }
 
     fn is_text(&self) -> bool {
