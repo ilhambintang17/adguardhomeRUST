@@ -121,6 +121,21 @@ Open work for this scope:
   `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --lib https::tests::doh_get_decoder_accepts_go_raw_url_query_at_h3_handler_boundary -- --exact`.
   Actual H3 GET listener dispatch, accepted 0-RTT, and a full Go-equivalent
   transport exchange remain unverified; keep the map row Partial.
+- DoQ server-close concurrency: Go
+  `upstream/doq_internal_test.go::TestDNSOverQUIC_Exchange_quicCloseConn`
+  first warms a DoQ connection, calls `srv.closeConns()` while leaving the
+  listener alive, then starts ten goroutines calling `Exchange` and asserts
+  every result has no error. Rust previously had no fake connection seam, so
+  the private `DoqRequestOps` seam now drives the production retry loop and a
+  kernel-free fake test; the fake marks the cached generation closed, barriers
+  ten stale exchanges, and checks that all ten succeed after exactly one new
+  generation is created. This does not exercise Quinn, TLS, or UDP and cannot
+  prove actual transport recovery. The test has not been compiled or run
+  because the coordinator's bbolt fuzz owns the Cargo slot. Pending command:
+  `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --lib upstream_quic::tests::doq_server_close_recovers_ten_concurrent_exchanges_without_sockets -- --exact`.
+  Keep `upstream.TestDNSOverQUIC_Exchange_quicCloseConn` Partial until that
+  fake test passes and a real local QUIC server-close test is run where socket
+  permissions allow it.
 - Go resolver cache/staleness/expiry and hosts-file tests have no counterpart
   in this crate. `internal/bootstrap.TestResolveDialContext` also lacks a Rust
   resolver-backed dial handler, preferred-family sorting, invalid-address

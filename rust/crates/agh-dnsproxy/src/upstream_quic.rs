@@ -1,5 +1,6 @@
 //! QUIC-based DNS upstream transports.
 
+use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +24,35 @@ use crate::{Error, Exchange, Upstream};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 const DOQ_ALPN_COMPATIBILITY: &[&[u8]] = &[b"doq", b"doq-i00", b"dq", b"doq-i02"];
+
+/// The retry loop depends only on connection acquisition, an exchange, and
+/// invalidation. Keeping those operations behind this private seam lets unit
+/// tests model a server closing a cached connection without binding a socket.
+trait DoqRequestOps: Sync {
+    type Connection: Send + Sync;
+    type EarlyData: Future<Output = bool> + Send + 'static;
+
+    fn get_connection<'a>(
+        &'a self,
+        allow_0rtt: bool,
+    ) -> impl Future<Output = Result<(Self::Connection, bool, Option<Self::EarlyData>), Error>> + Send + 'a;
+
+    fn exchange_connection<'a>(
+        &'a self,
+        connection: &'a Self::Connection,
+        request: &'a Msg,
+        wire: &'a [u8],
+    ) -> impl Future<Output = Result<Msg, Error>> + Send + 'a;
+
+    fn close_connection(&self, connection: &Self::Connection);
+
+    fn clear_connection<'a>(
+        &'a self,
+        failed: &'a Self::Connection,
+    ) -> impl Future<Output = ()> + Send + 'a;
+
+    fn early_data_result(&self, _accepted: bool) {}
+}
 
 /// A DNS-over-QUIC upstream with a reconnectable shared QUIC connection.
 pub struct DoqUpstream {
@@ -67,30 +97,7 @@ impl DoqUpstream {
             .pack()
             .map_err(|error| Error::new(error.to_string()))?;
         wire[..2].copy_from_slice(&0u16.to_be_bytes());
-        let mut allow_0rtt = true;
-        for attempt in 0..=2 {
-            let (connection, cached, early_data) = self.connection(allow_0rtt).await?;
-            let used_early_data = early_data.is_some();
-            let result = self.exchange_connection(&connection, request, &wire).await;
-            let early_rejected = if let Some(accepted) = early_data {
-                let accepted = timeout(self.deadline, accepted)
-                    .await
-                    .map_err(|_| Error::new("exchanging over quic: i/o timeout"))?;
-                #[cfg(test)]
-                self.early_data_accepted.store(accepted, Ordering::Relaxed);
-                !accepted
-            } else {
-                false
-            };
-            let should_retry = early_rejected || ((cached || used_early_data) && result.is_err());
-            if !should_retry || attempt == 2 {
-                return result;
-            }
-            connection.close(0u32.into(), b"retrying failed cached connection");
-            self.clear_connection(&connection).await;
-            allow_0rtt = !used_early_data && !early_rejected;
-        }
-        Err(Error::new("failed to reconnect over quic"))
+        doq_request_with_retry(self, request, &wire, self.deadline).await
     }
 
     async fn connection(
@@ -177,6 +184,37 @@ impl DoqUpstream {
     }
 }
 
+async fn doq_request_with_retry<O: DoqRequestOps>(
+    ops: &O,
+    request: &Msg,
+    wire: &[u8],
+    deadline: Duration,
+) -> Result<Msg, Error> {
+    let mut allow_0rtt = true;
+    for attempt in 0..=2 {
+        let (connection, cached, early_data) = ops.get_connection(allow_0rtt).await?;
+        let used_early_data = early_data.is_some();
+        let result = ops.exchange_connection(&connection, request, wire).await;
+        let early_rejected = if let Some(accepted) = early_data {
+            let accepted = timeout(deadline, accepted)
+                .await
+                .map_err(|_| Error::new("exchanging over quic: i/o timeout"))?;
+            ops.early_data_result(accepted);
+            !accepted
+        } else {
+            false
+        };
+        let should_retry = early_rejected || ((cached || used_early_data) && result.is_err());
+        if !should_retry || attempt == 2 {
+            return result;
+        }
+        ops.close_connection(&connection);
+        ops.clear_connection(&connection).await;
+        allow_0rtt = !used_early_data && !early_rejected;
+    }
+    Err(Error::new("failed to reconnect over quic"))
+}
+
 async fn read_quic_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>, Error> {
     let size = usize::from(
         reader
@@ -202,6 +240,46 @@ impl Upstream for DoqUpstream {
 
     fn exchange<'a>(&'a self, request: &'a Msg) -> Exchange<'a> {
         Box::pin(self.request(request))
+    }
+}
+
+impl DoqRequestOps for DoqUpstream {
+    type Connection = quinn::Connection;
+    type EarlyData = quinn::ZeroRttAccepted;
+
+    fn get_connection(
+        &self,
+        allow_0rtt: bool,
+    ) -> impl Future<Output = Result<(Self::Connection, bool, Option<Self::EarlyData>), Error>> + Send + '_
+    {
+        async move { DoqUpstream::connection(self, allow_0rtt).await }
+    }
+
+    fn exchange_connection<'a>(
+        &'a self,
+        connection: &'a Self::Connection,
+        request: &'a Msg,
+        wire: &'a [u8],
+    ) -> impl Future<Output = Result<Msg, Error>> + Send + 'a {
+        DoqUpstream::exchange_connection(self, connection, request, wire)
+    }
+
+    fn close_connection(&self, connection: &Self::Connection) {
+        connection.close(0u32.into(), b"retrying failed cached connection");
+    }
+
+    fn clear_connection<'a>(
+        &'a self,
+        failed: &'a Self::Connection,
+    ) -> impl Future<Output = ()> + Send + 'a {
+        DoqUpstream::clear_connection(self, failed)
+    }
+
+    fn early_data_result(&self, accepted: bool) {
+        #[cfg(test)]
+        self.early_data_accepted.store(accepted, Ordering::Relaxed);
+        #[cfg(not(test))]
+        let _ = accepted;
     }
 }
 
@@ -518,16 +596,25 @@ pub(crate) fn encode_base64url(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, sync::Arc, sync::atomic::Ordering, time::Duration};
+    use std::{
+        path::Path,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
 
     use agh_dnsmsg::{Msg, TYPE_A};
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
     use tokio::io::AsyncWriteExt;
+    use tokio::sync::{Barrier, Mutex};
 
-    use crate::{Config, Exchange, ListenerConfig, Proxy, Upstream};
+    use crate::{Config, Error, Exchange, ListenerConfig, Proxy, Upstream};
 
     use super::{
-        DOQ_ALPN_COMPATIBILITY, Doh3Upstream, DoqUpstream, doq_alpn_protocols, read_quic_frame,
+        DOQ_ALPN_COMPATIBILITY, Doh3Upstream, DoqRequestOps, DoqUpstream, doq_alpn_protocols,
+        doq_request_with_retry, read_quic_frame,
     };
 
     #[test]
@@ -552,6 +639,103 @@ mod tests {
                 response.set_reply(request);
                 Ok(response)
             })
+        }
+    }
+
+    struct FakeDoqSession {
+        generation: usize,
+        server_closed: Arc<AtomicBool>,
+        stale_exchange_barrier: Arc<Barrier>,
+        stale_exchange_count: Arc<AtomicUsize>,
+    }
+
+    impl FakeDoqSession {
+        async fn exchange(&self, request: &Msg) -> Result<Msg, Error> {
+            if self.generation == 1 && self.server_closed.load(Ordering::Acquire) {
+                self.stale_exchange_count.fetch_add(1, Ordering::Relaxed);
+                self.stale_exchange_barrier.wait().await;
+                return Err(Error::new("server closed cached QUIC connection"));
+            }
+
+            let mut response = Msg::default();
+            response.set_reply(request);
+            Ok(response)
+        }
+    }
+
+    struct FakeDoqRequestOps {
+        current: Mutex<Option<Arc<FakeDoqSession>>>,
+        connection_count: AtomicUsize,
+        server_closed: Arc<AtomicBool>,
+        stale_exchange_barrier: Arc<Barrier>,
+        stale_exchange_count: Arc<AtomicUsize>,
+    }
+
+    impl FakeDoqRequestOps {
+        fn new(concurrent_stale_exchanges: usize) -> Self {
+            Self {
+                current: Mutex::new(None),
+                connection_count: AtomicUsize::new(0),
+                server_closed: Arc::new(AtomicBool::new(false)),
+                stale_exchange_barrier: Arc::new(Barrier::new(concurrent_stale_exchanges)),
+                stale_exchange_count: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+    }
+
+    impl DoqRequestOps for FakeDoqRequestOps {
+        type Connection = Arc<FakeDoqSession>;
+        type EarlyData = std::future::Ready<bool>;
+
+        fn get_connection(
+            &self,
+            _allow_0rtt: bool,
+        ) -> impl Future<
+            Output = Result<(Self::Connection, bool, Option<Self::EarlyData>), Error>,
+        > + Send
+        + '_ {
+            async move {
+                let mut current = self.current.lock().await;
+                if let Some(connection) = current.as_ref() {
+                    return Ok((Arc::clone(connection), true, None));
+                }
+
+                let generation = self.connection_count.fetch_add(1, Ordering::Relaxed) + 1;
+                let connection = Arc::new(FakeDoqSession {
+                    generation,
+                    server_closed: Arc::clone(&self.server_closed),
+                    stale_exchange_barrier: Arc::clone(&self.stale_exchange_barrier),
+                    stale_exchange_count: Arc::clone(&self.stale_exchange_count),
+                });
+                *current = Some(Arc::clone(&connection));
+                Ok((connection, false, None))
+            }
+        }
+
+        fn exchange_connection<'a>(
+            &'a self,
+            connection: &'a Self::Connection,
+            request: &'a Msg,
+            _wire: &'a [u8],
+        ) -> impl Future<Output = Result<Msg, Error>> + Send + 'a {
+            connection.exchange(request)
+        }
+
+        fn close_connection(&self, _connection: &Self::Connection) {}
+
+        fn clear_connection<'a>(
+            &'a self,
+            failed: &'a Self::Connection,
+        ) -> impl Future<Output = ()> + Send + 'a {
+            async move {
+                let mut current = self.current.lock().await;
+                if current
+                    .as_ref()
+                    .is_some_and(|connection| connection.generation == failed.generation)
+                {
+                    *current = None;
+                }
+            }
         }
     }
 
@@ -613,6 +797,56 @@ mod tests {
         let result = read_quic_frame(&mut reader).await;
         assert_eq!(result.as_deref(), Ok(payload.as_slice()));
         assert!(matches!(write.await, Ok(true)));
+    }
+
+    #[tokio::test]
+    async fn doq_server_close_recovers_ten_concurrent_exchanges_without_sockets()
+    -> Result<(), Box<dyn std::error::Error>> {
+        const PARALLEL_EXCHANGES: usize = 10;
+        let ops = Arc::new(FakeDoqRequestOps::new(PARALLEL_EXCHANGES));
+
+        let mut warmup = Msg::default();
+        warmup.set_question(b"warmup.example.test.".to_vec(), TYPE_A);
+        warmup.id = 0x5300;
+        let mut warmup_wire = warmup.pack()?;
+        warmup_wire[..2].copy_from_slice(&0u16.to_be_bytes());
+        assert_eq!(
+            doq_request_with_retry(ops.as_ref(), &warmup, &warmup_wire, Duration::from_secs(1))
+                .await?
+                .id,
+            warmup.id
+        );
+        assert_eq!(ops.connection_count.load(Ordering::Relaxed), 1);
+
+        // Match Go's sequence: establish a cached connection, close it from
+        // the server side, then start ten exchanges against that stale handle.
+        ops.server_closed.store(true, Ordering::Release);
+        let mut tasks = Vec::with_capacity(PARALLEL_EXCHANGES);
+        for index in 0..PARALLEL_EXCHANGES {
+            let ops = Arc::clone(&ops);
+            let mut request = Msg::default();
+            request.set_question(b"parallel.example.test.".to_vec(), TYPE_A);
+            request.id = 0x5400 + index as u16;
+            tasks.push(tokio::spawn(async move {
+                let mut wire = request
+                    .pack()
+                    .map_err(|error| Error::new(error.to_string()))?;
+                wire[..2].copy_from_slice(&0u16.to_be_bytes());
+                doq_request_with_retry(ops.as_ref(), &request, &wire, Duration::from_secs(1)).await
+            }));
+        }
+
+        for (index, task) in tasks.into_iter().enumerate() {
+            let response = task.await??;
+            assert_eq!(response.id, 0x5400 + index as u16);
+        }
+        assert_eq!(
+            ops.stale_exchange_count.load(Ordering::Relaxed),
+            PARALLEL_EXCHANGES
+        );
+        assert_eq!(ops.connection_count.load(Ordering::Relaxed), 2);
+
+        Ok(())
     }
 
     #[tokio::test]
