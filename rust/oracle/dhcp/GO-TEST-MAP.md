@@ -79,10 +79,10 @@ caller. These rows cover the future service, not current behavior.
 | `TestDHCPServer_AddLease` | Partial: script oracle tests successful add and duplicate add; full per-family/range/expiry cases are not. |
 | `TestDHCPServer_index` | Partial: script oracle tests add/update/remove, host/IP/MAC lookup, and persistence; all index collision/error branches are not. |
 | `TestDHCPServer_indexBlocked` | Partial: v4/v6 decline tests persist blocked leases; restart/index reconstruction and allocation avoidance cases are not. |
-| `TestDHCPServer_UpdateStaticLease` | Partial: HTTP and script exercise successful updates; the complete direct service collision matrix is not. |
-| `TestDHCPServer_UpdateStaticLease_rename` | Partial: script changes a hostname; case-folding and rename collision details are not. |
+| `TestDHCPServer_UpdateStaticLease` | Partial: `TestStaticLeaseMutationOracle` now asserts unknown-MAC, duplicate-IP, and duplicate-hostname rejection through the direct service script; interface/gateway/network/broadcast errors and successful out-of-pool updates remain open. |
+| `TestDHCPServer_UpdateStaticLease_rename` | Partial: `TestStaticLeaseMutationOracle` pins case-folded hostname collision; non-conflicting case-folded rename cases remain open. |
 | `TestDHCPServer_RemoveLease` | Partial: script and DHCPv4/v6 release exercise removal; all blocked/static edge cases are not. |
-| `TestDHCPServer_RemoveLease_blocked` | Partial: decline stores a blocked lease and hides it from active leases; direct removal behavior for blocked entries is not. |
+| `TestDHCPServer_RemoveLease_blocked` | Partial: `TestBlockedLeaseRemovalOracle` seeds the persisted zero-MAC, empty-hostname blocked lease and asserts direct removal succeeds and clears the file; matching Rust direct-service parity remains open. |
 | `TestDHCPServer_emptyHostname` | Partial: static empty hostname is exercised by `TestHTTPStaticLeaseRoutes`; dynamic empty hostname cases are not. |
 | `TestDHCPServer_Reset` | Partial: HTTP `reset` and `reset_leases` are exercised; concurrent reset and every persisted state case are not. |
 | `TestServer_Leases` | Partial: frame output returns sorted active leases for v4 and v6. |
@@ -93,12 +93,12 @@ caller. These rows cover the future service, not current behavior.
 | `TestDHCPServer_ServeEther6_request` | Partial: full replies, leases and file are pinned by `v6_request_with_lease` and `v6_request_without_leases` (`testdata/service.golden.json`); static, expired, multi-address and identifier-mismatch rows are not. |
 | `TestDHCPServer_ServeEther6_requestWithSolicit` | Covered: `TestDHCPv6FrameOracleRequestWithSolicit` and `v6_rapid_commit_then_request`. |
 | `TestDHCPServer_ServeEther6_confirm` | Partial: full replies, leases and file are pinned by `v6_confirm_with_lease` and `v6_confirm_without_leases` (`testdata/service.golden.json`); static, expired, multi-address and identifier-mismatch rows are not. |
-| `TestDHCPServer_ServeEther6_renew` | Partial: full replies, leases and file are pinned by `v6_renew_with_lease` and `v6_renew_without_leases` (`testdata/service.golden.json`); static, expired, multi-address and identifier-mismatch rows are not. |
-| `TestDHCPServer_ServeEther6_rebind` | Partial: full replies, leases and file are pinned by `v6_rebind_with_lease` and `v6_rebind_without_leases` (`testdata/service.golden.json`); static, expired, multi-address and identifier-mismatch rows are not. |
-| `TestDHCPServer_ServeEther6_info` | Partial: full replies, leases and file are pinned by `v6_info_with_lease` and `v6_info_without_leases` (`testdata/service.golden.json`); static, expired, multi-address and identifier-mismatch rows are not. |
-| `TestDHCPServer_ServeEther6_release` | Partial: full replies, leases and file are pinned by `v6_release_with_lease` and `v6_release_without_leases` (`testdata/service.golden.json`); static, expired, multi-address and identifier-mismatch rows are not. |
-| `TestDHCPServer_ServeEther6_decline` | Partial: full replies, leases and file are pinned by `v6_decline_with_lease` and `v6_decline_without_leases` (`testdata/service.golden.json`); static, expired, multi-address and identifier-mismatch rows are not. |
-| `TestJSONDatabase_Load` | Partial: both readers cover valid and malformed input; empty, partially invalid, and version fixtures are not all asserted. |
+| `TestDHCPServer_ServeEther6_renew` | Partial: base replies and file are pinned by the service golden; `TestDHCPv6ServiceEdgeOracle` now pins static renewal, expired dynamic renewal, first-IA_NA handling, and mismatched Server ID silence. Rust wire/state parity and other IA combinations remain open. |
+| `TestDHCPServer_ServeEther6_rebind` | Partial: base replies and file are pinned by the service golden; `TestDHCPv6ServiceEdgeOracle` pins rejection of an unexpected Server ID. Static/expired lease transitions, first-IA_NA cases, and Rust wire/state parity remain open. |
+| `TestDHCPServer_ServeEther6_info` | Partial: base replies and file are pinned by the service golden; `TestDHCPv6ServiceEdgeOracle` pins mismatched optional Server ID silence. Other option/lease variants and Rust wire parity remain open. |
+| `TestDHCPServer_ServeEther6_release` | Partial: base replies and file are pinned by the service golden; `TestDHCPv6ServiceEdgeOracle` pins mismatched Server ID silence. Static/expired/multi-IA transitions and Rust wire/state parity remain open. |
+| `TestDHCPServer_ServeEther6_decline` | Partial: base replies and file are pinned by the service golden; `TestDHCPv6ServiceEdgeOracle` pins mismatched Server ID silence. Static/expired/multi-IA transitions and Rust wire/state parity remain open. |
+| `TestJSONDatabase_Load` | Partial: `TestJSONDatabaseLoadEdgeOracle` now asserts missing file, `{}` envelope, ignored version, and skipping invalid MAC/expiry rows; matching Rust cases and file I/O failure injection remain open. |
 | `TestJSONDatabase_Store` | Partial: frame and script cases verify persisted bytes and reopen; exact full Go fixture formatting/order table is not. |
 | `TestIPv4Config_Options` | Partial: custom v4 domain-name option is emitted exactly; all option priority/deletion/built-in cases are not. |
 | `TestBitSet` | Partial: allocation and block behavior exercise the bitset indirectly; every bit boundary case is not. |
@@ -110,7 +110,7 @@ caller. These rows cover the future service, not current behavior.
 | `TestICMPAddressChecker_IsAvailable_badDialer` | Covered: `dial_error`. |
 | `TestICMPAddressCheckerConfig_Validate` | Covered without network access by `TestICMPValidationOracle/checker`, including nil, valid, timeout, dialer, clock, and logger cases through `validate_icmp_checker`. |
 | `TestDefaultICMPDialerConfig_Validate` | Covered without constructing a socket by `TestICMPValidationOracle/default_dialer` through `validate_icmp_dialer`. |
-| `TestNewIPRange` | Partial: valid config and packet allocation are covered; constructor error table is not. |
+| `TestNewIPRange` | Partial: `TestLegacyIPRangeConstructorErrorsOracle` reaches the IPv4 start-after/end-equal constructor errors through `V4ServerConf.Validate`; the private helper's IPv6 and oversized-range rows cannot be reached through legacy DHCPv4 configuration, and Rust parity remains open. |
 | `TestIPRange_Contains` | Partial: on-link and out-of-range packet cases are covered; the full range table is not. |
 | `TestIPRange_Find` | Partial: ordinary address allocation and release are covered; exhaustion and all scan starts are not. |
 | `TestIPRange_Offset` | Exception: private range offset representation is not an external protocol contract. |

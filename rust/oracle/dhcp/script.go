@@ -62,8 +62,13 @@ func serviceConfig(db dhcpsvc.Database) (conf *dhcpsvc.Config) {
 func executeStep(ctx context.Context, srv *dhcpsvc.DHCPServer, st step) (v any, err error) {
 	switch st.Op {
 	case "add", "update", "remove":
-		if err = st.Lease.Validate(); err != nil {
-			return nil, err
+		// The service's RemoveLease accepts a loaded blocked lease, whose
+		// hostname is empty by design.  Keep add and update validation here,
+		// but let remove mirror that direct service behavior.
+		if st.Op != "remove" {
+			if err = st.Lease.Validate(); err != nil {
+				return nil, err
+			}
 		}
 		switch st.Op {
 		case "add":

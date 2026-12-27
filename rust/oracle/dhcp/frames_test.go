@@ -229,6 +229,117 @@ func TestDHCPv6FrameOracleLeaseTransitions(t *testing.T) {
 	})
 }
 
+func TestDHCPv6ServiceEdgeOracle(t *testing.T) {
+	ip := netip.MustParseAddr("2001:db8::100")
+	otherIP := netip.MustParseAddr("2001:db8::101")
+	mac := net.HardwareAddr{0x00, 0x00, 0x5e, 0x00, 0x53, 0x01}
+	future := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	past := time.Date(2024, 12, 31, 23, 59, 59, 0, time.UTC)
+
+	t.Run("renew_static_keeps_static_lease", func(t *testing.T) {
+		lease := &dhcpsvc.Lease{IP: ip, Hostname: "static-v6", HWAddr: mac, IsStatic: true}
+		res := ask(t, request{
+			Op:            "v6_frame",
+			Frame:         newDHCPFrame6(t, layers.DHCPv6MsgTypeRenew, ip, true),
+			InitialLeases: []*dhcpsvc.Lease{lease},
+		})
+		require.Empty(t, res.Err)
+		got := decodeFrameResult(t, res)
+		require.Len(t, got.Responses, 1)
+		require.NotNil(t, got.Responses[0])
+		require.Len(t, got.Leases, 1)
+		assert.True(t, got.Leases[0].IsStatic)
+		assert.True(t, got.Leases[0].Expiry.IsZero())
+	})
+
+	t.Run("renew_expired_dynamic_lease_extends_expiry", func(t *testing.T) {
+		lease := &dhcpsvc.Lease{IP: ip, Expiry: past, Hostname: "expired-v6", HWAddr: mac}
+		res := ask(t, request{
+			Op:            "v6_frame",
+			Frame:         newDHCPFrame6(t, layers.DHCPv6MsgTypeRenew, ip, true),
+			InitialLeases: []*dhcpsvc.Lease{lease},
+		})
+		require.Empty(t, res.Err)
+		got := decodeFrameResult(t, res)
+		require.Len(t, got.Responses, 1)
+		require.NotNil(t, got.Responses[0])
+		require.Len(t, got.Leases, 1)
+		assert.Equal(t, time.Date(2025, 1, 2, 1, 1, 1, 0, time.UTC), got.Leases[0].Expiry)
+		pkt := gopacket.NewPacket(got.Responses[0], layers.LinkTypeEthernet, gopacket.Default)
+		dhcp, ok := pkt.Layer(layers.LayerTypeDHCPv6).(*layers.DHCPv6)
+		require.True(t, ok)
+		require.Equal(t, layers.DHCPv6MsgTypeReply, dhcp.MsgType)
+		var iana []byte
+		for _, option := range dhcp.Options {
+			if option.Code == layers.DHCPv6OptIANA {
+				iana = option.Data
+				break
+			}
+		}
+		require.NotEmpty(t, iana)
+		assert.Greater(t, len(iana), 12)
+	})
+
+	t.Run("renew_handles_only_first_ia_na", func(t *testing.T) {
+		frame := remarshal6(t, newDHCPFrame6(t, layers.DHCPv6MsgTypeRenew, ip, true), func(dhcp *layers.DHCPv6) {
+			dhcp.Options = append(dhcp.Options, (dhcpsvc.IANAOption{
+				ID: 2, Nested: []dhcpsvc.IAAddrOption{{Addr: otherIP}},
+			}).Encode())
+		})
+		lease := &dhcpsvc.Lease{IP: ip, Expiry: future, Hostname: "client-v6", HWAddr: mac}
+		res := ask(t, request{Op: "v6_frame", Frame: frame, InitialLeases: []*dhcpsvc.Lease{lease}})
+		require.Empty(t, res.Err)
+		got := decodeFrameResult(t, res)
+		require.Len(t, got.Responses, 1)
+		pkt := gopacket.NewPacket(got.Responses[0], layers.LinkTypeEthernet, gopacket.Default)
+		dhcp, ok := pkt.Layer(layers.LayerTypeDHCPv6).(*layers.DHCPv6)
+		require.True(t, ok)
+		var iaCount int
+		for _, option := range dhcp.Options {
+			if option.Code == layers.DHCPv6OptIANA {
+				iaCount++
+				assert.Equal(t, uint32(1), binary.BigEndian.Uint32(option.Data[:4]))
+			}
+		}
+		assert.Equal(t, 1, iaCount)
+	})
+
+	t.Run("message_specific_server_id_mismatch_is_rejected", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			typ  layers.DHCPv6MsgType
+			addr netip.Addr
+		}{
+			{name: "request", typ: layers.DHCPv6MsgTypeRequest, addr: ip},
+			{name: "renew", typ: layers.DHCPv6MsgTypeRenew, addr: ip},
+			{name: "rebind", typ: layers.DHCPv6MsgTypeRebind, addr: ip},
+			{name: "release", typ: layers.DHCPv6MsgTypeRelease, addr: ip},
+			{name: "decline", typ: layers.DHCPv6MsgTypeDecline, addr: ip},
+			{name: "information_request", typ: layers.DHCPv6MsgTypeInformationRequest},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				frame := remarshal6(t, newDHCPFrame6(t, tc.typ, tc.addr, true), func(dhcp *layers.DHCPv6) {
+					for i := range dhcp.Options {
+						if dhcp.Options[i].Code == layers.DHCPv6OptServerID {
+							dhcp.Options[i].Data = (&layers.DHCPv6DUID{
+								Type: layers.DHCPv6DUIDTypeLL, HardwareType: []byte{0, 1},
+								LinkLayerAddress: net.HardwareAddr{0x02, 0, 0, 0, 0, 0x7f},
+							}).Encode()
+						}
+					}
+				})
+				leases := []*dhcpsvc.Lease{{IP: ip, Expiry: future, Hostname: "client-v6", HWAddr: mac}}
+				res := ask(t, request{Op: "v6_frame", Frame: frame, NoResponse: []bool{true}, InitialLeases: leases})
+				require.Empty(t, res.Err)
+				got := decodeFrameResult(t, res)
+				require.Len(t, got.Responses, 1)
+				assert.Nil(t, got.Responses[0])
+				require.NotEmpty(t, got.Errors)
+			})
+		}
+	})
+}
+
 func TestDHCPv6FrameOracleRequestFlows(t *testing.T) {
 	ip := netip.MustParseAddr("2001:db8::100")
 	for _, tc := range []struct {
@@ -528,6 +639,25 @@ func newDHCPFrame6(t *testing.T, typ layers.DHCPv6MsgType, ip netip.Addr, includ
 	buf := gopacket.NewSerializeBuffer()
 	require.NoError(t, gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true},
 		&layers.Ethernet{SrcMAC: frameClientMAC, DstMAC: serverMAC, EthernetType: layers.EthernetTypeIPv6}, ipLayer, udp, dhcp))
+	return buf.Bytes()
+}
+
+func remarshal6(t *testing.T, frame []byte, change func(*layers.DHCPv6)) []byte {
+	t.Helper()
+	pkt := gopacket.NewPacket(frame, layers.LinkTypeEthernet, gopacket.Default)
+	eth := pkt.Layer(layers.LayerTypeEthernet).(*layers.Ethernet)
+	ip := pkt.Layer(layers.LayerTypeIPv6).(*layers.IPv6)
+	udp := pkt.Layer(layers.LayerTypeUDP).(*layers.UDP)
+	dhcp, ok := pkt.Layer(layers.LayerTypeDHCPv6).(*layers.DHCPv6)
+	require.True(t, ok)
+	change(dhcp)
+	require.NoError(t, udp.SetNetworkLayerForChecksum(ip))
+	buf := gopacket.NewSerializeBuffer()
+	require.NoError(t, gopacket.SerializeLayers(
+		buf,
+		gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true},
+		eth, ip, udp, dhcp,
+	))
 	return buf.Bytes()
 }
 

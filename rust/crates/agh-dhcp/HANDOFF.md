@@ -48,6 +48,17 @@ project completion criteria.
 
 ## Verification
 
+- Latest oracle-only continuation: `GOCACHE=/tmp/agh-dhcp-oracle-gocache-prep-dhcp
+  rtk go test ./rust/oracle/dhcp` — PASS, 153 tests. Added Go cases for static
+  update collisions (including case-folded hostname), direct blocked-lease
+  removal, missing/empty/versioned/partially invalid JSON databases, reachable
+  legacy IPv4 range-constructor errors, and DHCPv6 renew/rebind Server ID,
+  static/expired renewal, and first-IA_NA behavior. These prove Go behavior;
+  matching Rust cases are still pending.
+- No Cargo command was run in this continuation because the Cargo slot is held
+  by the coordinator/A1. Re-run the new crate-side regressions and crate tests
+  once the slot is released. The existing user-namespace preflight is blocked:
+  `unshare -Urnm true` returns `unshare failed: Operation not permitted`.
 - `sh rust/tools/slot.sh cargo fmt --manifest-path rust/Cargo.toml --all` — pass
   before the latest BOOTP/short-packet/default-IAID regressions; rerun pending.
 - `sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-dhcp`

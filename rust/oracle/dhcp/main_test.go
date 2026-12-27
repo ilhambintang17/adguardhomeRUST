@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/dhcpsvc"
 	"github.com/stretchr/testify/assert"
@@ -149,6 +150,161 @@ func TestBadDatabaseJSON(t *testing.T) {
 			require.Empty(t, res.OK)
 		})
 	}
+}
+
+func TestJSONDatabaseLoadEdgeOracle(t *testing.T) {
+	valid := dbFileLease{
+		IP:       netip.MustParseAddr("192.0.2.101"),
+		Hostname: "valid-client",
+		HWAddr:   "02:00:00:00:00:01",
+		IsStatic: true,
+	}
+	invalidMAC := valid
+	invalidMAC.IP = netip.MustParseAddr("192.0.2.102")
+	invalidMAC.HWAddr = "not-a-mac"
+	invalidExpiry := dbFileLease{
+		IP:       netip.MustParseAddr("192.0.2.103"),
+		Expiry:   "not-an-expiry",
+		Hostname: "bad-expiry",
+		HWAddr:   "02:00:00:00:00:03",
+	}
+
+	for _, tc := range []struct {
+		name string
+		file []byte
+		want []*dhcpsvc.Lease
+	}{
+		{name: "missing_file"},
+		{name: "empty_envelope", file: []byte(`{}`)},
+		{name: "unknown_version_ignored", file: mustEncodeDB(t, &dbFile{Version: 999})},
+		{
+			name: "invalid_rows_skipped",
+			file: mustEncodeDB(t, &dbFile{Version: 1, Leases: []dbFileLease{valid, invalidMAC, invalidExpiry}}),
+			want: []*dhcpsvc.Lease{{
+				IP:       valid.IP,
+				Hostname: valid.Hostname,
+				HWAddr:   net.HardwareAddr{2, 0, 0, 0, 0, 1},
+				IsStatic: true,
+			}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := ask(t, request{Op: "service_db", File: tc.file})
+			require.Empty(t, res.Err)
+			var got []*dhcpsvc.Lease
+			require.NoError(t, json.Unmarshal(res.OK, &got))
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestLegacyIPRangeConstructorErrorsOracle(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		start, end string
+	}{
+		{name: "start_after_end", start: "192.0.2.110", end: "192.0.2.100"},
+		{name: "start_equals_end", start: "192.0.2.100", end: "192.0.2.100"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := ask(t, request{
+				Op: "validate_legacy_v4",
+				Validation: &frameValidationConfig{
+					GatewayIP:  "192.0.2.1",
+					SubnetMask: "255.255.255.0",
+					RangeStart: tc.start,
+					RangeEnd:   tc.end,
+				},
+			})
+			require.Contains(t, res.Err, "invalid ip range: start is greater than or equal to end")
+		})
+	}
+}
+
+func TestStaticLeaseMutationOracle(t *testing.T) {
+	a := &dhcpsvc.Lease{
+		IP:       netip.MustParseAddr("192.0.2.110"),
+		Hostname: "alpha",
+		HWAddr:   net.HardwareAddr{2, 0, 0, 0, 0, 10},
+		IsStatic: true,
+	}
+	b := &dhcpsvc.Lease{
+		IP:       netip.MustParseAddr("192.0.2.111"),
+		Hostname: "beta",
+		HWAddr:   net.HardwareAddr{2, 0, 0, 0, 0, 11},
+		IsStatic: true,
+	}
+	seed := mustEncodeDB(t, &dbFile{Version: 1, Leases: []dbFileLease{
+		{IP: a.IP, Hostname: a.Hostname, HWAddr: a.HWAddr.String(), IsStatic: true},
+		{IP: b.IP, Hostname: b.Hostname, HWAddr: b.HWAddr.String(), IsStatic: true},
+	}})
+	unknown := &dhcpsvc.Lease{
+		IP:       netip.MustParseAddr("192.0.2.112"),
+		Hostname: "gamma",
+		HWAddr:   net.HardwareAddr{2, 0, 0, 0, 0, 12},
+		IsStatic: true,
+	}
+	duplicateIP := a.Clone()
+	duplicateIP.IP = b.IP
+	duplicateHostname := a.Clone()
+	duplicateHostname.Hostname = "BETA"
+
+	res := ask(t, request{Op: "script", File: seed, Steps: []step{
+		{Op: "update", Lease: unknown},
+		{Op: "update", Lease: duplicateIP},
+		{Op: "update", Lease: duplicateHostname},
+		{Op: "list"},
+	}})
+	require.Empty(t, res.Err)
+	var got struct {
+		Steps []wireAnswer `json:"steps"`
+	}
+	require.NoError(t, json.Unmarshal(res.OK, &got))
+	require.Len(t, got.Steps, 4)
+	require.Contains(t, got.Steps[0].Err, "no lease for mac")
+	require.Contains(t, got.Steps[1].Err, "already exists")
+	require.Contains(t, got.Steps[2].Err, "already exists")
+	var leases []*dhcpsvc.Lease
+	require.NoError(t, json.Unmarshal(got.Steps[3].OK, &leases))
+	require.Equal(t, []*dhcpsvc.Lease{a, b}, leases)
+}
+
+func TestBlockedLeaseRemovalOracle(t *testing.T) {
+	blocked := &dhcpsvc.Lease{
+		IP:     netip.MustParseAddr("192.0.2.120"),
+		Expiry: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
+		HWAddr: net.HardwareAddr{0, 0, 0, 0, 0, 0},
+	}
+	seed := mustEncodeDB(t, &dbFile{Version: 1, Leases: []dbFileLease{{
+		IP:       blocked.IP,
+		Expiry:   blocked.Expiry.Format(time.RFC3339),
+		HWAddr:   blocked.HWAddr.String(),
+		IsStatic: false,
+	}}})
+
+	res := ask(t, request{Op: "script", File: seed, Steps: []step{
+		{Op: "remove", Lease: blocked},
+		{Op: "list"},
+	}})
+	require.Empty(t, res.Err)
+	var got struct {
+		Steps []wireAnswer `json:"steps"`
+		File  []byte       `json:"file"`
+	}
+	require.NoError(t, json.Unmarshal(res.OK, &got))
+	require.Len(t, got.Steps, 2)
+	require.Empty(t, got.Steps[0].Err)
+	var leases []*dhcpsvc.Lease
+	require.NoError(t, json.Unmarshal(got.Steps[1].OK, &leases))
+	require.Empty(t, leases)
+	require.NotContains(t, string(got.File), `"192.0.2.120"`)
+}
+
+func mustEncodeDB(t *testing.T, f *dbFile) (data []byte) {
+	t.Helper()
+	data, err := encodeDB(f)
+	require.NoError(t, err)
+	return data
 }
 
 func TestHTTPRoutes(t *testing.T) {
