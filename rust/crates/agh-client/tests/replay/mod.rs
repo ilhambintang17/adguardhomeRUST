@@ -18,8 +18,8 @@ use agh_client::rdns::{DEFAULT_CACHE_SIZE, DEFAULT_CACHE_TTL, Exchanger, Rdns};
 use agh_client::runtime::RuntimeClient;
 use agh_client::whois::{Resolver, ResolverConfig, WhoisDialer, WhoisInfo};
 use agh_client::{
-    ArpSource, ClientDhcp, ClientUpstreams, CommonUpstreamConfig, FindParams, PersistentClient,
-    Storage, StorageConfig,
+    ArpSource, ClientDhcp, ClientUpstreams, CommonUpstreamConfig, FilterSettings, FindParams,
+    OwnSettings, PersistentClient, Storage, StorageConfig,
 };
 use agh_dnsproxy::{CustomUpstreamConfig, Routes};
 use serde_json::{Map, Value, json};
@@ -29,11 +29,20 @@ pub struct Factory;
 
 impl ClientUpstreams for Factory {
     fn validate(&self, upstreams: &[String]) -> Result<(), agh_base::Error> {
-        match upstreams.iter().position(|u| u.starts_with("bad://")) {
-            Some(i) => Err(agh_base::Error::msg(format!(
-                "parsing error at index {i}: cannot prepare the upstream: unsupported url scheme: bad"
-            ))),
-            None => Ok(()),
+        let errors: Vec<_> = upstreams
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.starts_with("bad://"))
+            .map(|(i, _)| {
+                format!(
+                    "parsing error at index {i}: cannot prepare the upstream: unsupported url scheme: bad"
+                )
+            })
+            .collect();
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(agh_base::Error::msg(errors.join("\n")))
         }
     }
 
@@ -175,6 +184,9 @@ fn persistent(input: &Value) -> Result<PersistentClient, agh_base::Error> {
     );
     c.tags = strings(&input["tags"]);
     c.upstreams = strings(&input["upstreams"]);
+    c.use_own_settings = input["use_own_settings"].as_bool().unwrap_or(false);
+    c.filtering_enabled = input["filtering_enabled"].as_bool().unwrap_or(false);
+    c.parental_enabled = input["parental_enabled"].as_bool().unwrap_or(false);
     c.set_ids(strings(&input["ids"]))?;
 
     Ok(c)
@@ -339,6 +351,28 @@ fn process(op: &Value) -> Value {
     })
 }
 
+#[derive(Default)]
+struct Applied {
+    name: String,
+    tags: Vec<String>,
+    filtering: bool,
+    parental: bool,
+}
+
+impl FilterSettings for Applied {
+    fn set_blocked_services(&mut self, _services: Option<&Arc<dyn std::any::Any + Send + Sync>>) {}
+
+    fn set_client(&mut self, name: &str, tags: &[String]) {
+        name.clone_into(&mut self.name);
+        self.tags = tags.to_vec();
+    }
+
+    fn set_own_settings(&mut self, own: OwnSettings<'_>) {
+        self.filtering = own.filtering_enabled;
+        self.parental = own.parental_enabled;
+    }
+}
+
 /// State of one case.
 #[derive(Default)]
 pub struct Replay {
@@ -365,14 +399,21 @@ impl Replay {
             }
             "update" => {
                 let target = text(op, "target");
-                let r = persistent(&op["client"])
-                    .and_then(|c| self.env().storage.update(target, c));
+                let r =
+                    persistent(&op["client"]).and_then(|c| self.env().storage.update(target, c));
                 error_text(r)
             }
             "remove" => json!(self.env().storage.remove_by_name(text(op, "name"))),
             "find" => {
-                let params = FindParams::parse(text(op, "id")).unwrap();
-                json!(self.env().storage.find(&params).map(|c| c.name().to_owned()))
+                let Ok(params) = FindParams::parse(text(op, "id")) else {
+                    return json!("bad");
+                };
+                json!(
+                    self.env()
+                        .storage
+                        .find(&params)
+                        .map(|c| c.name().to_owned())
+                )
             }
             "find_loose" => {
                 let ip = addr(text(op, "ip"));
@@ -472,6 +513,17 @@ impl Replay {
                 self.env().storage.update_dhcp();
                 Value::Null
             }
+            "apply_filtering" => {
+                let mut s = Applied {
+                    filtering: true,
+                    ..Applied::default()
+                };
+                let ip = addr(text(op, "ip"));
+                self.env()
+                    .storage
+                    .apply_client_filtering(text(op, "client_id"), &ip, &mut s);
+                json!({"name": s.name, "tags": s.tags, "filtering": s.filtering, "parental": s.parental})
+            }
             "custom_upstream_config" => {
                 let ip = addr(text(op, "ip"));
                 let env = self.env();
@@ -514,7 +566,13 @@ impl Replay {
                 Value::Null
             }
             "whois_process" => {
-                let data = text(op, "data");
+                let data = match op["data_hex"].as_str() {
+                    Some(hex) => (0..hex.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                        .collect(),
+                    None => text(op, "data").as_bytes().to_vec(),
+                };
                 let (resolver, dialer) = self.whois.get_or_insert_with(|| {
                     let dialer = Dialer::new("", "");
                     let resolver = Resolver::new(
@@ -532,7 +590,7 @@ impl Replay {
                     );
                     (resolver, dialer)
                 });
-                *dialer.data.lock().unwrap() = data.as_bytes().to_vec();
+                *dialer.data.lock().unwrap() = data;
                 let (info, changed) = resolver.process_at(&addr(text(op, "ip")), Instant::now());
                 json!({"info": whois_value(info.as_ref()), "changed": changed, "dials": dialer.take()})
             }

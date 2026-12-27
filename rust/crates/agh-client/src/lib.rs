@@ -1,9 +1,9 @@
 //! Persistent and runtime DNS client state from `internal/client`.
 
 pub mod address_processor;
+pub mod ipset;
 mod lru;
 mod persistent;
-pub mod ipset;
 pub mod rdns;
 pub mod runtime;
 mod storage;

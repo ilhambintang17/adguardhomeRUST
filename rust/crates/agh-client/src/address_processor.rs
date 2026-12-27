@@ -111,14 +111,13 @@ impl DefaultAddrProc {
         drop(thread::spawn(move || {
             let work = || {
                 while let Ok(ip) = receiver.recv() {
-                    let (host, changed_host) =
-                        if !ip.is_loopback()
-                            && (config.use_private_rdns || !(config.private_subnets)(&ip))
-                        {
-                            config.rdns.process(&ip)
-                        } else {
-                            (String::new(), false)
-                        };
+                    let (host, changed_host) = if !ip.is_loopback()
+                        && (config.use_private_rdns || !(config.private_subnets)(&ip))
+                    {
+                        config.rdns.process(&ip)
+                    } else {
+                        (String::new(), false)
+                    };
                     let host = if changed_host { host } else { String::new() };
                     let (info, changed_info) = config.whois.process(&ip);
                     let info = changed_info.then_some(info).flatten();

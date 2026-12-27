@@ -45,13 +45,12 @@ fn add_conflict_update_and_remove_match_go_storage() -> Result<(), Error> {
     update.set_ids(["kid-new-id", "192.0.2.11"])?;
     storage.update("kid-tablet", update)?;
 
-    assert!(
-        storage
-            .find(&by_ip(&Addr::parse("192.0.2.10")?))
-            .is_none()
-    );
+    assert!(storage.find(&by_ip(&Addr::parse("192.0.2.10")?)).is_none());
     let found = storage.find(&FindParams::parse("kid-new-id")?);
-    assert_eq!(found.as_ref().map(PersistentClient::name), Some("kid-updated"));
+    assert_eq!(
+        found.as_ref().map(PersistentClient::name),
+        Some("kid-updated")
+    );
     assert_eq!(found.as_ref().map(PersistentClient::uid), Some("uid-kid"));
 
     assert!(storage.remove_by_name("kid-updated"));
@@ -217,6 +216,29 @@ fn range_by_name_is_sorted_like_go_storage() -> Result<(), Error> {
         true
     });
     assert_eq!(names, ["alpha", "mike", "zulu"]);
+
+    Ok(())
+}
+
+/// Found by `tests/fuzz.rs`.
+#[test]
+fn a_lease_ends_find_loose_without_a_client() -> Result<(), Error> {
+    let ip = Addr::parse("192.0.2.2")?;
+    let storage = with_dhcp(&ip, vec![2, 0, 0x5e, 0x10, 0, 0])?;
+    let mut client = PersistentClient::new("by-ip", "uid");
+    client.set_ids(["192.0.2.2"])?;
+    storage.add(client)?;
+
+    assert_eq!(name(storage.find_loose(&ip, "")), None);
+
+    Ok(())
+}
+
+/// Go panics on this text, which its MAC check accepts and its parser rejects.
+#[test]
+fn text_that_panics_go_is_a_client_id() -> Result<(), Error> {
+    let id = "a".repeat(59);
+    assert_eq!(FindParams::parse(&id)?.client_id, Some(id));
 
     Ok(())
 }

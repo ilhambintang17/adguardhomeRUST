@@ -515,10 +515,7 @@ impl Storage {
 
             let mut state = self.state();
             let Some(stored) = state.index.find_by_name(name) else {
-                return Err(Error::msg(format!(
-                    "client {} is not found",
-                    quote(name)
-                )));
+                return Err(Error::msg(format!("client {} is not found", quote(name))));
             };
             let uid = stored.uid().to_owned();
             client.set_uid(&uid);
@@ -572,13 +569,11 @@ impl Storage {
 
         index
             .find_by_id(id)
-            .or_else(|| {
-                self.shared
-                    .dhcp
-                    .mac_by_ip(ip)
-                    .and_then(|mac| index.find_by_mac(&mac))
+            // A lease ends the search, even if no client has its address.
+            .or_else(|| match self.shared.dhcp.mac_by_ip(ip) {
+                Some(mac) => index.find_by_mac(&mac),
+                None => index.find_by_ip_without_zone(ip),
             })
-            .or_else(|| index.find_by_ip_without_zone(ip))
             .cloned()
     }
 
@@ -630,9 +625,7 @@ impl Storage {
         let mut state = self.state();
         let stored = state.runtime.client(ip);
         // The hosts file has a higher priority than DHCP.
-        if !self.shared.runtime_source_dhcp
-            || stored.is_some_and(RuntimeClient::has_hosts_file)
-        {
+        if !self.shared.runtime_source_dhcp || stored.is_some_and(RuntimeClient::has_hosts_file) {
             return stored.cloned();
         }
 

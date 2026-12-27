@@ -84,7 +84,8 @@ mod tests {
 
     impl Exchanger for Fake {
         fn exchange(&self, _ip: &Addr) -> (String, Duration, Option<Error>) {
-            let name = ["a.example", "a.example", "b.example"][self.0.fetch_add(1, Ordering::SeqCst)];
+            let name =
+                ["a.example", "a.example", "b.example"][self.0.fetch_add(1, Ordering::SeqCst)];
 
             (name.to_owned(), Duration::from_secs(20), None)
         }

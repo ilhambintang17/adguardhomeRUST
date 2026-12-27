@@ -239,10 +239,9 @@ fn run(input: &Value) -> Value {
                 json!({"ok": view(found.as_ref())})
             }
             "add" => result(storage.add(client(&step["client"], &mut uid))),
-            "update" => result(storage.update(
-                text(step, "target_name"),
-                client(&step["client"], &mut uid),
-            )),
+            "update" => {
+                result(storage.update(text(step, "target_name"), client(&step["client"], &mut uid)))
+            }
             "remove_by_name" => {
                 json!({"ok": storage.remove_by_name(text(step, "target_name"))})
             }
