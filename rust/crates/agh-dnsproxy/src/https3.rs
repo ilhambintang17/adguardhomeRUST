@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use agh_dnsmsg::{MAX_MSG_SIZE, Msg};
 use bytes::{Buf, Bytes};
-use http::header::{ALLOW, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
+use http::header::{ALLOW, CONTENT_TYPE, SERVER, X_CONTENT_TYPE_OPTIONS};
 use http::{HeaderValue, Method, Request as HttpRequest, Response, StatusCode};
 use quinn::Connection;
 use tokio::task::JoinSet;
 
-use crate::https::decode_doh_packet;
+use crate::https::{connection_info, decode_doh_packet, server_header};
 use crate::{Protocol, Proxy, Request};
 
 pub(crate) async fn serve_https3(
@@ -18,7 +18,9 @@ pub(crate) async fn serve_https3(
     connection: Connection,
     peer: SocketAddr,
     local: SocketAddr,
+    server_name: String,
 ) {
+    let server_name: Arc<str> = server_name.into();
     let Ok(mut http3) = h3::server::builder()
         .build(h3_quinn::Connection::new(connection))
         .await
@@ -33,9 +35,10 @@ pub(crate) async fn serve_https3(
             incoming = http3.accept() => match incoming {
                 Ok(Some(resolver)) => {
                     let proxy = proxy.clone();
+                    let server_name = server_name.clone();
                     requests.spawn(async move {
                         if let Ok((request, stream)) = resolver.resolve_request().await {
-                            answer(proxy, request, stream, peer, local).await;
+                            answer(proxy, request, stream, peer, local, &server_name).await;
                         }
                     });
                 }
@@ -51,9 +54,12 @@ async fn answer<C>(
     mut stream: h3::server::RequestStream<C, Bytes>,
     peer: SocketAddr,
     local: SocketAddr,
+    server_name: &str,
 ) where
     C: h3::quic::BidiStream<Bytes> + Send + 'static,
 {
+    let peer = proxy.doh_client_address(request.headers(), peer);
+    let info = connection_info(&request, server_name);
     let method = request.method().clone();
     let uri = request.uri().clone();
     let content_type = request.headers().get(CONTENT_TYPE).cloned();
@@ -100,13 +106,18 @@ async fn answer<C>(
             protocol: Protocol::Https,
             peer,
             local,
+            connection: info,
             custom_upstream: None,
         })
         .await;
+    let mut server = None;
     let (status, content_type, body) = match response {
         Some(response) => match response.pack() {
             Ok(packet) => (
-                StatusCode::OK,
+                {
+                    server = server_header(&proxy);
+                    StatusCode::OK
+                },
                 Some(HeaderValue::from_static("application/dns-message")),
                 Bytes::from(packet),
             ),
@@ -114,7 +125,7 @@ async fn answer<C>(
         },
         None => (StatusCode::OK, None, Bytes::new()),
     };
-    send_response(&mut stream, status, content_type, body).await;
+    send_response(&mut stream, status, content_type, server, body).await;
 }
 
 async fn send_error<C>(stream: &mut h3::server::RequestStream<C, Bytes>, status: StatusCode)
@@ -139,6 +150,7 @@ async fn send_response<C>(
     stream: &mut h3::server::RequestStream<C, Bytes>,
     status: StatusCode,
     content_type: Option<HeaderValue>,
+    server: Option<HeaderValue>,
     body: Bytes,
 ) where
     C: h3::quic::BidiStream<Bytes> + Send + 'static,
@@ -146,6 +158,9 @@ async fn send_response<C>(
     let mut response = Response::builder().status(status);
     if let Some(content_type) = content_type {
         response = response.header(CONTENT_TYPE, content_type);
+    }
+    if let Some(server) = server {
+        response = response.header(SERVER, server);
     }
     if let Ok(response) = response.body(())
         && stream.send_response(response).await.is_ok()

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use agh_dnsmsg::{MAX_MSG_SIZE, Msg, RCODE_FORMAT_ERROR};
+use agh_dnsmsg::{MAX_MSG_SIZE, Msg};
 use nix::libc::{in_addr, in_pktinfo, in6_addr, in6_pktinfo};
 use nix::sys::socket::{
     ControlMessage, ControlMessageOwned, MsgFlags, SockaddrStorage, recvmsg, sendmsg, setsockopt,
@@ -28,7 +28,7 @@ use tokio_rustls::TlsAcceptor;
 use crate::https::serve_https;
 use crate::https3::serve_https3;
 use crate::upstream::read_frame;
-use crate::{Protocol, Proxy, Request, reply};
+use crate::{ConnectionInfo, Protocol, Proxy, Request};
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const ACCEPT_RETRY: Duration = Duration::from_millis(100);
@@ -253,19 +253,21 @@ async fn serve_quic(
                     children.spawn(async move {
                         let Ok(connection) = incoming.await else { return };
                         let peer = connection.remote_address();
-                        let protocol = connection
+                        let data = connection
                             .handshake_data()
-                            .and_then(|data| data.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
-                            .and_then(|data| data.protocol);
+                            .and_then(|data| data.downcast::<quinn::crypto::rustls::HandshakeData>().ok());
+                        let (protocol, server_name) = data
+                            .map_or((None, None), |data| (data.protocol, data.server_name));
+                        let server_name = server_name.unwrap_or_default();
                         match protocol.as_deref() {
                             Some(b"h3") if https3 => {
-                                serve_https3(proxy, connection, peer, local).await;
+                                serve_https3(proxy, connection, peer, local, server_name).await;
                             }
                             Some(b"doq") if doq => {
-                                serve_doq(proxy, connection, peer, local).await;
+                                serve_doq(proxy, connection, peer, local, server_name).await;
                             }
                             Some(b"doq-i02" | b"doq-i00" | b"dq") if doq => {
-                                serve_doq(proxy, connection, peer, local).await;
+                                serve_doq(proxy, connection, peer, local, server_name).await;
                             }
                             _ => connection.close(0u32.into(), b"unsupported ALPN"),
                         }
@@ -282,8 +284,13 @@ async fn serve_doq(
     connection: quinn::Connection,
     peer: SocketAddr,
     local: SocketAddr,
+    server_name: String,
 ) {
     let mut streams = JoinSet::new();
+    let info = ConnectionInfo {
+        tls_server_name: Some(server_name),
+        ..ConnectionInfo::default()
+    };
     loop {
         tokio::select! {
             biased;
@@ -292,6 +299,7 @@ async fn serve_doq(
                 Ok((mut send, mut receive)) => {
                     let proxy = proxy.clone();
                     let connection = connection.clone();
+                    let info = info.clone();
                     streams.spawn(async move {
                         let Ok(mut bytes) = receive.read_to_end(MAX_MSG_SIZE + 2).await else {
                             return;
@@ -319,6 +327,7 @@ async fn serve_doq(
                             protocol: Protocol::Quic,
                             peer,
                             local,
+                            connection: info,
                             custom_upstream: None,
                         }).await else {
                             connection.close(1u32.into(), b"no DNS response");
@@ -387,7 +396,7 @@ async fn serve_udp(
                 if size == 0 {
                     continue;
                 }
-                let Some(message) = parse_udp(&buffer[..size]) else { continue };
+                let Some(message) = parse_udp(&proxy, &buffer[..size]) else { continue };
                 let permit = acquire(semaphore.as_ref()).await;
                 let proxy = proxy.clone();
                 let socket = socket.clone();
@@ -400,6 +409,7 @@ async fn serve_udp(
                                 protocol: Protocol::Udp,
                                 peer,
                                 local,
+                                connection: ConnectionInfo::default(),
                                 custom_upstream: None,
                             })
                             .await,
@@ -433,14 +443,14 @@ fn poll_once(job: Pin<&mut impl Future<Output = ()>>) -> bool {
 }
 
 /// The message to handle, or the FORMERR reply to send, or nothing.
-fn parse_udp(packet: &[u8]) -> Option<Result<Msg, Msg>> {
+fn parse_udp(proxy: &Proxy, packet: &[u8]) -> Option<Result<Msg, Msg>> {
     let mut message = Msg::default();
     if message.unpack_from(packet).is_err() {
         // A failed parse with a nonzero header still gets FORMERR.
         if packet.len() < 12 || packet[..4] == [0; 4] {
             return None;
         }
-        return Some(Err(reply(&message, RCODE_FORMAT_ERROR)));
+        return Some(Err(proxy.messages().format_error(&message)));
     }
     Some(Ok(message))
 }
@@ -594,12 +604,19 @@ async fn connection(
         return;
     };
     match tls {
-        None => serve_stream(proxy, stream, Protocol::Tcp, peer, local).await,
+        None => {
+            let info = ConnectionInfo::default();
+            serve_stream(proxy, stream, Protocol::Tcp, peer, local, info).await;
+        }
         Some(acceptor) => {
             let Ok(Ok(stream)) = timeout(CONNECTION_TIMEOUT, acceptor.accept(stream)).await else {
                 return;
             };
-            serve_stream(proxy, stream, Protocol::Tls, peer, local).await;
+            let info = ConnectionInfo {
+                tls_server_name: Some(stream.get_ref().1.server_name().unwrap_or_default().into()),
+                ..ConnectionInfo::default()
+            };
+            serve_stream(proxy, stream, Protocol::Tls, peer, local, info).await;
         }
     }
 }
@@ -611,6 +628,7 @@ async fn serve_stream(
     protocol: Protocol,
     peer: SocketAddr,
     local: SocketAddr,
+    info: ConnectionInfo,
 ) {
     // Reads the length and the message with one system call.
     let mut stream = BufReader::with_capacity(1024, stream);
@@ -626,6 +644,7 @@ async fn serve_stream(
                 protocol,
                 peer,
                 local,
+                connection: info.clone(),
                 custom_upstream: None,
             })
             .await

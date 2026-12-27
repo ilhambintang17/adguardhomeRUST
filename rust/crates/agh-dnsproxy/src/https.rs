@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use agh_dnsmsg::{MAX_MSG_SIZE, Msg};
 use bytes::Bytes;
-use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
+use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, HOST, SERVER, X_CONTENT_TYPE_OPTIONS};
 use http::{HeaderValue, Method, Request as HttpRequest, Response, StatusCode, Uri};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
@@ -24,7 +24,7 @@ use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 
 use crate::server::ACCEPT_RETRY;
-use crate::{Protocol, Proxy, Request};
+use crate::{ConnectionInfo, Protocol, Proxy, Request};
 
 /// dnsproxy sets no limit on the handshake or on HTTP/1 headers; this one only
 /// drops clients that never finish them.
@@ -66,9 +66,11 @@ async fn connection(proxy: Arc<Proxy>, stream: TcpStream, peer: SocketAddr, tls:
         return;
     };
     let h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2");
+    let server_name: Arc<str> = stream.get_ref().1.server_name().unwrap_or_default().into();
     let service = service_fn(move |request| {
         let proxy = proxy.clone();
-        async move { Ok::<_, Infallible>(answer(&proxy, request, peer, local).await) }
+        let server_name = server_name.clone();
+        async move { Ok::<_, Infallible>(answer(&proxy, request, peer, local, &server_name).await) }
     });
     // A failed connection only concerns its client.
     if h2 {
@@ -165,8 +167,11 @@ async fn answer(
     request: HttpRequest<Incoming>,
     peer: SocketAddr,
     local: SocketAddr,
+    server_name: &str,
 ) -> Response<Full<Bytes>> {
     let head = request.method() == Method::HEAD;
+    let peer = proxy.doh_client_address(request.headers(), peer);
+    let info = connection_info(&request, server_name);
     let packet = match read_packet(request).await {
         Ok(packet) => packet,
         Err(status) if head => return head_error(status),
@@ -181,6 +186,7 @@ async fn answer(
             protocol: Protocol::Https,
             peer,
             local,
+            connection: info,
             custom_upstream: None,
         })
         .await;
@@ -199,7 +205,37 @@ async fn answer(
     reply
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static(DNS_MESSAGE));
+    if let Some(value) = server_header(proxy) {
+        reply.headers_mut().insert(SERVER, value);
+    }
     reply
+}
+
+/// The names of a DoH request. Go's `r.Host` is the authority of the URI and
+/// only then the `Host` header.
+pub(crate) fn connection_info<B>(request: &HttpRequest<B>, server_name: &str) -> ConnectionInfo {
+    let host = request.uri().authority().map_or_else(
+        || {
+            request
+                .headers()
+                .get(HOST)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+        },
+        http::uri::Authority::as_str,
+    );
+    ConnectionInfo {
+        tls_server_name: Some(server_name.into()),
+        http_host: host.into(),
+        http_path: request.uri().path().into(),
+    }
+}
+
+pub(crate) fn server_header(proxy: &Proxy) -> Option<HeaderValue> {
+    let name = &proxy.config.http_server_header;
+    (!name.is_empty())
+        .then(|| HeaderValue::from_str(name).ok())
+        .flatten()
 }
 
 /// The DNS message of a request, or the status that refuses it. Every path is

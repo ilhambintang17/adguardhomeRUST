@@ -1,13 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::Write as _;
 use std::io::{BufRead as _, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agh_base::netip::Prefix;
@@ -16,9 +17,13 @@ use agh_dnsmsg::{
     Edns0, Msg, RCODE_NAME_ERROR, RData, Record, Soa, Subnet, TYPE_A, TYPE_AAAA, TYPE_ANY,
     TYPE_CNAME, TYPE_PTR, TYPE_SOA,
 };
+use agh_dnsmsg::{
+    RCODE_FORMAT_ERROR, RCODE_NOT_IMPLEMENTED, RCODE_SERVER_FAILURE,
+};
 use agh_dnsproxy::{
-    BootstrapFuture, BootstrapResolver, Config, DohVersion, ListenerConfig, PlainUpstream, Proxy,
-    RateLimitConfig, Routes, Upstream, UpstreamMode, upstream_from_address,
+    BootstrapFuture, BootstrapResolver, Config, DohVersion, Handler, Handling, ListenerConfig,
+    MessageConstructor, PlainUpstream, Proxy, QueryStatistics, RateLimitConfig, Request, Routes,
+    Upstream, UpstreamMode, UpstreamStatistics, upstream_from_address,
     upstream_from_address_with_bootstrap,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -329,6 +334,75 @@ struct Options {
     dnssec: bool,
     upstream_case: &'static str,
     concurrent: bool,
+    messages: bool,
+}
+
+/// The oracle's marked constructor.
+struct Marked;
+
+fn marked(request: &Msg, rcode: u16) -> Msg {
+    let mut response = Msg {
+        recursion_available: true,
+        ..Msg::default()
+    };
+    response.set_rcode(request, rcode);
+    response.authoritative = true;
+    response
+}
+
+impl MessageConstructor for Marked {
+    fn nxdomain(&self, request: &Msg) -> Msg {
+        marked(request, RCODE_NAME_ERROR)
+    }
+    fn servfail(&self, request: &Msg) -> Msg {
+        marked(request, RCODE_SERVER_FAILURE)
+    }
+    fn not_implemented(&self, request: &Msg) -> Msg {
+        marked(request, RCODE_NOT_IMPLEMENTED)
+    }
+    fn format_error(&self, request: &Msg) -> Msg {
+        marked(request, RCODE_FORMAT_ERROR)
+    }
+}
+
+/// Notes the statistics of each request by its ID, as the oracle does.
+struct Recorder {
+    main: String,
+    lines: Arc<Mutex<HashMap<u16, String>>>,
+}
+
+impl Handler for Recorder {
+    fn handle<'a>(&'a self, proxy: &'a Arc<Proxy>, request: Request) -> Handling<'a> {
+        Box::pin(async move {
+            let id = request.message.id;
+            let resolution = proxy.resolve(request).await;
+            let tag = |address: &str| {
+                if address.contains(&self.main) {
+                    "main"
+                } else {
+                    "other"
+                }
+            };
+            let list = |statistics: &[UpstreamStatistics]| {
+                statistics.iter().fold(String::new(), |mut text, one| {
+                    let (tag, failed) = (tag(&one.address), one.error.is_some());
+                    write!(text, "{tag},{failed},{};", one.cached).unwrap();
+                    text
+                })
+            };
+            let QueryStatistics { main, fallback } = &resolution.statistics;
+            let used = resolution
+                .upstream
+                .as_ref()
+                .map_or("-", |upstream| tag(upstream.address()));
+            // Go has no statistics at all when it asked no upstream.
+            if !main.is_empty() || !fallback.is_empty() {
+                let line = format!("m={} f={} u={used}", list(main), list(fallback));
+                self.lines.lock().unwrap().insert(id, line);
+            }
+            Some(resolution.message)
+        })
+    }
 }
 
 async fn run_script(
@@ -348,6 +422,10 @@ async fn run_script(
             other_behavior.delay = Duration::from_millis(30);
         }
         "fallback" => behavior.fail = true,
+        "fallback-fail" => {
+            behavior.fail = true;
+            other_behavior.fail = true;
+        }
         _ => {}
     }
     let stub = Stub::start(behavior).await;
@@ -384,7 +462,7 @@ async fn run_script(
     };
     let other = if matches!(
         options.upstream_case,
-        "fastest" | "parallel" | "fallback" | "routes" | "dns64-ptr"
+        "fastest" | "parallel" | "fallback" | "fallback-fail" | "routes" | "dns64-ptr"
     ) {
         let other = Stub::start(other_behavior).await;
         let upstream = Arc::new(PlainUpstream::udp(other.address, deadline));
@@ -398,6 +476,9 @@ async fn run_script(
                 config.upstreams.push(upstream);
             }
             "fallback" => config.fallbacks.push(upstream),
+            "fallback-fail" => config
+                .fallbacks
+                .push(Arc::new(PlainUpstream::tcp(other.address, deadline))),
             "routes" => {
                 let primary = stub.address.to_string();
                 let (routes, errors) = Routes::parse(
@@ -436,6 +517,14 @@ async fn run_script(
     } else {
         None
     };
+    let lines = Arc::new(Mutex::new(HashMap::new()));
+    config.handler = Some(Arc::new(Recorder {
+        main: stub.address.to_string(),
+        lines: lines.clone(),
+    }));
+    if options.messages {
+        config.messages = Some(Arc::new(Marked));
+    }
     let proxy = Arc::new(Proxy::new(config).unwrap());
     let running = proxy
         .listen(ListenerConfig {
@@ -448,9 +537,11 @@ async fn run_script(
     let mut replies = Vec::new();
     let mut args = Vec::new();
     let mut parallel = JoinSet::new();
+    let mut ids = Vec::new();
     let expected_parallel_requests =
         (options.upstream_case == "parallel").then_some(queries.len() as u64);
     for (i, (udp, request)) in queries.into_iter().enumerate() {
+        ids.push(request.id);
         let wire = request.pack().unwrap();
         let protocol = if udp { "udp" } else { "tcp" };
         args.push(format!(
@@ -503,7 +594,7 @@ async fn run_script(
     // reusing the same TCP port for a UDP socket.
     writeln!(
         oracle,
-        "{{\"cache_size\":{},\"use_tcp_upstream\":{},\"refuse_any\":{},\"dns64\":{},\"max_ttl\":{},\"rate_limit\":{},\"allowlisted\":{},\"ecs\":{},\"dnssec\":{},\"upstream_case\":\"{}\",\"concurrent\":{},\"queries\":[{}]}}",
+        "{{\"cache_size\":{},\"use_tcp_upstream\":{},\"refuse_any\":{},\"dns64\":{},\"max_ttl\":{},\"rate_limit\":{},\"allowlisted\":{},\"ecs\":{},\"dnssec\":{},\"upstream_case\":\"{}\",\"concurrent\":{},\"messages\":{},\"queries\":[{}]}}",
         options.cache_size,
         options.use_tcp,
         options.refuse_any,
@@ -515,11 +606,22 @@ async fn run_script(
         options.dnssec,
         options.upstream_case,
         options.concurrent,
+        options.messages,
         args.join(",")
     )
     .unwrap();
+    let stats = if options.concurrent {
+        String::new()
+    } else {
+        let lines = lines.lock().unwrap();
+        let quoted: Vec<_> = ids
+            .iter()
+            .map(|id| format!("\"{}\"", lines.get(id).map_or("", String::as_str)))
+            .collect();
+        format!(",\"stats\":[{}]", quoted.join(","))
+    };
     format!(
-        "{{\"ok\":{{\"replies\":[{}],\"udp\":{},\"tcp\":{},\"other_udp\":{},\"other_tcp\":{}}}}}",
+        "{{\"ok\":{{\"replies\":[{}],\"udp\":{},\"tcp\":{},\"other_udp\":{},\"other_tcp\":{}{stats}}}}}",
         replies.join(","),
         counts.0,
         counts.1,
@@ -803,6 +905,44 @@ async fn plain_proxy_go() {
             ],
         ),
     ];
+    let private = |id, edns| question(id, b"1.0.168.192.in-addr.arpa.", TYPE_PTR, edns);
+    let mut fixed = Vec::from(fixed);
+    for messages in [false, true] {
+        let defaults = Options {
+            messages,
+            ..Options::default()
+        };
+        // A private name with no private upstreams, a request without
+        // questions, and a refused ANY.
+        fixed.push((
+            Options {
+                refuse_any: true,
+                ..defaults
+            },
+            vec![
+                (true, private(71, 1232)),
+                (false, private(72, 0)),
+                (true, question(73, b"example.test.", TYPE_ANY, 1232)),
+                (
+                    true,
+                    Msg {
+                        id: 74,
+                        ..Msg::default()
+                    },
+                ),
+            ],
+        ));
+        fixed.push((
+            Options {
+                upstream_case: "fallback-fail",
+                ..defaults
+            },
+            vec![
+                (true, question(75, b"example.test.", TYPE_A, 1232)),
+                (false, question(76, b"example.test.", TYPE_A, 0)),
+            ],
+        ));
+    }
     use std::io::BufRead as _;
     let mut got = String::new();
     let mut exact = 0;
@@ -826,14 +966,22 @@ async fn plain_proxy_go() {
         let mut queries = Vec::with_capacity(24);
         let opts = Options {
             use_tcp: seed & 4 != 0,
+            messages: seed & 16 != 0,
+            cache_size: if seed & 32 != 0 { 65536 } else { 0 },
+            refuse_any: seed & 64 != 0,
             ..Options::default()
         };
         for i in 0..24 {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
-            let name = format!("{:x}.example.test.", seed >> 32);
-            let kind = [TYPE_A, TYPE_AAAA, TYPE_ANY][(seed % 3) as usize];
+            // Few names, so that some answers come from the cache.
+            let mut name = format!("{:x}.example.test.", seed >> 60);
+            let mut kind = [TYPE_A, TYPE_AAAA, TYPE_ANY][(seed % 3) as usize];
+            if seed >> 8 & 7 == 0 {
+                name = "1.0.168.192.in-addr.arpa.".into();
+                kind = TYPE_PTR;
+            }
             let edns = [0, 128, 512, 1232][(seed as usize >> 4) & 3];
             queries.push((seed & 8 != 0, question(i, name.as_bytes(), kind, edns)));
         }
@@ -1098,4 +1246,83 @@ async fn custom_bootstrap_for_domain_upstream_matches_go()
         .join()
         .map_err(|_| std::io::Error::other("bootstrap DNS stub panicked"))??;
     Ok(())
+}
+
+#[test]
+fn doh_client_address_matches_go() {
+    let oracle = Oracle::build();
+    let mut oracle = OracleChild(oracle.spawn());
+    let mut input = oracle.0.stdin.take().unwrap();
+    let mut output = std::io::BufReader::new(oracle.0.stdout.take().unwrap());
+    let trusted = ["127.0.0.0/8", "::1/128", "10.0.0.0/24"];
+    let proxy = Proxy::new(Config {
+        upstreams: vec![Arc::new(PlainUpstream::udp(LOOPBACK, Duration::ZERO))],
+        trusted_proxies: trusted.map(|net| Prefix::parse(net).unwrap()).into(),
+        ..Config::default()
+    })
+    .unwrap();
+    let names = [
+        "CF-Connecting-IP",
+        "True-Client-IP",
+        "X-Real-IP",
+        "X-Forwarded-For",
+    ];
+    let values = [
+        "",
+        "192.0.2.1",
+        " 192.0.2.2 ",
+        "2001:db8::1",
+        "::ffff:192.0.2.3",
+        "192.0.2.4, 192.0.2.5",
+        " 192.0.2.6 ,x",
+        ",192.0.2.7",
+        "192.0.2.8:53",
+        "[2001:db8::2]",
+        "192.0.2.09",
+        "unknown",
+        "bad, 192.0.2.10",
+    ];
+    let remotes = [
+        "127.0.0.1:5000",
+        "[::1]:5000",
+        "[::ffff:127.0.0.1]:5000",
+        "10.0.0.7:5000",
+        "10.0.1.7:5000",
+        "192.0.2.200:5000",
+    ];
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound as u64) as usize
+    };
+    let cases = 3000;
+    for _ in 0..cases {
+        let mut remote: SocketAddr = remotes[next(remotes.len())].parse().unwrap();
+        // Go's server writes an IPv4 peer of a dual-stack socket as IPv4.
+        remote.set_ip(remote.ip().to_canonical());
+        let mut headers = http::HeaderMap::new();
+        let mut args = Vec::new();
+        for _ in 0..next(4) {
+            let (name, value) = (names[next(names.len())], values[next(values.len())]);
+            // Go's server trims these before the handler sees them.
+            let value = value.trim_matches(' ');
+            let header: http::HeaderName = name.parse().unwrap();
+            headers.append(header, value.parse().unwrap());
+            args.push(format!("[\"{name}\",\"{value}\"]"));
+        }
+        writeln!(
+            input,
+            "{{\"mode\":\"realip\",\"remote\":\"{remote}\",\"trusted\":[\"{}\"],\"headers\":[{}]}}",
+            trusted.join("\",\""),
+            args.join(",")
+        )
+        .unwrap();
+        let mut got = String::new();
+        output.read_line(&mut got).unwrap();
+        let ours = proxy.doh_client_address(&headers, remote);
+        let expected = format!("\"address\":\"{ours}\"");
+        assert!(got.contains(&expected), "{remote} {args:?}: {ours} != {got}");
+    }
 }

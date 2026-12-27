@@ -11,6 +11,8 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"strings"
@@ -50,6 +52,11 @@ type script struct {
 	DNSSEC         bool     `json:"dnssec"`
 	UpstreamCase   string   `json:"upstream_case"`
 	Concurrent     bool     `json:"concurrent"`
+	// Messages selects a message constructor that marks its answers.
+	Messages bool        `json:"messages"`
+	Remote   string      `json:"remote,omitempty"`
+	Headers  [][2]string `json:"headers,omitempty"`
+	Trusted  []string    `json:"trusted,omitempty"`
 }
 
 type result struct {
@@ -59,6 +66,107 @@ type result struct {
 	OtherUDP uint64   `json:"other_udp"`
 	OtherTCP uint64   `json:"other_tcp"`
 	Address  string   `json:"address,omitempty"`
+	Stats    []string `json:"stats,omitempty"`
+}
+
+// marked is the default constructor with the AA bit set, to show where the
+// proxy uses it.
+type marked struct{ dnsmsg }
+
+type dnsmsg = proxy.MessageConstructor
+
+func mark(resp *dns.Msg) *dns.Msg {
+	resp.Authoritative = true
+	return resp
+}
+
+func plain(req *dns.Msg, code int) *dns.Msg {
+	resp := new(dns.Msg).SetRcode(req, code)
+	resp.RecursionAvailable = true
+	return mark(resp)
+}
+
+func (marked) NewMsgNXDOMAIN(req *dns.Msg) *dns.Msg { return plain(req, dns.RcodeNameError) }
+func (marked) NewMsgSERVFAIL(req *dns.Msg) *dns.Msg { return plain(req, dns.RcodeServerFailure) }
+func (marked) NewMsgFORMERR(req *dns.Msg) *dns.Msg  { return plain(req, dns.RcodeFormatError) }
+func (marked) NewMsgNOTIMPLEMENTED(req *dns.Msg) *dns.Msg {
+	return plain(req, dns.RcodeNotImplemented)
+}
+
+// recorder notes the query statistics of each request by its ID.
+type recorder struct {
+	mu    sync.Mutex
+	main  string
+	lines map[uint16]string
+}
+
+func (r *recorder) wrap(next proxy.Handler) proxy.Handler {
+	return proxy.HandlerFunc(func(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext) error {
+		err := next.ServeDNS(ctx, p, d)
+		qs := d.QueryStatistics()
+		if qs == nil {
+			return err
+		}
+		tag := func(addr string) string {
+			if strings.Contains(addr, r.main) {
+				return "main"
+			}
+			return "other"
+		}
+		list := func(stats []*proxy.UpstreamStatistics) (s string) {
+			for _, u := range stats {
+				s += fmt.Sprintf("%s,%t,%t;", tag(u.Address), u.Error != nil, u.IsCached)
+			}
+			return s
+		}
+		used := "-"
+		if d.Upstream != nil {
+			used = tag(d.Upstream.Address())
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.lines[d.Req.Id] = "m=" + list(qs.Main()) + " f=" + list(qs.Fallback()) + " u=" + used
+		return err
+	})
+}
+
+// realIP returns the client address dnsproxy gives a DoH request.
+func realIP(s script) (res result, err error) {
+	trusted := netutil.SliceSubnetSet{}
+	for _, text := range s.Trusted {
+		prefix, parseErr := netip.ParsePrefix(text)
+		if parseErr != nil {
+			return res, parseErr
+		}
+		trusted = append(trusted, prefix)
+	}
+	log := slog.New(slog.DiscardHandler)
+	u, err := upstream.AddressToUpstream("127.0.0.1:9", &upstream.Options{Logger: log})
+	if err != nil {
+		return res, err
+	}
+	p, err := proxy.New(&proxy.Config{
+		Logger:         log,
+		UpstreamConfig: &proxy.UpstreamConfig{Upstreams: []upstream.Upstream{u}},
+		TrustedProxies: trusted,
+		HTTPConfig:     &proxy.HTTPConfig{InsecureEnabled: true},
+		RequestHandler: proxy.HandlerFunc(func(_ context.Context, _ *proxy.Proxy, d *proxy.DNSContext) error {
+			res.Address = d.Addr.String()
+			return proxy.ErrDrop
+		}),
+	})
+	if err != nil {
+		return res, err
+	}
+	// A query for example.test. A, as unpadded base64url.
+	const query = "AAABAAABAAAAAAAAB2V4YW1wbGUEdGVzdAAAAQAB"
+	req := httptest.NewRequest(http.MethodGet, "/dns-query?dns="+query, nil)
+	req.RemoteAddr = s.Remote
+	for _, h := range s.Headers {
+		req.Header.Add(h[0], h[1])
+	}
+	p.ServeHTTP(httptest.NewRecorder(), req)
+	return res, nil
 }
 
 type upstreamBehavior struct {
@@ -260,6 +368,9 @@ func exchange(ctx context.Context, addr string, q query) (reply string, err erro
 }
 
 func runScript(s script) (res result, err error) {
+	if s.Mode == "realip" {
+		return realIP(s)
+	}
 	if s.Mode == "address" {
 		log := slog.New(slog.DiscardHandler)
 		u, parseErr := upstream.AddressToUpstream(s.Address, &upstream.Options{Logger: log})
@@ -320,6 +431,8 @@ func runScript(s script) (res result, err error) {
 		otherBehavior.delay = 30 * time.Millisecond
 	case "fallback":
 		mainBehavior.fail = true
+	case "fallback-fail":
+		mainBehavior.fail, otherBehavior.fail = true, true
 	}
 	addr, udpCount, tcpCount, stop, err := startUpstream(mainBehavior)
 	if err != nil {
@@ -328,7 +441,7 @@ func runScript(s script) (res result, err error) {
 	defer stop()
 
 	log := slog.New(slog.DiscardHandler)
-	if s.UseTCPUpstream || s.UpstreamCase == "fallback" {
+	if s.UseTCPUpstream || mainBehavior.fail {
 		addr = "tcp://" + addr
 	}
 	u, err := upstream.AddressToUpstream(addr, &upstream.Options{Timeout: 300 * time.Millisecond, Logger: log})
@@ -358,13 +471,16 @@ func runScript(s script) (res result, err error) {
 	}
 	var otherUDP, otherTCP *atomic.Uint64
 	switch s.UpstreamCase {
-	case "parallel", "fastest", "fallback", "routes", "dns64-ptr":
+	case "parallel", "fastest", "fallback", "fallback-fail", "routes", "dns64-ptr":
 		otherAddr, udpCounter, tcpCounter, stopOther, startErr := startUpstream(otherBehavior)
 		if startErr != nil {
 			return res, startErr
 		}
 		defer stopOther()
 		otherUDP, otherTCP = udpCounter, tcpCounter
+		if otherBehavior.fail {
+			otherAddr = "tcp://" + otherAddr
+		}
 		otherUpstream, uErr := upstream.AddressToUpstream(otherAddr, &upstream.Options{
 			Timeout: 300 * time.Millisecond,
 			Logger:  log,
@@ -379,7 +495,7 @@ func runScript(s script) (res result, err error) {
 		case "fastest":
 			conf.UpstreamMode = proxy.UpstreamModeFastestAddr
 			conf.UpstreamConfig.Upstreams = append(conf.UpstreamConfig.Upstreams, otherUpstream)
-		case "fallback":
+		case "fallback", "fallback-fail":
 			conf.Fallbacks = &proxy.UpstreamConfig{Upstreams: []upstream.Upstream{otherUpstream}}
 		case "routes":
 			conf.UpstreamConfig, err = proxy.ParseUpstreamsConfig(
@@ -400,13 +516,19 @@ func runScript(s script) (res result, err error) {
 	case "pending":
 		conf.PendingRequests = &proxy.PendingRequestsConfig{Enabled: true}
 	}
+	if s.Messages {
+		conf.MessageConstructor = marked{}
+	}
+	rec := &recorder{main: strings.TrimPrefix(addr, "tcp://"), lines: map[uint16]string{}}
+	var handler proxy.Handler = proxy.DefaultHandler{}
 	if s.RateLimit > 0 {
 		config := &ratelimit.Config{Logger: log, Ratelimit: s.RateLimit, SubnetLenIPv4: 24, SubnetLenIPv6: 56}
 		if s.Allowlisted {
 			config.AllowlistAddrs = netutil.SliceSubnetSet{netip.MustParsePrefix("127.0.0.1/32")}
 		}
-		conf.RequestHandler = ratelimit.NewMiddleware(config).Wrap(proxy.DefaultHandler{})
+		handler = ratelimit.NewMiddleware(config).Wrap(handler)
 	}
+	conf.RequestHandler = rec.wrap(handler)
 	if s.DNS64 {
 		conf.DNS64Prefs = []netip.Prefix{netip.MustParsePrefix("64:ff9b::/96")}
 	}
@@ -464,6 +586,14 @@ func runScript(s script) (res result, err error) {
 	if otherUDP != nil {
 		res.OtherUDP = otherUDP.Load()
 		res.OtherTCP = otherTCP.Load()
+	}
+	if !s.Concurrent {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		for _, q := range s.Queries {
+			wire, _ := hex.DecodeString(q.Wire)
+			res.Stats = append(res.Stats, rec.lines[uint16(wire[0])<<8|uint16(wire[1])])
+		}
 	}
 	res.UDP = udpCount.Load()
 	res.TCP = tcpCount.Load()

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use agh_base::netutil::is_locally_served;
 use agh_dnsmsg::{Msg, RData, Record, TYPE_A, TYPE_DS, TYPE_TXT};
-use agh_dnsproxy::{
+use agh_dnsproxy::{ConnectionInfo, 
     Config, CustomUpstreamConfig, Error, Exchange, OptimisticCache, PlainUpstream, Protocol, Proxy,
     Request, Routes, Upstream, UpstreamMode,
 };
@@ -61,6 +61,7 @@ fn request(id: u16, name: &[u8], qtype: u16) -> Request {
     let mut message = Msg::default();
     message.set_question(name.into(), qtype).id = id;
     Request {
+        connection: ConnectionInfo::default(),
         message,
         protocol: Protocol::Udp,
         peer: LOOPBACK,
