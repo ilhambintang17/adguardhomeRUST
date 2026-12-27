@@ -2023,6 +2023,56 @@ async fn doq_streams_take_request_slots() -> Result<(), Failure> {
     Ok(())
 }
 
+/// The first datagram of a QUIC handshake, caught by a socket that stays mute.
+async fn initial_datagram() -> Result<Vec<u8>, Failure> {
+    let sink = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let crypto = QuicClientConfig::try_from(client_tls(b"doq")?)?;
+    let mut endpoint = Endpoint::client("127.0.0.1:0".parse()?)?;
+    endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
+    let _connecting = endpoint.connect(sink.local_addr()?, "dns.example.com")?;
+    let mut datagram = vec![0; 2048];
+    let size = sink.recv(&mut datagram).await?;
+    datagram.truncate(size);
+    Ok(datagram)
+}
+
+#[tokio::test]
+async fn doq_unfinished_handshakes_take_no_request_slot() -> Result<(), Failure> {
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        ..Config::default()
+    })?);
+    let listeners = proxy
+        .listen(ListenerConfig {
+            udp: vec!["127.0.0.1:0".parse()?],
+            doq: vec!["127.0.0.1:0".parse()?],
+            tls_config: Some(Arc::new(server_tls()?)),
+            max_concurrent: 2,
+            ..ListenerConfig::default()
+        })
+        .await?;
+    for _ in 0..2 {
+        let datagram = initial_datagram().await?;
+        let throwaway = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+        throwaway.send_to(&datagram, listeners.doq[0]).await?;
+        // The server answers a new address with a Retry packet.
+        let mut reply = [0; 2048];
+        let size = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            throwaway.recv(&mut reply),
+        )
+        .await??;
+        assert!(size > 0 && reply[0] & 0xf0 == 0xf0, "{:#x}", reply[0]);
+    }
+    let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let query = a_query(b"slot.example.test.").pack()?;
+    client.send_to(&query, listeners.udp[0]).await?;
+    let mut reply = [0; 512];
+    tokio::time::timeout(std::time::Duration::from_secs(2), client.recv(&mut reply)).await??;
+    listeners.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn doq_listener_closes_on_edns_tcp_keepalive() -> Result<(), Failure> {
     let listeners = scripted_listeners(Scripted::default(), 0, "127.0.0.1:0".parse()?).await?;

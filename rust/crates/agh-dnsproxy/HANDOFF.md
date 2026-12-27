@@ -22,17 +22,31 @@ two HTTP/3 huge-frame tests):
 - h3 0.0.9 already refuses HEADERS over 1 MiB and SETTINGS over 64 KiB at the
   frame header, and streams unknown and DATA frames, so no wrapper was added.
   The two tests guard an upgrade.
-- DoQ listener: request slot per connection and stream (on a port shared with
-  DoH3 the connection's slot is taken after the handshake), 10 s stream
+- DoQ listener: request slot per connection and stream, 10 s stream
   read/write deadline, 30 s without a new stream closes, edns-tcp-keepalive
   closes with code 2, packets under 17 bytes are dropped.
 - DoQ/DoT/DoH upstreams check only what Go checks; DoT keeps the request ID and
   always redials once; error texts are Go's (oracle mode `exchange`). Network
   causes after the Go prefix are Rust's wording.
 - URL credentials go out as Basic auth; the address redacts the password.
-- `RaceHttp3` probes once and keeps the winner until an exchange fails.
+- `RaceHttp3` probes once, under a lock, and keeps the winner until an exchange
+  fails; it retries a cached winner only after a timeout or a dropped QUIC
+  connection.
 - HTTP/3 setup is under the deadline; a failed client is dropped and a cached
   one retried after a timeout or lost connection.
+
+DoQ slot blocker (re-review of `c6736d44`): every unvalidated address now gets
+a Retry, and the connection slot is taken after the handshake. Test
+`doq_unfinished_handshakes_take_no_request_slot`. Two differences from Go: it
+skips the Retry for an IP it has seen in the last 30 minutes, and it takes the
+slot before the handshake ends, so half-open connections are bounded there and
+not here.
+
+For KNOWN_BUGS (same as Go, replicated): N idle DoQ connections hold all N
+request slots, shared with every protocol, until 30 s without a stream. With
+all slots held by connections, each new stream waits for a slot that only its
+own connection could free; while it waits the idle timer is not polled, so the
+slots are not released (`server.rs`, `serve_doq`).
 
 Not ported: Go refuses non-QUERY/NOTIFY DoQ requests received as 0-RTT data;
 a failed DoQ exchange on a new connection does not drop that connection.
@@ -42,7 +56,7 @@ Commands (all with `RUSTUP_TOOLCHAIN=1.97`, prefixed by
 
 ```text
 cargo test --no-fail-fast --manifest-path rust/Cargo.toml -p agh-dnsproxy
-  11 lib, 10 behaviour, 10 oracle, 41 transports: all pass
+  12 lib, 10 behaviour, 10 oracle, 42 transports: all pass (after the DoQ slot fix)
 cargo clippy --manifest-path rust/Cargo.toml -p agh-dnsproxy --all-targets -- -D warnings
   pass
 cargo fmt --manifest-path rust/Cargo.toml -p agh-dnsproxy -- --check

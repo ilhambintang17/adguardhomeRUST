@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use agh_dnscrypt::{Stamp, StampProtocol, Transport as DnsCryptTransport};
@@ -89,7 +89,7 @@ pub struct DohRaceUpstream {
     http: DohUpstream,
     http3: Doh3Upstream,
     /// Whether HTTP/3 won the last probe.
-    use_http3: Mutex<Option<bool>>,
+    use_http3: tokio::sync::Mutex<Option<bool>>,
 }
 
 impl DohRaceUpstream {
@@ -116,7 +116,7 @@ impl DohRaceUpstream {
             address,
             http,
             http3,
-            use_http3: Mutex::default(),
+            use_http3: tokio::sync::Mutex::default(),
         })
     }
 
@@ -127,12 +127,6 @@ impl DohRaceUpstream {
         self
     }
 
-    fn choice(&self) -> std::sync::MutexGuard<'_, Option<bool>> {
-        self.use_http3
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     async fn probe(&self) -> bool {
         tokio::select! {
             quic = self.http3.probe() => quic.is_ok(),
@@ -141,16 +135,18 @@ impl DohRaceUpstream {
     }
 
     async fn request(&self, request: &agh_dnsmsg::Msg) -> Result<agh_dnsmsg::Msg, Error> {
-        let cached = *self.choice();
-        let mut retry = cached.is_some();
-        let mut choice = cached;
+        let mut retried = false;
         loop {
-            let use_http3 = match choice {
-                Some(use_http3) => use_http3,
-                None => {
-                    let use_http3 = self.probe().await;
-                    *self.choice() = Some(use_http3);
-                    use_http3
+            // The lock is held over the probe, so concurrent requests share it.
+            let (use_http3, cached) = {
+                let mut choice = self.use_http3.lock().await;
+                match *choice {
+                    Some(use_http3) => (use_http3, true),
+                    None => {
+                        let use_http3 = self.probe().await;
+                        *choice = Some(use_http3);
+                        (use_http3, false)
+                    }
                 }
             };
             let result = if use_http3 {
@@ -161,15 +157,20 @@ impl DohRaceUpstream {
             let Err(error) = result else {
                 return result;
             };
-            *self.choice() = None;
-            let text = error.to_string();
-            if !retry || !(text.starts_with("exchanging: requesting ")) {
+            *self.use_http3.lock().await = None;
+            if retried || !cached || !is_go_retry_error(&error.to_string()) {
                 return Err(error);
             }
-            retry = false;
-            choice = None;
+            retried = true;
         }
     }
+}
+
+/// Go's `shouldRetry`: a timeout, or a QUIC connection the server dropped.
+fn is_go_retry_error(text: &str) -> bool {
+    ["i/o timeout", "timed out", "reset by peer", "H3_NO_ERROR"]
+        .iter()
+        .any(|sign| text.contains(sign))
 }
 
 impl Upstream for DohRaceUpstream {
@@ -678,4 +679,23 @@ fn parse_port(port: &str) -> Result<u16, Error> {
         return Err(parse_error("value out of range"));
     }
     Ok(value as u16)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn race_retries_only_on_go_retry_errors() {
+        assert!(super::is_go_retry_error(
+            "exchanging: requesting u: i/o timeout"
+        ));
+        assert!(super::is_go_retry_error(
+            "exchanging: requesting u: timed out"
+        ));
+        assert!(!super::is_go_retry_error(
+            "exchanging: requesting u: Connection refused (os error 111)"
+        ));
+        assert!(!super::is_go_retry_error(
+            "exchanging: expected status 200, got 500 from u"
+        ));
+    }
 }

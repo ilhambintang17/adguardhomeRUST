@@ -259,12 +259,14 @@ async fn serve_quic(
             _ = children.join_next(), if !children.is_empty() => {}
             incoming = endpoint.accept() => match incoming {
                 Some(incoming) => {
+                    // Go makes a new DoQ client prove its address with a Retry
+                    // before anything is spent on it.
+                    if doq && !incoming.remote_address_validated() {
+                        let _ = incoming.retry();
+                        continue;
+                    }
                     let proxy = proxy.clone();
                     let semaphore = semaphore.clone();
-                    // Like Go, a DoQ connection takes a request slot.  On a
-                    // port shared with DoH3, which takes none, the protocol is
-                    // known only after the handshake.
-                    let early = if https3 { None } else { acquire(semaphore.as_ref()).await };
                     children.spawn(async move {
                         let Ok(connection) = incoming.await else { return };
                         let peer = connection.remote_address();
@@ -278,17 +280,13 @@ async fn serve_quic(
                             Some(b"h3") if https3 => {
                                 serve_https3(proxy, connection, peer, local, server_name).await;
                             }
-                            Some(b"doq") if doq => {
-                                let _permit = match early {
-                                    Some(permit) => Some(permit),
-                                    None => acquire(semaphore.as_ref()).await,
-                                };
-                                serve_doq(proxy, connection, peer, local, server_name, semaphore).await;
-                            }
-                            Some(b"doq-i02" | b"doq-i00" | b"dq") if doq => {
-                                let _permit = match early {
-                                    Some(permit) => Some(permit),
-                                    None => acquire(semaphore.as_ref()).await,
+                            Some(b"doq" | b"doq-i02" | b"doq-i00" | b"dq") if doq => {
+                                // Like Go, a DoQ connection takes a request
+                                // slot, but only once its handshake is done:
+                                // a client that never finishes holds none.
+                                let _permit = tokio::select! {
+                                    permit = acquire(semaphore.as_ref()) => permit,
+                                    _ = connection.closed() => return,
                                 };
                                 serve_doq(proxy, connection, peer, local, server_name, semaphore).await;
                             }
