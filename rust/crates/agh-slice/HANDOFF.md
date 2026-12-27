@@ -12,12 +12,16 @@ Tanpa API, query log, dan statistik.
 - `agh-slice`: `config.rs` (saphyr), `block.rs` (balasan blokir seperti
   `goslice`), `main.rs`.
 
-## Perilaku yang sengaja sama dengan goslice
+## Balasan blokir
 
-- Hanya aturan jaringan yang memblokir. Aturan gaya hosts (`0.0.0.0 nama`)
-  diteruskan ke upstream. `agh-go` penuh menjawabnya sendiri, jadi scope 7
-  harus menambahkannya.
-- Balasan blokir tanpa OPT, tanpa kompresi nama, tanpa pemotongan.
+`block.rs` dan `oracle/goslice` mengikuti AGH mode `default` (mode lain
+ditolak saat start): aturan jaringan dan aturan hosts (`0.0.0.0 nama`, banyak
+IP), allowlist dari `whitelist_filters`, `blocked_response_ttl`. Blokir tanpa
+IP menjawab `0.0.0.0` atau `::`; HTTPS dijawab kosong; qtype lain dijawab
+kosong dengan SOA; OPT disalin; nama dikompresi.
+
+`filters_as_adguard_home` membandingkan dengan `bin/agh-go` lewat UDP dan DoT:
+A, AAAA, HTTPS, MX, TXT, CNAME, SOA, PTR, polos dan EDNS.
 
 ## Terbukti lewat pengukuran
 
@@ -31,6 +35,15 @@ Tanpa API, query log, dan statistik.
 - Ditolak: 4 worker (hasil campur). Alokator lain tidak dicoba.
 
 ## Beda dengan Go yang diketahui
+
+Dari pembacaan kode, belum ada di irisan ini maupun di `goslice`:
+
+- `refuse_any` (AGH menjawab ANY dengan NOTIMP).
+- Filter balasan upstream (target CNAME, IP A/AAAA, hint HTTPS).
+- `$dnsrewrite`, `/etc/hosts`, DDR, canary Mozilla, `user_rules`.
+- Balasan yang diteruskan (bit AD, DNSSEC) tidak dibandingkan dengan `agh-go`.
+
+Lainnya:
 
 - TLS rustls tidak punya cipher CBC TLS 1.2 (ADR-018).
 - HTTP polos ke port DoH: Go membalas 400, di sini koneksi ditutup.
@@ -46,7 +59,7 @@ Tanpa API, query log, dan statistik.
 
 Dari `rust/`:
 
-- `cargo test -p agh-slice`: `tests/parity.rs` membangun `goslice` (butuh Go)
+- `cargo test -p agh-slice` (butuh `bin/agh-go`): `tests/parity.rs` membangun `goslice` (butuh Go)
   lalu membandingkan balasan UDP, TCP, DoT (TLS 1.2 dan 1.3), DoH (h1 dan h2)
   untuk tiga kombinasi cache/filtering. TTL di atas 3500 disamakan. Semua
   header HTTP kecuali `date` dibandingkan. Ada juga uji batas waktu koneksi
