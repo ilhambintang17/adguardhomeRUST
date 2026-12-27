@@ -4,17 +4,19 @@ Status: **WIP / partial scope 9**. The crate has hourly aggregation, response ro
 
 ## Evidence
 
-- Go oracle passed on the current scope-9 oracle source:
-  `rtk proxy env TMPDIR=$PWD/rust/target/oracle-scope9-tmp GOCACHE=$PWD/rust/target/oracle-scope9-cache go test -count=1 ./rust/oracle/querylog ./rust/oracle/stats` (querylog 1.144 s; stats 1.319 s). `TestAverageTimeRoundingOracle` confirms 10 µs serializes to `9.9999999999999991e-06` seconds using Go's float multiply.
-- Before the latest querylog additions, Rust passed `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo fmt --manifest-path rust/Cargo.toml --all -- --check` and `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-querylog -p agh-stats` (5 querylog tests, 8 stats tests, doc tests). The stats crate itself has not changed since that run; the current querylog source and its six new tests are not compiled yet. Workspace, clippy, fuzz, and aarch64 checks remain open.
-- Rust tests cover basic result/client/upstream aggregation, recent windows, the monthly fixture's aggregate outputs, daily midnight alignment, average-time rounding, 12,000 updates, and Rust-written DB reopen. The persistence test does not prove that `agh-stats::Stats` reads a Go-written database.
+- Go source packages passed `rtk proxy env TMPDIR=$PWD/rust/target/oracle-scope9-tmp GOCACHE=$PWD/rust/target/oracle-scope9-cache go test -count=1 ./internal/querylog ./internal/stats` (0.423 s / 0.089 s).
+- Go oracle passed after adding a 10 µs rounding case and a Go-written database fixture:
+  `rtk proxy env TMPDIR=$PWD/rust/target/oracle-scope9-tmp GOCACHE=$PWD/rust/target/oracle-scope9-cache go test -count=1 ./rust/oracle/querylog ./rust/oracle/stats` (querylog 0.910 s; stats 1.227 s). Go reports 10 µs as `9.9999999999999991e-06` seconds using float multiplication.
+- `go run ./rust/oracle/stats/fixture ./rust/oracle/stats/testdata/go-stats.db` generated a 32,768-byte Go bbolt/gob fixture; `TestStatsGoWrittenFixture` reads it through Go and confirms one query and one block.
+- Before the latest querylog and fixture-reader additions, Rust passed `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo fmt --manifest-path rust/Cargo.toml --all -- --check` and `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-querylog -p agh-stats` (5 querylog tests, 8 stats tests, doc tests). Current source has 9 stats tests and 11 querylog tests; none of the new tests have run. Workspace, clippy, fuzz, and aarch64 checks remain open.
+- Rust tests cover basic result/client/upstream aggregation, recent windows, the monthly fixture's aggregate outputs, daily midnight alignment, average-time rounding, 12,000 updates, Rust-written DB reopen, and a Go-written fixture read. The latest fixture-reader test has not run yet.
 - `agh-bbolt` has its own Go-written stats DB interoperability evidence, but that evidence validates the database/gob layer rather than this crate's aggregate semantics.
 
 ## Known parity gaps
 
 - The stats test suite does not replay `rust/oracle/stats/cases.jsonl` against Rust or compare its response with `golden.jsonl`.
 - Go `aghnet.IgnoreEngine` semantics are approximated by a small matcher. Client callbacks, config changes, HTTP routes, reset lifecycle, race behavior, and error handling are not represented by this core API.
-- Persistence serializes only the same top 100 pairs per unit as Go. A Rust-level read of a Go-written DB and a Go read of a Rust-written `Stats` DB remain to be proven.
+- Persistence serializes only the same top 100 pairs per unit as Go. A Rust-level read of the Go-written fixture and a Go read of a Rust-written `Stats` DB remain to be proven by tests.
 - Calendar rollup and average processing-time edge fixes are present in source but are unverified until the reserved Cargo slot is available.
 
 ## Next work

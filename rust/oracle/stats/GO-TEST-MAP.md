@@ -11,6 +11,8 @@ Fixed inputs are in `cases.jsonl`. `cases_test.go` checks month/day versus recen
 | `internal/stats/stats_internal_test.go::TestStatsCtx_FillCollectedStats_daily`; `::TestStatsCtx_DataFromUnits_month` | `monthly_unit_upstream_recent` (partial) | Real flush across three units: 30 daily buckets, the oldest unit counted only in totals, and the 24-hour window excluding both older units. Other calendar offsets are open. |
 | `internal/stats/unit_internal_test.go::TestUnit_Deserialize` | `TestStatsPersistenceOracle` (partial) | Public close/reopen persistence is verified through the HTTP response; direct malformed gob/unit decoding is private and remains open. |
 | `::TestTopUpstreamsPairs` | `monthly_unit_upstream_recent` | Upstream response and average-duration output include the local stub addresses. Pair ordering/tie matrix is partial. |
+| `rust/oracle/stats::TestAverageTimeRoundingOracle` | dedicated 10 µs response case | Confirms Go's float multiplication output is `9.9999999999999991e-06` seconds; Rust's exact expected value must use the same `float64(micros) * 1e-6` operation. |
+| `rust/oracle/stats::TestStatsGoWrittenFixture` | `testdata/go-stats.db` | Opens a DB generated through Go `stats.New`/`Close` and confirms the public stats response contains one query and one block. Rust `agh-stats` fixture read remains a separate proof. |
 | `internal/stats/http_internal_test.go::TestStatsCtx_handleStats` | `stats_reset`; `TestLargeCountOracle` | GET stats and reset route behavior are asserted. Invalid `recent` query error cases are open. |
 | `::TestHandleStatsConfig` | SCOPE 12 | Admin configuration endpoint; keep with `agh-home` route tests, separate from scope 9 runtime statistics. |
 
