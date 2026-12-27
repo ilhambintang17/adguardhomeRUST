@@ -4,7 +4,7 @@ Status: **WIP / partial scope 9**. The crate has hourly aggregation, response ro
 
 ## Latest evidence
 
-- Focused Rust command passed on the current source: `rtk env TMPDIR="$PWD/rust/target/s9-cargo-tmp" RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh env CARGO_BUILD_JOBS=2 cargo test --manifest-path rust/Cargo.toml -p agh-querylog -p agh-stats`. `agh-stats`: 10 passed; `agh-querylog`: 14 passed; doc tests passed. Workspace, clippy, fuzz, and aarch64 checks have not been run for the current changes.
+- Latest focused Rust command before the new querylog between-row test passed: `rtk env TMPDIR="$PWD/rust/target/s9-cargo-tmp" RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh env CARGO_BUILD_JOBS=2 cargo test --manifest-path rust/Cargo.toml -p agh-querylog -p agh-stats`. `agh-stats`: 10 passed; `agh-querylog`: 14 passed; doc tests passed. Workspace, clippy, fuzz, and aarch64 checks have not been run for the current changes.
 - Both persistence directions now have fixed evidence. `testdata/go-stats.db` is generated through Go and read by the Rust crate test. `testdata/rust-stats.db` is emitted by `agh-stats/examples/write_fixture.rs` and read by Go's `TestStatsRustWrittenFixture`. Both Rust tests passed in the focused command, and the current Go packages passed: `rtk env TMPDIR="$PWD/rust/target/s9-current-tmp" GOCACHE="$PWD/rust/target/s9-current-cache" go test -count=1 ./rust/oracle/stats ./internal/stats`.
 - Go's 10 µs oracle records `9.9999999999999991e-06` seconds from `float64(micros) * 1e-6`; the Rust test uses the same operation for exact parity.
 - Rust formatting was run before the focused test; `git diff --check` passed at that checkpoint.
