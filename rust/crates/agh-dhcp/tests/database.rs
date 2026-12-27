@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use agh_dhcp::{Lease, LeaseDb, V4ServerConf, validate_legacy_v4};
+use agh_dhcp::{Lease, LeaseDb, LegacyV4Config, LegacyV4Server, V4ServerConf, validate_legacy_v4};
 use agh_json::Time;
 use serde_json::{Value, json};
 
@@ -215,6 +215,57 @@ fn missing_database_is_empty_and_uncommitted_dynamic_leases_are_not_written()
     let _ = std::fs::remove_file(path);
 
     Ok(())
+}
+
+#[test]
+fn legacy_v4_discover_reply_matches_go_wire() -> Result<(), Box<dyn std::error::Error>> {
+    let packet = v4_discover_packet([2, 0, 0, 0, 0, 1]);
+    let mut go = Oracle::start()?;
+    let response = go.call(json!({
+        "op": "legacy",
+        "config": {
+            "gateway_ip": "192.0.2.1",
+            "subnet_mask": "255.255.255.0",
+            "range_start": "192.0.2.100",
+            "range_end": "192.0.2.200"
+        },
+        "steps": [{"op": "v4", "packet": base64(&packet)}]
+    }))?;
+    let expected = response[0]["writes"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no writes"))?
+        .iter()
+        .find(|write| write["conn"] == "udp")
+        .and_then(|write| write["payload"].as_str())
+        .ok_or_else(|| std::io::Error::other("Go oracle returned no UDP reply"))?;
+
+    let config = LegacyV4Config {
+        gateway_ip: Ipv4Addr::new(192, 0, 2, 1),
+        subnet_mask: Ipv4Addr::new(255, 255, 255, 0),
+        range_start: Ipv4Addr::new(192, 0, 2, 100),
+        range_end: Ipv4Addr::new(192, 0, 2, 200),
+        server_ip: Ipv4Addr::new(192, 0, 2, 2),
+        lease_duration_seconds: 86_400,
+    };
+    let mut server = LegacyV4Server::new(config, Vec::new())?;
+    let got = server
+        .handle_packet(&packet, Time::from_unix_nanos(946_684_800_000_000_000))?
+        .ok_or_else(|| std::io::Error::other("Rust server returned no DHCP reply"))?;
+    assert_eq!(base64(&got), expected);
+
+    Ok(())
+}
+
+fn v4_discover_packet(mac: [u8; 6]) -> Vec<u8> {
+    let mut packet = vec![0; 244];
+    packet[0] = 1;
+    packet[1] = 1;
+    packet[2] = 6;
+    packet[7] = 1;
+    packet[28..34].copy_from_slice(&mac);
+    packet[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
+    packet[240..244].copy_from_slice(&[53, 1, 1, 255]);
+    packet
 }
 
 fn ip(text: &str) -> Option<IpAddr> {

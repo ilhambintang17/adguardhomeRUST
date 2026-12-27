@@ -2,9 +2,10 @@
 
 ## Status
 
-Scope 6 is in progress. This crate currently implements only the first
-`leases.json` storage slice; it is not a DHCP server and does not satisfy the
-scope or project completion criteria.
+Scope 6 is in progress. The crate implements `leases.json`, DHCPv4 config
+validation, and an initial pure DHCPv4 DISCOVER reply path. It is not yet a
+complete DHCP server and does not satisfy the scope or project completion
+criteria.
 
 ## Implemented
 
@@ -15,9 +16,13 @@ scope or project completion criteria.
   atomic replacement and Go-compatible file permissions.
 - Ports the legacy DHCPv4 config validation order and error strings, including
   mapped IPv4 addresses and non-contiguous subnet masks.
+- Starts a pure DHCPv4 packet handler with legacy reply header, option ordering,
+  300-byte minimum padding, the offset-zero reservation caused by static leases
+  outside the dynamic pool, and expired-lease reuse after pool exhaustion.
 - Cross-read tests compare Rust loading and storing against the Go
   `legacy_db` oracle; configuration tests compare directly with the Go
-  `validate_legacy_v4` oracle.
+  `validate_legacy_v4` oracle; a new DISCOVER regression compares the complete
+  UDP DHCP payload with the live legacy Go oracle.
 
 ## Verification
 
@@ -26,13 +31,18 @@ scope or project completion criteria.
   — pass, 4 tests; Go oracle built and ran for each storage/config case.
 - `sh rust/tools/slot.sh cargo clippy --manifest-path rust/Cargo.toml -p agh-dhcp --all-targets -- -D warnings`
   — pass.
+- `go test ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc` — pass,
+  706 tests in 3 packages.
+- `sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-dhcp
+  legacy_v4_discover_reply_matches_go_wire` — pass.
 
 ## Remaining work
 
 - Match Go JSON decoding failures for malformed database envelope and invalid
   IP fields; cover atomic file replacement and file permissions with tests.
-- Implement lease indexes, range allocation, config validation, DHCPv4/v6
-  handlers, option behavior, HTTP routes, and lookup/update notifications.
+- Finish DHCPv4 request states, decline/release, lease indexes, static lease
+  HTTP routes, option behavior, destination selection, raw Ethernet responses,
+  DHCPv6 handlers/config, and lookup/update notifications.
 - Port the Go test inventory and close every `Partial` entry in
   `rust/oracle/dhcp/GO-TEST-MAP.md` or record an evidence-backed exception.
 - Add the Rust side of frame and HTTP oracle comparisons; run differential

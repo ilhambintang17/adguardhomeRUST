@@ -2,6 +2,8 @@
 
 mod config;
 mod database;
+mod lease_table;
+mod legacy_v4;
 
 use std::fmt;
 use std::io;
@@ -11,6 +13,7 @@ use agh_json::Time;
 
 pub use config::{V4ServerConf, validate_legacy_v4};
 pub use database::LeaseDb;
+pub use legacy_v4::{LegacyV4Config, LegacyV4Server};
 
 /// A lease persisted by AdGuard Home's legacy DHCP server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +38,7 @@ pub enum Error {
     AdGuard(agh_base::Error),
     Validation(String),
     InvalidDatabase(&'static str),
+    InvalidPacket(String),
 }
 
 impl fmt::Display for Error {
@@ -45,6 +49,7 @@ impl fmt::Display for Error {
             Self::AdGuard(err) => err.fmt(f),
             Self::Validation(err) => f.write_str(err),
             Self::InvalidDatabase(reason) => write!(f, "invalid DHCP lease database: {reason}"),
+            Self::InvalidPacket(reason) => f.write_str(reason),
         }
     }
 }
