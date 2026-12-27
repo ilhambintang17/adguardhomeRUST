@@ -52,3 +52,5 @@ The other crates implement these; tests use fakes.
 ## Catatan tes
 
 The random differential (`AGH_FUZZ_SECS`, `AGH_FUZZ_SEED`, `AGH_FUZZ_SKIP`) asks the Go oracle a second time when its query log file comes back empty. This happened once in about 16000 cases and did not repeat for the same case or in 4000 runs of another.
+
+The aarch64 check does not run on this machine: `aws-lc-sys`, pulled in by `agh-dnsproxy`, needs `aarch64-linux-gnu-gcc`.
