@@ -13,11 +13,11 @@ Tujuan: core AdGuard Home dalam Rust dengan perilaku sama, DNS lebih cepat, RAM 
 | M1 | Irisan dan benchmark | `agh-slice` | LULUS | - |
 | 4 | Config | `agh-config` | WIP `cc47c3b` belum di-merge/review; branch `s2-urlfilter`; fixture `!!binary` dikoreksi sesuai Go, fixed corpus 40 beda dan random 12 beda; fmt/clippy lulus, fuzz 600 detik belum lulus | A1 |
 | 4 | Net, user | `agh-net`, `agh-user` | WIP belum di-merge/review; branch `s5-dnscrypt`, head `76466e2e`, working tree bersih; full gate/review belum terbukti | - |
-| 5 | DNS terenkripsi | `agh-dnsproxy`, `agh-dnscrypt` | WIP `bc553a77` di `s3-dnsproxy`; dukungan DoH3/DoQ/DNSCrypt/stamp dipetakan. Tes reuse satu koneksi QUIC masih belum dipadankan; `Cargo.lock` dirty sebelum tugas baru; workspace, aarch64, review dan benchmark akhir terbuka | A1 (lanjutan) |
-| 6 | DHCP | `agh-dhcp` | WIP `7f03b0e1` di `prep-dhcp`; DHCPv4 option/hostname checkpoint melaporkan focused gates PASS, belum diverifikasi koordinator. Fuzz 600s, namespace/veth, remaining map dan full server masih terbuka | A2 |
+| 5 | DNS terenkripsi | `agh-dnsproxy`, `agh-dnscrypt` | WIP `673c0a1` di `s3-dnsproxy`; DoQ ALPN + malformed stamp RED→focused PASS dilaporkan, fmt/clippy lulus. Full crate socket bind terhalang, aarch64 toolchain tak ada, QUIC reuse/fuzz/review/workspace terbuka | A1 |
+| 6 | DHCP | `agh-dhcp` | WIP `979e167` di `prep-dhcp`; hostname fix dan Go oracle tests; DHCPv6 Confirm + RELEASE→rediscover Rust wire tests baru menunggu giliran Cargo. Fuzz 600s, namespace/veth, remaining map dan full server terbuka | A2 |
 | 7 | Filtering | `agh-filtering` | WIP `2562188d` di `prep-runtime`: 16 unit + 3 integration, smoke 10s 4,762/0, fuzz 600s 260,364/0; fmt/clippy/crate test/aarch64 lulus. Hashprefix/cache, service catalog, dynamic updates, full Go map/workspace/review masih terbuka | Koordinator |
 | 8 | Klien | `agh-client` | oracle siap, port belum | A6 |
-| 9 | Log dan statistik | `agh-querylog`, `agh-stats` | Oracle/test-first aktif di `s1-json`: commits `64d0529`, `71a9c87`, `5851001`, `5ff14a0`; Go tests dilaporkan lulus, stats fixture Rust→Go lulus, focused Rust RED/compile-fix dijalankan dan implementasi masih berjalan | Scope 9 |
+| 9 | Log dan statistik | `agh-querylog`, `agh-stats` | Worktree `s1-json` commits sampai `828dbe8`; Go oracle PASS dan focused Rust 14 querylog + 10 stats PASS dilaporkan. HTTP model/Go map masih partial; `Cargo.lock` dirty untuk rekonsiliasi koordinator | Scope 9 |
 | 10 | Pipeline DNS | `agh-dnsforward` | oracle siap, port belum | A8 |
 | 11 | Sistem | `agh-sys` | di `rust-rewrite` | - |
 | 12 | Web dan API | `agh-home` | terbuka | A9 |
