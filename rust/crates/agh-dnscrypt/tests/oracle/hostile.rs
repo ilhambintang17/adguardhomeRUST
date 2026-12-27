@@ -287,10 +287,16 @@ fn hostile_reply(construction: Construction, case: Case, request: &[u8]) -> Vec<
         ));
         let mut response = response.pack().unwrap();
         if case.certificate {
+            let mut damaged = response.clone();
             match rng.below(4) {
                 0 => {}
-                1 => response[rng.below(2)] ^= 1,
-                _ => rng.mutate(&mut response),
+                1 => damaged[rng.below(2)] ^= 1,
+                _ => rng.mutate(&mut damaged),
+            }
+            // A pointer into the ID makes the outcome depend on the random ID
+            // each client picks, so there is nothing to compare.
+            if !damaged.windows(2).any(|w| w[0] == 0xc0 && w[1] < 2) {
+                response = damaged;
             }
         }
         return frame(&response);
