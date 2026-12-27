@@ -40,8 +40,10 @@ Open work for this scope:
   not satisfy this rerun.
 - Complete the rows and gaps in [GO-TEST-MAP.md](GO-TEST-MAP.md). The new DoT
   pool reconnect/deadline and truncated DoQ tests are explicitly pending. The
-  map still records DoT concurrent exchange, bootstrap timeout, and local-only
-  encrypted bootstrap fallback as gaps.
+  map still records no direct expired-socket DoT deadline check, bootstrap
+  timeout, and local-only encrypted bootstrap fallback as gaps. Rust currently
+  resolves bootstrap names eagerly in the constructor without applying the
+  upstream deadline; a matching timeout case needs an API/timing decision.
 - Exact-name Go test audit now includes `upstream`, encrypted `proxy` listener,
   and `internal/bootstrap` `Test`/`Fuzz` declarations. There are no Go `Fuzz*`
   targets in those transport packages; the required 600-second campaign is
