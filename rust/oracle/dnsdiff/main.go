@@ -166,6 +166,7 @@ func main() {
 	workers := flag.Int("w", 16, "parallel workers")
 	protos := flag.String("p", "", "protocols instead of those of the scenario")
 	here := flag.String("here", "rust/oracle/dnsdiff", "path of this directory")
+	ageddata := flag.String("ageddata", "bin/ageddata", "path of the aged data generator")
 	bad := flag.Int("bad", 2000, "malformed packets per scenario")
 	api := flag.Bool("api", true, "run the ordered, live, and restart phases")
 	base := flag.Int("port", 21000, "first port")
@@ -196,8 +197,14 @@ func main() {
 				b:    newServer(*binB, *binA, dir, sc, first+len(portNames)),
 				name: sc,
 			}
+			if p.a.opts.AgedData {
+				p.seedAgedData(*ageddata)
+			}
 			p.a.start()
 			p.b.start()
+			if p.a.opts.AgedData {
+				p.checkAgedData()
+			}
 			list := p.a.opts.Protocols
 			if len(list) == 0 {
 				list = strings.Split(allProtos, ",")
@@ -206,6 +213,9 @@ func main() {
 				list = strings.Split(*protos, ",")
 			}
 
+			if p.a.opts.FastestAddr {
+				p.checkFastestAddr()
+			}
 			if *api {
 				p.ordered(*seq, *seed+99, list)
 				p.compareAPI(true)

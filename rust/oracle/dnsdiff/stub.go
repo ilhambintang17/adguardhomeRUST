@@ -282,7 +282,7 @@ func misbehave(w dns.ResponseWriter, r, m *dns.Msg, udp bool) (done bool) {
 	return false
 }
 
-func runStub(addr string, adverse bool) (s *stub) {
+func runStub(addr string, adverse bool, modify func(*dns.Msg)) (s *stub) {
 	s = &stub{adverse: adverse, ids: map[uint16]struct{}{}, from: map[string]struct{}{}}
 	for _, network := range []string{"udp", "tcp"} {
 		srv := &dns.Server{Addr: addr, Net: network, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
@@ -292,6 +292,9 @@ func runStub(addr string, adverse bool) (s *stub) {
 			m.Compress = true
 			if s.adverse && misbehave(w, r, m, udp) {
 				return
+			}
+			if modify != nil {
+				modify(m)
 			}
 			_ = w.WriteMsg(m)
 		})}

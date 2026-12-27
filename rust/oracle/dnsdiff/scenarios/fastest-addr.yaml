@@ -1,0 +1,7 @@
+x-dnsdiff: {fastest_addr: true}
+dns:
+  upstream_mode: fastest_addr
+  upstream_dns:
+    - "[/pick.fastest.test/]127.0.0.1:{{STUB}}"
+    - "[/pick.fastest.test/]127.0.0.1:{{STUB2}}"
+    - "127.0.0.1:{{STUB}}"
