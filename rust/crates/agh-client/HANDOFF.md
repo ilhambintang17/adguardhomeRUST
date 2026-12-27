@@ -25,10 +25,9 @@ evidence for them.
   + 4 storage tests; doc tests 0. This compiled and exercised the current
   WHOIS, runtime, and address-processor modules.
 - `cargo fmt --manifest-path rust/Cargo.toml -p agh-client -- --check` — PASS
-  before the latest clippy-driven edit.
-- Latest `cargo clippy -p agh-client --all-targets -- -D warnings` — FAIL on
-  two `collapsible_if` warnings in `whois.rs`. The source was adjusted; fmt
-  and clippy reruns are pending.
+  on the current source.
+- `cargo clippy --manifest-path rust/Cargo.toml -p agh-client --all-targets
+  -- -D warnings` — PASS on the current source.
 - `go test ./...` in `rust/oracle/client` passed before the latest Rust-only
   module additions. No current full differential result, 600-second fuzz,
   workspace gate, aarch64 check, or independent review is available.
