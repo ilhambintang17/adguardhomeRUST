@@ -3,13 +3,14 @@
 ## Current takeover state — 2026-12-27
 
 Branch `s3-dnsproxy`, worktree `.worktrees/s3-dnsproxy`. The latest scoped test
-commit is `eaf1f80` (`wip: stabilize DoT deadline and race cases`), following
-`24caaa5` (`wip: align DoT pool test coverage`), `7d15969` (`wip: cover
-concurrent DoT exchanges`), and `a29af82` (`wip: add DoT and truncated DoQ
-cases`). Together they cover ten serial DoT exchanges, concurrent DoT
-requests released by a barrier, pooled DoT reconnect/deadline behavior, and
-truncated DoQ listener input. They are not yet run because the Cargo slot is
-held by the DHCP agent.
+commit is `c3ab0f9` (`wip: add bootstrap timeout parity test`), following
+`eaf1f80` (`wip: stabilize DoT deadline and race cases`), `24caaa5` (`wip:
+align DoT pool test coverage`), `7d15969` (`wip: cover concurrent DoT
+exchanges`), and `a29af82` (`wip: add DoT and truncated DoQ cases`). Together
+they cover ten serial DoT exchanges, concurrent DoT requests released by a
+barrier, pooled DoT reconnect/deadline behavior, truncated DoQ listener input,
+and a Rust bootstrap timeout parity test. The Rust tests remain unrun because
+the Cargo slot is held by the DHCP agent.
 `rustfmt --edition 2024 --check` and `git diff --check` passed on the test
 changes; this does not establish compilation or behavior.
 
@@ -45,6 +46,17 @@ Open work for this scope:
   timeout, and local-only encrypted bootstrap fallback as gaps. Rust currently
   resolves bootstrap names eagerly in the constructor without applying the
   upstream deadline; a matching timeout case needs an API/timing decision.
+- The current bootstrap constructor accepts `&dyn BootstrapResolver` but
+  returns an owned `Box<dyn Upstream>`, so it cannot retain that borrow for a
+  lazy exchange. Smallest compatible change: add an owned
+  `Arc<dyn BootstrapResolver>` entry point plus a lazy upstream wrapper, and
+  keep the current borrowed constructor eager for existing callers.
+- The Go `bootstrap_timeout` oracle case uses a delayed in-process
+  `upstream.Resolver` stub; `TestBootstrapTimeout` passed in 0.106 seconds when
+  rerun by the coordinator. The Rust test expects constructor return before
+  lookup, then an `Exchange` deadline. It is unrun and expected to expose the
+  current eager resolver behavior. Loopback UDP binding and `rootlesskit
+  unshare -nm` were both denied by the sandbox, so this test uses no sockets.
 - Exact-name Go test audit now includes `upstream`, encrypted `proxy` listener,
   and `internal/bootstrap` `Test`/`Fuzz` declarations. There are no Go `Fuzz*`
   targets in those transport packages; the required 600-second campaign is
