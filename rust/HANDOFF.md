@@ -55,6 +55,9 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - `profile_oracle.go` overlays `profile_overlay.go.overlay` into a virtual
   `internal/home` test file. Profile and auth/session cases run through locally
   constructed installed-mode muxes, real route wrappers, and auth middleware.
+  The runner also overlays `dns_admin_overlay.go.overlay` into a virtual
+  `internal/dnsforward` test file and calls the real DNS handlers through a
+  local `Server.Prepare` mux; it never starts the DNS server.
   This is not `home.run` and does not prove integration with the shared
   application mux. The profile scanner asserts all 12 IDs exactly once and
   reads its temporary config snapshot from disk for each case. The TLS
@@ -67,24 +70,34 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
   snapshot. It asserts all 18 IDs occur exactly once and checks status, apply
   count, and client count after every case. The snapshot is a test-only JSON
   view of `configmgr.ClientsConfig`, not Go YAML serialization parity.
+- The DNS admin oracle adds 11 request-only cases: the existing Go
+  `TestDNSForwardHTTP_handleGetConfig/all_right`,
+  `TestDNSForwardHTTP_handleSetConfig/{blocked_response_ttl,upstream_dns_bad}`
+  shapes, plus source-backed protection and access-list requests. It records
+  live status, headers, body, modifier calls, and state read back from a
+  test-owned temp JSON snapshot. Its initial blocked-host state is the Go
+  default `version.bind`, `id.server`, and `hostname.bind`; successful access
+  writes replace that state. `Server.Start` is not called, listener slices
+  are empty, and there is no socket or upstream request.
 - Current Go-only command from the repository root, using a fresh writable
   cache/temp directory:
   ```sh
   set -eu
-  tmpdir=$(mktemp -d /tmp/agh-home-clients-s1os-XXXXXX)
+  tmpdir=$(mktemp -d /tmp/agh-home-dns-s1os-XXXXXX)
   trap 'rm -rf "$tmpdir"' EXIT
   GOCACHE="$tmpdir/gocache" TMPDIR="$tmpdir" rtk go run ./rust/oracle/home/profile_oracle.go
   ```
   Result: exit 0. The runner selected exactly `TestHomeProfileOracle`,
-  `TestHomeAuthOracle`, `TestHomeClientsOracle`, `TestWeb_HandleGetProfile`,
-  `TestWeb_HandlePutProfile`, `TestAuthMiddlewareDefault`,
+  `TestHomeAuthOracle`, `TestHomeClientsOracle`, `TestDNSAdminOracle`,
+  `TestWeb_HandleGetProfile`, `TestWeb_HandlePutProfile`, `TestAuthMiddlewareDefault`,
   `TestAuthMiddlewareDefault_public`, `TestAuth_ServeHTTP_logout`,
   `TestClientsContainer_HandleAddClient`, `TestClientsContainer_HandleDelClient`,
   `TestClientsContainer_HandleUpdateClient`, and
-  `TestClientsContainer_HandleSearchClient`, with `-count=1 -v -overlay`.
+  `TestClientsContainer_HandleSearchClient`, with `-count=1 -v -overlay` in
+  `./internal/home` and `./internal/dnsforward`.
   The profile 12-case oracle, auth 9-case oracle, client 18-case oracle, both
   profile tests, all four client test groups, both middleware tests, and logout
-  test passed.
+  test passed. The DNS 11-case oracle passed as well.
 - Historical baseline: `TestAuth_ServeHTTP_auth` was run in an earlier overlay
   pass and without the overlay in a fresh Go cache. Both runs had three
   `/control/status` rows expecting 200 and receiving 500; other named route
@@ -97,6 +110,11 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
   invokes GET. No socket bind, Cargo/Rust build/fuzz/benchmark, host interface
   operation, DHCP probe, service command, updater request, or Rust comparison
   was run.
+- `POST /control/test_upstream_dns` stays blocked/uncovered because the real
+  handler performs upstream checks; `POST /control/cache_clear` is uncovered
+  because it mutates runtime caches. Existing DNS HTTP test bodies that call
+  `Server.Start` remain unselected; the overlay runs the same real handlers
+  without starting listeners.
 - Still open: install and mobileconfig, persistent session reopen, auth rate
   limits, GL.iNet auth, direct logout no-cookie/invalid-token branches, shared
   application mux integration, GET clients, all other route groups, and every

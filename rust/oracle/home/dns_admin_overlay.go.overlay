@@ -1,0 +1,276 @@
+//go:build linux
+
+// This file is overlaid into internal/dnsforward for deterministic live DNS
+// admin handler observations. It never starts the DNS service or opens sockets.
+package dnsforward
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/AdguardTeam/AdGuardHome/internal/aghhttp"
+	"github.com/AdguardTeam/AdGuardHome/internal/aghtest"
+	"github.com/AdguardTeam/AdGuardHome/internal/configmgr"
+	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
+	"github.com/AdguardTeam/dnsproxy/proxy"
+	"github.com/AdguardTeam/golibs/testutil"
+	"github.com/stretchr/testify/require"
+)
+
+type dnsAdminOracleCase struct {
+	ID          string `json:"id"`
+	GoCase      string `json:"go_case"`
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	ContentType string `json:"content_type"`
+	Body        string `json:"body"`
+}
+
+type dnsAdminOracleObservation struct {
+	ID           string      `json:"id"`
+	GoCase       string      `json:"go_case"`
+	Method       string      `json:"method"`
+	Path         string      `json:"path"`
+	RequestBody  string      `json:"request_body"`
+	Status       int         `json:"status"`
+	Headers      http.Header `json:"headers"`
+	ResponseBody string      `json:"response_body"`
+	ApplyCalls   int         `json:"apply_calls"`
+	ConfigBefore string      `json:"config_before"`
+	ConfigAfter  string      `json:"config_after"`
+}
+
+type dnsAdminOracleExpected struct {
+	goCase         string
+	path           string
+	status         int
+	applyCalls     int
+	protection     bool
+	blockedRespTTL uint32
+	allowedClients []string
+	disallowed     []string
+	blockedHosts   []string
+}
+
+type dnsAdminOracleSnapshot struct {
+	DNS                configmgr.DNSConfig    `json:"dns"`
+	ProtectionEnabled  bool                   `json:"protection_enabled"`
+	BlockingMode       filtering.BlockingMode `json:"blocking_mode"`
+	BlockingIPv4       netip.Addr             `json:"blocking_ipv4"`
+	BlockingIPv6       netip.Addr             `json:"blocking_ipv6"`
+	BlockedResponseTTL uint32                 `json:"blocked_response_ttl"`
+	Access             accessListJSON         `json:"access"`
+}
+
+type dnsAdminOracleFixture struct {
+	server     *Server
+	handler    http.Handler
+	configPath string
+	applyCalls int
+}
+
+func TestDNSAdminOracle(t *testing.T) {
+	if os.Getenv("AGH_DNS_ADMIN_ORACLE") != "1" {
+		t.Skip("run through rust/oracle/home/profile_oracle.go")
+	}
+
+	casesPath := os.Getenv("AGH_DNS_ADMIN_CASES")
+	require.NotEmpty(t, casesPath)
+	casesFile, err := os.Open(casesPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, casesFile.Close()) })
+
+	const blockDefaultTTL = 10
+	defaultBlockedHosts := []string{"version.bind", "id.server", "hostname.bind"}
+	want := map[string]dnsAdminOracleExpected{
+		"dns_get_initial": {
+			goCase: "TestDNSForwardHTTP_handleGetConfig/all_right", path: "/control/dns_info", status: http.StatusOK,
+			protection: true, blockedRespTTL: blockDefaultTTL, blockedHosts: defaultBlockedHosts,
+		},
+		"dns_set_blocked_response_ttl": {
+			goCase: "TestDNSForwardHTTP_handleSetConfig/blocked_response_ttl", path: "/control/dns_config", status: http.StatusOK,
+			applyCalls: 1, protection: true, blockedRespTTL: 11, blockedHosts: defaultBlockedHosts,
+		},
+		"dns_get_after_set": {
+			goCase: "TestDNSForwardHTTP_handleSetConfig/blocked_response_ttl/readback", path: "/control/dns_info", status: http.StatusOK,
+			applyCalls: 1, protection: true, blockedRespTTL: 11, blockedHosts: defaultBlockedHosts,
+		},
+		"dns_bad_upstream": {
+			goCase: "TestDNSForwardHTTP_handleSetConfig/upstream_dns_bad", path: "/control/dns_config", status: http.StatusBadRequest,
+			applyCalls: 1, protection: true, blockedRespTTL: 11, blockedHosts: defaultBlockedHosts,
+		},
+		"protection_disable": {
+			goCase: "source:internal/dnsforward/http.go::handleSetProtection", path: "/control/protection", status: http.StatusOK,
+			applyCalls: 2, protection: false, blockedRespTTL: 11, blockedHosts: defaultBlockedHosts,
+		},
+		"protection_bad_duration": {
+			goCase: "source:internal/dnsforward/http.go::handleSetProtection", path: "/control/protection", status: http.StatusBadRequest,
+			applyCalls: 2, protection: false, blockedRespTTL: 11, blockedHosts: defaultBlockedHosts,
+		},
+		"protection_enable": {
+			goCase: "source:internal/dnsforward/http.go::handleSetProtection", path: "/control/protection", status: http.StatusOK,
+			applyCalls: 3, protection: true, blockedRespTTL: 11, blockedHosts: defaultBlockedHosts,
+		},
+		"access_list_initial": {
+			goCase: "source:internal/dnsforward/access.go::handleAccessList", path: "/control/access/list", status: http.StatusOK,
+			applyCalls: 3, protection: true, blockedRespTTL: 11, blockedHosts: defaultBlockedHosts,
+		},
+		"access_set": {
+			goCase: "source:internal/dnsforward/access.go::handleAccessSet", path: "/control/access/set", status: http.StatusOK,
+			applyCalls: 4, protection: true, blockedRespTTL: 11,
+			allowedClients: []string{"192.0.2.1"}, disallowed: []string{"198.51.100.1"}, blockedHosts: []string{"blocked.example"},
+		},
+		"access_list_after_set": {
+			goCase: "source:internal/dnsforward/access.go::handleAccessSet/readback", path: "/control/access/list", status: http.StatusOK,
+			applyCalls: 4, protection: true, blockedRespTTL: 11,
+			allowedClients: []string{"192.0.2.1"}, disallowed: []string{"198.51.100.1"}, blockedHosts: []string{"blocked.example"},
+		},
+		"access_set_overlap": {
+			goCase: "source:internal/dnsforward/access.go::handleAccessSet", path: "/control/access/set", status: http.StatusBadRequest,
+			applyCalls: 4, protection: true, blockedRespTTL: 11,
+			allowedClients: []string{"192.0.2.1"}, disallowed: []string{"198.51.100.1"}, blockedHosts: []string{"blocked.example"},
+		},
+	}
+
+	fixture := newDNSAdminOracleFixture(t)
+	scanner := bufio.NewScanner(casesFile)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	seenIDs := make(map[string]struct{}, len(want))
+	for scanner.Scan() {
+		var oracleCase dnsAdminOracleCase
+		require.NoError(t, json.Unmarshal(scanner.Bytes(), &oracleCase))
+		require.NotEmpty(t, oracleCase.ID)
+		_, duplicate := seenIDs[oracleCase.ID]
+		require.Falsef(t, duplicate, "duplicate DNS admin oracle case %q", oracleCase.ID)
+		seenIDs[oracleCase.ID] = struct{}{}
+
+		wantCase, ok := want[oracleCase.ID]
+		require.Truef(t, ok, "missing Go source mapping for DNS admin case %q", oracleCase.ID)
+		require.Equal(t, wantCase.goCase, oracleCase.GoCase)
+		require.Truef(t, oracleCase.Method == http.MethodGet || oracleCase.Method == http.MethodPost, "unsupported method %q", oracleCase.Method)
+		require.Equal(t, wantCase.path, oracleCase.Path)
+		if oracleCase.Method == http.MethodPost {
+			require.Equal(t, "application/json", oracleCase.ContentType)
+		}
+
+		configBefore, readErr := os.ReadFile(fixture.configPath)
+		require.NoError(t, readErr)
+		req := httptest.NewRequest(oracleCase.Method, oracleCase.Path, strings.NewReader(oracleCase.Body))
+		if oracleCase.ContentType != "" {
+			req.Header.Set("Content-Type", oracleCase.ContentType)
+		}
+		w := httptest.NewRecorder()
+		fixture.handler.ServeHTTP(w, req)
+
+		require.Equalf(t, wantCase.status, w.Code, "case %q", oracleCase.ID)
+		require.Equalf(t, wantCase.applyCalls, fixture.applyCalls, "config modifier calls after %q", oracleCase.ID)
+		snapshot := fixture.snapshot()
+		require.Equalf(t, wantCase.protection, snapshot.ProtectionEnabled, "protection after %q", oracleCase.ID)
+		require.Equalf(t, wantCase.blockedRespTTL, snapshot.BlockedResponseTTL, "blocked response TTL after %q", oracleCase.ID)
+		require.Equalf(t, wantCase.allowedClients, snapshot.Access.AllowedClients, "allowed clients after %q", oracleCase.ID)
+		require.Equalf(t, wantCase.disallowed, snapshot.Access.DisallowedClients, "disallowed clients after %q", oracleCase.ID)
+		require.Equalf(t, wantCase.blockedHosts, snapshot.Access.BlockedHosts, "blocked hosts after %q", oracleCase.ID)
+		configAfter, readErr := os.ReadFile(fixture.configPath)
+		require.NoError(t, readErr)
+
+		observation := dnsAdminOracleObservation{
+			ID:           oracleCase.ID,
+			GoCase:       oracleCase.GoCase,
+			Method:       oracleCase.Method,
+			Path:         oracleCase.Path,
+			RequestBody:  oracleCase.Body,
+			Status:       w.Code,
+			Headers:      w.Header().Clone(),
+			ResponseBody: w.Body.String(),
+			ApplyCalls:   fixture.applyCalls,
+			ConfigBefore: string(configBefore),
+			ConfigAfter:  string(configAfter),
+		}
+		line, marshalErr := json.Marshal(observation)
+		require.NoError(t, marshalErr)
+		fmt.Printf("AGH_DNS_ADMIN_ORACLE\t%s\n", line)
+	}
+	require.NoError(t, scanner.Err())
+	require.Equal(t, len(want), len(seenIDs))
+	for id := range want {
+		_, ok := seenIDs[id]
+		require.Truef(t, ok, "missing DNS admin oracle case %q", id)
+	}
+}
+
+func newDNSAdminOracleFixture(t *testing.T) (fixture *dnsAdminOracleFixture) {
+	t.Helper()
+
+	mux := http.NewServeMux()
+	httpReg := aghhttp.NewDefaultRegistrar(mux, func(_ string, h http.HandlerFunc) http.Handler { return h })
+	fixture = &dnsAdminOracleFixture{configPath: filepath.Join(t.TempDir(), "dns-config.json")}
+	modifier := &aghtest.ConfigModifier{OnApply: func(_ context.Context) {
+		fixture.applyCalls++
+		fixture.writeSnapshot(t)
+	}}
+
+	filterConf := &filtering.Config{
+		ProtectionEnabled:     true,
+		BlockingMode:          filtering.BlockingModeDefault,
+		BlockedResponseTTL:    testBlockedRespTTL,
+		SafeBrowsingEnabled:   true,
+		SafeBrowsingCacheSize: 1000,
+		SafeSearchConf:        filtering.SafeSearchConfig{Enabled: true},
+		SafeSearchCacheSize:   1000,
+		ParentalCacheSize:     1000,
+		CacheTime:             30,
+	}
+	forwardConf := ServerConfig{
+		UDPListenAddrs:         []*net.UDPAddr{},
+		TCPListenAddrs:         []*net.TCPAddr{},
+		TLSConf:                &TLSConfig{},
+		UpstreamDNS:            []string{"8.8.8.8:53", "8.8.4.4:53"},
+		RatelimitSubnetLenIPv4: 24,
+		RatelimitSubnetLenIPv6: 56,
+		UpstreamMode:           proxy.UpstreamModeLoadBalance,
+		EDNSClientSubnet:       &EDNSClientSubnet{Enabled: false},
+		ClientsContainer:       EmptyClientsContainer{},
+		ConfModifier:           modifier,
+		HTTPReg:                httpReg,
+		ServePlainDNS:          true,
+	}
+	fixture.server = createTestServer(t, filterConf, forwardConf, testTLSManager)
+	fixture.server.sysResolvers = &emptySysResolvers{}
+	fixture.handler = mux
+	t.Cleanup(func() {
+		ctx := testutil.ContextWithTimeout(t, testTimeout)
+		fixture.server.Close(ctx)
+		require.NoError(t, fixture.server.dnsFilter.Shutdown(ctx))
+	})
+	fixture.writeSnapshot(t)
+
+	return fixture
+}
+
+func (fixture *dnsAdminOracleFixture) snapshot() (snapshot dnsAdminOracleSnapshot) {
+	fixture.server.WriteDiskConfig(&snapshot.DNS)
+	snapshot.ProtectionEnabled, _ = fixture.server.dnsFilter.ProtectionStatus()
+	snapshot.BlockingMode, snapshot.BlockingIPv4, snapshot.BlockingIPv6 = fixture.server.dnsFilter.BlockingMode()
+	snapshot.BlockedResponseTTL = fixture.server.dnsFilter.BlockedResponseTTL()
+	snapshot.Access = fixture.server.accessListJSON()
+
+	return snapshot
+}
+
+func (fixture *dnsAdminOracleFixture) writeSnapshot(t *testing.T) {
+	t.Helper()
+	data, err := json.Marshal(fixture.snapshot())
+	require.NoError(t, err)
+	data = append(data, '\n')
+	require.NoError(t, os.WriteFile(fixture.configPath, data, 0o600))
+}

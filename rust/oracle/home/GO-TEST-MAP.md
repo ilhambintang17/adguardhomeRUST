@@ -1,16 +1,17 @@
 # Scope 12 Go test map: home routes and application
 
 This is a Go-source inventory for Scope 12. It is not proof of Rust parity.
-`rust/oracle/home/` contains live profile, auth/session, and client Go oracles.
-The `agh-home` crate and all Rust route comparisons remain absent.
+`rust/oracle/home/` contains live profile, auth/session, client, and DNS admin
+Go oracles. The `agh-home` crate and all Rust route comparisons remain absent.
 
 Production `internal/home` installs routes on the shared application mux. The
 profile, auth, and client overlay oracles construct local installed-mode muxes
-with the real route registrar and middleware; they do not call `home.run` or
-prove integration with the shared application mux. Other module tests listed
-below often call a handler directly and therefore do not cover app composition,
-first-run state, or the embedded frontend. Existing subsystem oracle cases are
-linked as module-level evidence only.
+with the real route registrar and middleware; the DNS admin oracle uses the
+real DNS server registrar on a local mux without starting the server. None
+calls `home.run` or proves integration with the shared application mux. Other
+module tests listed below often call a handler directly and therefore do not
+cover app composition, first-run state, or the embedded frontend. Existing
+subsystem oracle cases are linked as module-level evidence only.
 
 Status labels:
 
@@ -39,7 +40,7 @@ Cross-cutting Go tests: `internal/home/middlewares_internal_test.go::TestLimitRe
 
 | Route set | Existing Go tests | Existing Rust evidence | Gaps / boundaries |
 |---|---|---|---|
-| DNS: `GET /control/dns_info`; `POST /control/dns_config`; `POST /control/test_upstream_dns`; `POST /control/protection`; `GET /control/access/list`; `POST /control/access/set`; `POST /control/cache_clear` | `internal/dnsforward/http_internal_test.go::TestDNSForwardHTTP_handleGetConfig`, `::TestDNSForwardHTTP_handleSetConfig`, `::TestServer_HandleSetConfig_upstreamFile`, `::TestServer_HandleSetConfig_deletedUpstreamFile`, `::TestServer_HandleSetConfig_emptyUpstreamFile`, `::TestServer_HandleTestUpstreamDNS` | `rust/oracle/dnsforward/GO-TEST-MAP.md` marks these tests **SCOPE 12**; current DNS-forward request oracle is not app-route evidence | No Rust home route oracle. These Go tests cover direct handler/config behavior, not the shared app mux/auth. Use temporary upstream files and a local DNS stub. Access list/set, protection, and cache-clear HTTP error/response bodies remain untested unless a direct Go case is added. |
+| DNS: `GET /control/dns_info`; `POST /control/dns_config`; `POST /control/test_upstream_dns`; `POST /control/protection`; `GET /control/access/list`; `POST /control/access/set`; `POST /control/cache_clear` | `internal/dnsforward/http_internal_test.go::TestDNSForwardHTTP_handleGetConfig`, `::TestDNSForwardHTTP_handleSetConfig`, `::TestServer_HandleSetConfig_upstreamFile`, `::TestServer_HandleSetConfig_deletedUpstreamFile`, `::TestServer_HandleSetConfig_emptyUpstreamFile`, `::TestServer_HandleTestUpstreamDNS` | **GO ORACLE PASS** for 11 live cases in `dns_admin_cases.jsonl`; still NO RUST HOME ORACLE | The custom overlay mirrors the Go `all_right`, `blocked_response_ttl` and `upstream_dns_bad` cases and reads the live config after a write. It also exercises source-backed protection/access handlers, for which no direct Go HTTP test is listed. It registers the real DNS handlers on a local mux through `Server.Prepare`, leaves UDP/TCP listen lists empty, and never calls `Server.Start`; this is not the shared application mux or home wrapper. `TestDNSForwardHTTP_handleGetConfig`, `TestDNSForwardHTTP_handleSetConfig`, upstream-file tests, and `TestServer_HandleTestUpstreamDNS` are mapping references and are not selected because those test bodies call `Server.Start`. `POST /control/test_upstream_dns` remains blocked/uncovered because it performs upstream checks; cache clear remains uncovered because it mutates proxy/client caches. No socket, external network request, or cache clear is performed. |
 | Clients: `GET /control/clients`, `POST /control/clients/add`, `/delete`, `/update`, `/search` | `internal/home/clientshttp_internal_test.go::TestClientsContainer_HandleAddClient`, `::TestClientsContainer_HandleDelClient`, `::TestClientsContainer_HandleUpdateClient`, `::TestClientsContainer_HandleSearchClient` | **GO ORACLE PASS** for 18 live POST inputs in `client_cases.jsonl`; `rust/oracle/client/GO-TEST-MAP.md` remains module-level storage/address evidence; NO RUST HOME ORACLE | The overlay covers the four direct Go test groups through a locally constructed installed-mode mux, records live status/headers/body, `ConfigModifier` call count and test-owned config snapshot, and checks persistent client counts. It does not exercise the shared application mux. No direct Go `GET /control/clients` handler test was found, and the overlay does not invoke it because `handleGetClients` calls `Storage.UpdateDHCP`. The fixture uses `client.EmptyDHCP`, nil hosts/ARP sources, and no storage `Start`; no host discovery or DHCP refresh runs. |
 | Filtering lists/settings: `/control/filtering/{status,config,add_url,remove_url,set_url,refresh,set_rules,check_host}` | `internal/filtering/http_internal_test.go::TestDNSFilter_handleFilteringSetURL`, `::TestDNSFilter_handleSettings`, `::TestDNSFilter_HandleCheckHost` | `rust/oracle/filtering/GO-TEST-MAP.md` marks the named handler tests **SCOPE 12**. Module parser/runtime oracle does not cover route wrappers. | No Rust home route oracle. Add/remove/refresh/URL load must use a local 127.0.0.1 stub. The remaining route methods need exact Go route cases before claiming behavior. |
 | Safe browsing, parental, Safe Search: `/control/safebrowsing*`, `/control/parental*`, `/control/safesearch/*` | `internal/filtering/http_internal_test.go::TestDNSFilter_handleSafeBrowsingStatus`, `::TestDNSFilter_handleParentalStatus` | filtering map lists those tests as **SCOPE 12**; existing filter oracle covers selected engine outcomes only | No route-level Rust evidence. Settings mutations, enable/disable response shapes, Safe Search settings, and invalid-body cases are not shown by the two named tests. |
@@ -186,12 +187,45 @@ would call `Storage.UpdateDHCP`, so it is intentionally absent from this
 request-only oracle. The local mux also does not prove shared application mux
 integration.
 
+## Implemented Go oracle: DNS admin routes
+
+`profile_oracle.go` overlays `dns_admin_overlay.go.overlay` into
+`internal/dnsforward`. The test constructs a `Server` with the existing
+`createTestServer` helper, empty UDP/TCP listen address slices, a local
+`aghhttp.DefaultRegistrar`, and a recording `ConfigModifier`. `Server.Prepare`
+registers the actual `/control/dns_info`, `/control/dns_config`,
+`/control/protection`, and `/control/access/*` handlers on an in-process mux.
+The test never calls `Server.Start`, opens a socket, or performs an upstream
+request. It records live response status/headers/body and reads a temporary
+JSON state snapshot after every request. That snapshot uses
+`Server.WriteDiskConfig` plus the filtering and access state; it is test-only
+JSON, not Go YAML writer parity.
+
+| Input IDs | Go basis | Status | Cases |
+|---|---|---:|---|
+| `dns_get_initial` | `TestDNSForwardHTTP_handleGetConfig/all_right` | 200 | GET the actual registered handler and capture initial config. |
+| `dns_set_blocked_response_ttl`, `dns_get_after_set` | `TestDNSForwardHTTP_handleSetConfig/blocked_response_ttl`, including its existing get-config readback | 200, 200 | Change the non-restart blocked response TTL, then read the resulting config. |
+| `dns_bad_upstream` | `TestDNSForwardHTTP_handleSetConfig/upstream_dns_bad` | 400 | Invalid upstream syntax returns the live validation error without applying config. Parsing fails before any network operation. |
+| `protection_disable`, `protection_bad_duration`, `protection_enable` | Source-backed `internal/dnsforward/http.go::handleSetProtection` | 200, 400, 200 | Toggle protection with zero duration; a positive duration while enabled is rejected without changing state. |
+| `access_list_initial`, `access_set`, `access_list_after_set`, `access_set_overlap` | Source-backed `internal/dnsforward/access.go::handleAccessList` and `::handleAccessSet` | 200, 200, 200, 400 | Read, set, read back, and reject intersecting allow/deny lists; each response and applied state comes from Go. |
+
+The existing DNS config Go tests are not selected: their bodies call
+`Server.Start`, even though their test config currently has empty listeners.
+The custom overlay directly exercises the same real handler symbols without
+starting the service. `TestServer_HandleTestUpstreamDNS` and
+`POST /control/test_upstream_dns` stay blocked/uncovered because that handler
+checks upstreams. `POST /control/cache_clear` stays uncovered because it clears
+runtime caches. The source-backed protection/access cases have no existing Go
+route-test twin, so they add live Go observations without claiming an existing
+test covers those shapes.
+
 The focused runner selects exactly these top-level Go tests:
 
 ```text
 TestHomeProfileOracle
 TestHomeAuthOracle
 TestHomeClientsOracle
+TestDNSAdminOracle
 TestWeb_HandleGetProfile
 TestWeb_HandlePutProfile
 TestAuthMiddlewareDefault

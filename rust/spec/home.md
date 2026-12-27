@@ -23,11 +23,12 @@ auth, atau perilaku first-run aplikasi.
 
 Route masuk melalui `webMw` serta wrapper registrar. Oracle `profile`, `auth`,
 dan `client` saat ini membangun mux installed-mode lokal dengan registrar,
-middleware, dan handler Go yang sebenarnya; oracle itu belum melewati mux
-aplikasi bersama dari `home.run`. Urutan dan hasil
-`preInstallHandler`, `postInstallHandler`, autentikasi, pemeriksaan metode,
-Content-Type, dan gzip adalah kontrak API. Route module yang diuji langsung
-belum membuktikan hasil setelah wrapper dan mux aplikasi dipasang.
+middleware, dan handler Go yang sebenarnya. Oracle DNS/admin mendaftarkan
+handler DNS Go yang sebenarnya pada mux lokal melalui `Server.Prepare`. Semua
+oracle lokal itu belum melewati mux aplikasi bersama dari `home.run`. Urutan
+dan hasil `preInstallHandler`, `postInstallHandler`, autentikasi, pemeriksaan
+metode, Content-Type, dan gzip adalah kontrak API. Route module yang diuji
+langsung belum membuktikan hasil setelah wrapper dan mux aplikasi dipasang.
 
 ## Kelompok kerja dan route yang terdaftar Go
 
@@ -71,6 +72,19 @@ bahwa handler control tersedia saat first run: route table
 | `GET /control/access/list` |
 | `POST /control/access/set` |
 | `POST /control/cache_clear` |
+
+`rust/oracle/home/dns_admin_cases.jsonl` contains request-only cases for DNS
+config read/write, invalid upstream syntax, protection changes, and access-list
+read/write/validation. The overlay creates a prepared DNS server with empty
+UDP/TCP listen addresses, registers its real handlers on an in-process mux,
+and never calls `Server.Start`. It records live Go responses and a
+test-owned JSON snapshot written by a recording `ConfigModifier`. The existing
+`TestDNSForwardHTTP_handleGetConfig` and
+`TestDNSForwardHTTP_handleSetConfig` bodies call `Server.Start`, so they are
+mapping references but are not selected in this no-socket run. Protection and
+access cases are source-backed because no direct Go HTTP tests were found for
+them. Upstream-check and cache-clear routes remain untested: upstream checks
+perform network work, and cache clear mutates runtime caches.
 
 **Clients (`internal/home/clientshttp.go`):** `GET /control/clients`, `POST
 /control/clients/add`, `POST /control/clients/delete`, `POST

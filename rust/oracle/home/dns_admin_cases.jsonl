@@ -1,0 +1,11 @@
+{"id":"dns_get_initial","go_case":"TestDNSForwardHTTP_handleGetConfig/all_right","method":"GET","path":"/control/dns_info"}
+{"id":"dns_set_blocked_response_ttl","go_case":"TestDNSForwardHTTP_handleSetConfig/blocked_response_ttl","method":"POST","path":"/control/dns_config","content_type":"application/json","body":"{\"blocked_response_ttl\":11}"}
+{"id":"dns_get_after_set","go_case":"TestDNSForwardHTTP_handleSetConfig/blocked_response_ttl/readback","method":"GET","path":"/control/dns_info"}
+{"id":"dns_bad_upstream","go_case":"TestDNSForwardHTTP_handleSetConfig/upstream_dns_bad","method":"POST","path":"/control/dns_config","content_type":"application/json","body":"{\"upstream_dns\":[\"!!!\"]}"}
+{"id":"protection_disable","go_case":"source:internal/dnsforward/http.go::handleSetProtection","method":"POST","path":"/control/protection","content_type":"application/json","body":"{\"enabled\":false,\"duration\":0}"}
+{"id":"protection_bad_duration","go_case":"source:internal/dnsforward/http.go::handleSetProtection","method":"POST","path":"/control/protection","content_type":"application/json","body":"{\"enabled\":true,\"duration\":1}"}
+{"id":"protection_enable","go_case":"source:internal/dnsforward/http.go::handleSetProtection","method":"POST","path":"/control/protection","content_type":"application/json","body":"{\"enabled\":true,\"duration\":0}"}
+{"id":"access_list_initial","go_case":"source:internal/dnsforward/access.go::handleAccessList","method":"GET","path":"/control/access/list"}
+{"id":"access_set","go_case":"source:internal/dnsforward/access.go::handleAccessSet","method":"POST","path":"/control/access/set","content_type":"application/json","body":"{\"allowed_clients\":[\"192.0.2.1\"],\"disallowed_clients\":[\"198.51.100.1\"],\"blocked_hosts\":[\"blocked.example\"]}"}
+{"id":"access_list_after_set","go_case":"source:internal/dnsforward/access.go::handleAccessSet/readback","method":"GET","path":"/control/access/list"}
+{"id":"access_set_overlap","go_case":"source:internal/dnsforward/access.go::handleAccessSet","method":"POST","path":"/control/access/set","content_type":"application/json","body":"{\"allowed_clients\":[\"192.0.2.1\"],\"disallowed_clients\":[\"192.0.2.1\"]}"}

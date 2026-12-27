@@ -1,6 +1,5 @@
-// Command profile_oracle runs live Go home profile, auth, and client handlers
-// through local installed-mode ServeMux instances, without changing files under
-// internal/.
+// Command profile_oracle runs live Go home and DNS admin handlers through local
+// test muxes, without changing files under internal/.
 package main
 
 import (
@@ -40,9 +39,14 @@ func run(ctx context.Context) (err error) {
 
 	virtualTest := filepath.Join(root, "internal", "home", "zz_oracle_home_profile_test.go")
 	replacement := filepath.Join(root, "rust", "oracle", "home", "profile_overlay.go.overlay")
+	virtualDNSTest := filepath.Join(root, "internal", "dnsforward", "zz_oracle_dns_admin_test.go")
+	dnsReplacement := filepath.Join(root, "rust", "oracle", "home", "dns_admin_overlay.go.overlay")
 	overlayData, err := json.Marshal(struct {
 		Replace map[string]string `json:"Replace"`
-	}{Replace: map[string]string{virtualTest: replacement}})
+	}{Replace: map[string]string{
+		virtualTest:    replacement,
+		virtualDNSTest: dnsReplacement,
+	}})
 	if err != nil {
 		return fmt.Errorf("marshal Go overlay: %w", err)
 	}
@@ -60,8 +64,9 @@ func run(ctx context.Context) (err error) {
 		"-overlay",
 		overlayPath,
 		"-run",
-		"^(TestHomeProfileOracle|TestHomeAuthOracle|TestHomeClientsOracle|TestWeb_HandleGetProfile|TestWeb_HandlePutProfile|TestAuthMiddlewareDefault|TestAuthMiddlewareDefault_public|TestAuth_ServeHTTP_logout|TestClientsContainer_HandleAddClient|TestClientsContainer_HandleDelClient|TestClientsContainer_HandleUpdateClient|TestClientsContainer_HandleSearchClient)$",
+		"^(TestHomeProfileOracle|TestHomeAuthOracle|TestHomeClientsOracle|TestDNSAdminOracle|TestWeb_HandleGetProfile|TestWeb_HandlePutProfile|TestAuthMiddlewareDefault|TestAuthMiddlewareDefault_public|TestAuth_ServeHTTP_logout|TestClientsContainer_HandleAddClient|TestClientsContainer_HandleDelClient|TestClientsContainer_HandleUpdateClient|TestClientsContainer_HandleSearchClient)$",
 		"./internal/home",
+		"./internal/dnsforward",
 	)
 	cmd.Dir = root
 	cmd.Stdout = os.Stdout
@@ -73,9 +78,11 @@ func run(ctx context.Context) (err error) {
 		"AGH_HOME_AUTH_CASES="+filepath.Join(root, "rust", "oracle", "home", "auth_cases.jsonl"),
 		"AGH_HOME_CLIENTS_ORACLE=1",
 		"AGH_HOME_CLIENTS_CASES="+filepath.Join(root, "rust", "oracle", "home", "client_cases.jsonl"),
+		"AGH_DNS_ADMIN_ORACLE=1",
+		"AGH_DNS_ADMIN_CASES="+filepath.Join(root, "rust", "oracle", "home", "dns_admin_cases.jsonl"),
 	)
 	if err = cmd.Run(); err != nil {
-		return fmt.Errorf("run Go home profile/auth/client oracle: %w", err)
+		return fmt.Errorf("run Go home and DNS admin route oracles: %w", err)
 	}
 
 	return nil
