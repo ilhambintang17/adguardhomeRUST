@@ -1,0 +1,27 @@
+[package]
+name = "agh-home"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+agh-base.workspace = true
+agh-config = { path = "../agh-config" }
+agh-json.workspace = true
+agh-net = { path = "../agh-net" }
+agh-os.workspace = true
+agh-user = { path = "../agh-user" }
+bytes.workspace = true
+flate2.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "http2", "server"] }
+hyper-util = { workspace = true, features = ["server", "server-auto", "server-graceful", "tokio", "service"] }
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+parking_lot.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
