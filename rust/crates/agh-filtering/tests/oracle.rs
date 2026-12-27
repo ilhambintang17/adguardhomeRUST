@@ -125,6 +125,88 @@ fn fixed_regressions_match_live_go() -> std::result::Result<(), Box<dyn StdError
 }
 
 #[test]
+fn partial_day_blocked_service_schedule_matches_live_go()
+-> std::result::Result<(), Box<dyn StdError>> {
+    const DAY_MINUTES: i64 = 24 * 60;
+    const MINUTE_MILLIS: u64 = 60_000;
+    const DAY_MILLIS: u64 = 86_400_000;
+    const DAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let weekday = ((now / 86_400 + 4) % 7) as usize;
+    let minute = (now % 86_400 / 60) as i64;
+    let start_minute = minute - 120;
+    let end_minute = minute + 120;
+    let day_range = |start: u64, end: u64| {
+        object([
+            ("start", Value::Number(start as f64)),
+            ("end", Value::Number(end as f64)),
+        ])
+    };
+
+    let mut schedule = BTreeMap::new();
+    schedule.insert("time_zone".to_owned(), Value::String("UTC".into()));
+    if start_minute < 0 {
+        schedule.insert(
+            DAYS[(weekday + 6) % DAYS.len()].to_owned(),
+            day_range(
+                (DAY_MINUTES + start_minute) as u64 * MINUTE_MILLIS,
+                DAY_MILLIS,
+            ),
+        );
+        schedule.insert(
+            DAYS[weekday].to_owned(),
+            day_range(0, end_minute as u64 * MINUTE_MILLIS),
+        );
+    } else if end_minute >= DAY_MINUTES {
+        schedule.insert(
+            DAYS[weekday].to_owned(),
+            day_range(start_minute as u64 * MINUTE_MILLIS, DAY_MILLIS),
+        );
+        schedule.insert(
+            DAYS[(weekday + 1) % DAYS.len()].to_owned(),
+            day_range(0, (end_minute - DAY_MINUTES) as u64 * MINUTE_MILLIS),
+        );
+    } else {
+        schedule.insert(
+            DAYS[weekday].to_owned(),
+            day_range(
+                start_minute as u64 * MINUTE_MILLIS,
+                end_minute as u64 * MINUTE_MILLIS,
+            ),
+        );
+    }
+
+    let input = object([
+        ("filtering_enabled", Value::Bool(true)),
+        ("protection_enabled", Value::Bool(true)),
+        (
+            "blocked_services",
+            Value::Array(vec![Value::String("youtube".into())]),
+        ),
+        ("service_schedule", Value::Object(schedule)),
+        ("host", Value::String("youtube.com".into())),
+        ("qtype", Value::Number(1.0)),
+    ]);
+    let got = filter_output(&run_filter_check(&input)?);
+    let mut go = GoOracle::start()?;
+    let response = go.request(&object([
+        ("op", Value::String("filter_check".into())),
+        ("filter_check", input),
+    ]))?;
+    let expected = required(&response, "ok")?;
+
+    assert_eq!(&got, expected, "partial-day blocked-service schedule");
+    assert_eq!(
+        field(&got, "matched"),
+        Some(&Value::Bool(false)),
+        "service is paused now"
+    );
+
+    Ok(())
+}
+
+#[test]
 fn differential_filtering_fuzz() -> std::result::Result<(), Box<dyn StdError>> {
     let Ok(seconds) = std::env::var("AGH_FUZZ_SECS") else {
         return Ok(());
