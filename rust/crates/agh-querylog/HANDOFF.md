@@ -5,6 +5,8 @@
 - Entry writing and the token decoder of `querylog.json`, the file seek of `qLogFile`/`qLogReader`, search over memory and files, rotation, clear, anonymizing, and the four routes.
 - `tests/oracle.rs` against Go (`rust/oracle/querylog/diff`): search (also the fuzzer of the line parser), add, should_log, config. `tests/core.rs` and the unit tests of `file.rs`.
 - Go test map: `rust/oracle/querylog/GO-TEST-MAP.md`.
+- 600 s differential fuzz: 217600 random cases, seed 1798394810, 0 differences.
+- Passed: fmt check, workspace clippy `-D warnings`, crate tests, aarch64 check.
 
 ## Public API
 

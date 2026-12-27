@@ -5,6 +5,8 @@
 - Hourly units, Go's `stats.db` (bbolt and gob through `agh-bbolt`), aggregation, the four routes, flush and clear.
 - `tests/oracle.rs` against Go (`rust/oracle/stats/diff`): command scripts over the routes, and database files read across both programs. `tests/core.rs`.
 - Go test map: `rust/oracle/stats/GO-TEST-MAP.md`.
+- 600 s differential fuzz of the route scripts: 16200 random cases, seed 1798395417, 0 differences. The file exchange test ran only for its default few seconds.
+- Passed: fmt check, workspace clippy `-D warnings`, crate tests, aarch64 check.
 
 ## Public API
 
