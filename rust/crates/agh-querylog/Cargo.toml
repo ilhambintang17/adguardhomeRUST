@@ -8,7 +8,11 @@ publish.workspace = true
 
 [dependencies]
 agh-base.workspace = true
+agh-dnsmsg = { path = "../agh-dnsmsg" }
 agh-json.workspace = true
+agh-net = { path = "../agh-net" }
+agh-urlfilter = { path = "../agh-urlfilter" }
+parking_lot.workspace = true
 
 [lints]
 workspace = true

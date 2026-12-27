@@ -111,7 +111,11 @@ name = "agh-querylog"
 version = "0.108.0"
 dependencies = [
  "agh-base",
+ "agh-dnsmsg",
  "agh-json",
+ "agh-net",
+ "agh-urlfilter",
+ "parking_lot",
 ]
 
 [[package]]
@@ -138,7 +142,11 @@ dependencies = [
 name = "agh-stats"
 version = "0.108.0"
 dependencies = [
+ "agh-base",
  "agh-bbolt",
+ "agh-json",
+ "agh-net",
+ "parking_lot",
 ]
 
 [[package]]

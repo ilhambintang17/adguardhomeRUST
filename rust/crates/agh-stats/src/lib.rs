@@ -1,176 +1,142 @@
-//! DNS statistics behavior from internal/stats.
+//! DNS statistics, `internal/stats`, kept in Go's `stats.db`.
+//!
+//! [`Stats::update`] only changes memory.  The caller runs [`Stats::tick`]
+//! away from the query path to write finished hours.
 
-use std::collections::{BTreeMap, HashMap};
+mod http;
+mod unit;
+
 use std::fmt;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agh_bbolt::{CountPair, Db, UnitDb};
+use agh_base::netip::Addr;
+use agh_bbolt::{Db, Tx, UnitDb};
+pub use agh_net::ignore::IgnoreEngine;
+use parking_lot::Mutex;
 
-/// Why a DNS request was processed.
+use unit::Unit;
+
+pub use http::Response;
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const YEAR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+/// `validateIvl`.
+pub fn validate_interval(interval: Duration) -> Result<(), &'static str> {
+    if interval < HOUR {
+        Err("less than an hour")
+    } else if interval > YEAR {
+        Err("more than a year")
+    } else {
+        Ok(())
+    }
+}
+
+fn hours(d: Duration) -> u32 {
+    (d.as_secs() / 3600) as u32
+}
+
+/// `newUnitID`: the hours since the Unix epoch.
+pub fn hour_id() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| (d.as_secs() / 3600) as u32)
+}
+
+/// `stats.Result`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(usize)]
 pub enum ResultCode {
-    /// The request was not filtered.
     NotFiltered = 1,
-    /// The request was blocked by a filtering rule.
     Filtered = 2,
-    /// The request was blocked by Safe Browsing.
     SafeBrowsing = 3,
-    /// The request was rewritten by Safe Search.
     SafeSearch = 4,
-    /// The request was blocked by parental control.
     Parental = 5,
 }
 
-/// Statistics configuration.
+/// The part of `proxy.UpstreamStatistics` that is counted.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StatsConfig {
-    /// Whether counting is enabled.
-    pub enabled: bool,
-    /// Number of hourly units retained.
-    pub limit_hours: u32,
-    /// Domain rules excluded from top lists and counting.
-    pub ignored_domains: Vec<String>,
-    /// Client IDs excluded from counting.
-    pub ignored_client_ids: Vec<String>,
+pub struct UpstreamStat {
+    pub address: String,
+    pub duration: Duration,
+    pub cached: bool,
+    /// The lookup returned an error.
+    pub failed: bool,
 }
 
-/// One request to add to statistics.
+/// `stats.Entry`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StatsEntry {
-    /// Absolute hour ID since the Unix epoch.
-    pub unit_id: u32,
-    /// Queried domain.
-    pub domain: String,
-    /// Primary client identifier.
+pub struct Entry {
     pub client: String,
-    /// Filtering outcome.
+    pub domain: Vec<u8>,
+    pub upstream_stats: Vec<UpstreamStat>,
     pub result: ResultCode,
-    /// Full request processing time in microseconds.
-    pub processing_time_micros: u64,
-    /// Address, duration in microseconds, cached, and failed for each upstream.
-    pub upstreams: Vec<(String, u64, bool, bool)>,
+    pub processing_time: Duration,
 }
 
-/// Aggregated statistics response.
+/// The response of `GET /control/stats`, `StatsResp`.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct StatsResponse {
-    /// Hours or days.
-    pub time_units: String,
-    /// Total requests.
-    pub num_dns_queries: u64,
-    /// Total filtering blocks.
-    pub num_blocked_filtering: u64,
-    /// Safe Browsing replacements.
-    pub num_replaced_safebrowsing: u64,
-    /// Safe Search replacements.
-    pub num_replaced_safesearch: u64,
-    /// Parental replacements.
-    pub num_replaced_parental: u64,
-    /// Mean request processing time in seconds.
-    pub avg_processing_time: f64,
-    /// Top queried domains.
-    pub top_queried_domains: Vec<(String, u64)>,
-    /// Top clients.
-    pub top_clients: Vec<(String, u64)>,
-    /// Top blocked domains.
-    pub top_blocked_domains: Vec<(String, u64)>,
-    /// Upstream response counts.
-    pub top_upstreams_responses: Vec<(String, u64)>,
-    /// Mean upstream processing times in seconds.
-    pub top_upstreams_avg_time: Vec<(String, f64)>,
-    /// Query count time series.
+pub struct StatsResp {
+    pub time_units: &'static str,
+    pub top_queried_domains: Vec<(Vec<u8>, u64)>,
+    pub top_clients: Vec<(Vec<u8>, u64)>,
+    pub top_blocked_domains: Vec<(Vec<u8>, u64)>,
+    pub top_upstreams_responses: Vec<(Vec<u8>, u64)>,
+    pub top_upstreams_avg_time: Vec<(Vec<u8>, f64)>,
     pub dns_queries: Vec<u64>,
-    /// Block count time series.
     pub blocked_filtering: Vec<u64>,
-    /// Safe Browsing time series.
     pub replaced_safebrowsing: Vec<u64>,
-    /// Parental time series.
     pub replaced_parental: Vec<u64>,
+    pub num_dns_queries: u64,
+    pub num_blocked_filtering: u64,
+    pub num_replaced_safebrowsing: u64,
+    pub num_replaced_safesearch: u64,
+    pub num_replaced_parental: u64,
+    pub avg_processing_time: f64,
 }
 
-#[derive(Clone, Debug, Default)]
-struct Unit {
-    results: [u64; 6],
-    domains: BTreeMap<String, u64>,
-    blocked: BTreeMap<String, u64>,
-    clients: BTreeMap<String, u64>,
-    upstreams: BTreeMap<String, u64>,
-    upstream_time: BTreeMap<String, u64>,
-    total: u64,
-    time_sum: u64,
+/// Gives the number of the current hour.
+pub type UnitIdGen = dyn Fn() -> u32 + Send + Sync;
+/// Reports whether a client with these IDs is counted.
+pub type ShouldCountClient = dyn Fn(&[&str]) -> bool + Send + Sync;
+
+/// `stats.Config`.
+pub struct Config {
+    pub filename: PathBuf,
+    pub limit: Duration,
+    pub enabled: bool,
+    pub ignored: IgnoreEngine,
+    pub should_count_client: Box<ShouldCountClient>,
+    /// [`hour_id`] when there is none.
+    pub unit_id: Option<Box<UnitIdGen>>,
 }
 
-impl Unit {
-    fn add(&mut self, entry: &StatsEntry) {
-        let result = entry.result as usize;
-        self.results[result] = self.results[result].wrapping_add(1);
-        let domain_counts = if entry.result == ResultCode::NotFiltered {
-            &mut self.domains
-        } else {
-            &mut self.blocked
-        };
-        add_count(domain_counts, &entry.domain, 1);
-        add_count(&mut self.clients, &entry.client, 1);
-        self.total = self.total.wrapping_add(1);
-        self.time_sum = self.time_sum.wrapping_add(entry.processing_time_micros);
-        for (address, duration, cached, failed) in &entry.upstreams {
-            if !cached && !failed {
-                add_count(&mut self.upstreams, address, 1);
-                add_count(&mut self.upstream_time, address, *duration);
-            }
-        }
-    }
-
-    fn to_db(&self) -> UnitDb {
-        UnitDb {
-            n_result: self.results.to_vec(),
-            domains: to_pairs(&self.domains),
-            blocked_domains: to_pairs(&self.blocked),
-            clients: to_pairs(&self.clients),
-            upstreams_responses: to_pairs(&self.upstreams),
-            upstreams_time_sum: to_pairs(&self.upstream_time),
-            n_total: self.total,
-            time_avg: self
-                .time_sum
-                .checked_div(self.total)
-                .unwrap_or(0)
-                .min(u64::from(u32::MAX)) as u32,
-        }
-    }
-
-    fn from_db(data: UnitDb) -> Self {
-        let mut results = [0; 6];
-        for (target, source) in results.iter_mut().zip(data.n_result) {
-            *target = source;
-        }
-        Self {
-            results,
-            domains: from_pairs(data.domains),
-            blocked: from_pairs(data.blocked_domains),
-            clients: from_pairs(data.clients),
-            upstreams: from_pairs(data.upstreams_responses),
-            upstream_time: from_pairs(data.upstreams_time_sum),
-            total: data.n_total,
-            time_sum: u64::from(data.time_avg).wrapping_mul(data.n_total),
-        }
-    }
+/// The part of the configuration that can change.
+#[derive(Clone)]
+pub struct Settings {
+    pub limit: Duration,
+    pub enabled: bool,
+    pub ignored: Arc<IgnoreEngine>,
+    /// The list was `null` in the request that set it, and is shown so.
+    pub ignored_nil: bool,
 }
 
-/// Error while opening or updating persisted statistics.
+/// Why the statistics could not be kept.
 #[derive(Debug)]
 pub enum Error {
-    /// Error from the bbolt-compatible database.
+    Interval(&'static str),
+    Open(agh_bbolt::Error),
     Database(agh_bbolt::Error),
-    /// Invalid gob data in a persisted unit.
-    Gob(String),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Database(err) => err.fmt(f),
-            Self::Gob(err) => write!(f, "gob: {err}"),
+            Self::Interval(e) => write!(f, "unsupported interval: {e}"),
+            Self::Open(e) => write!(f, "opening database: {e}"),
+            Self::Database(e) => e.fmt(f),
         }
     }
 }
@@ -178,312 +144,252 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl From<agh_bbolt::Error> for Error {
-    fn from(err: agh_bbolt::Error) -> Self {
-        Self::Database(err)
+    fn from(e: agh_bbolt::Error) -> Self {
+        Self::Database(e)
     }
 }
 
-/// In-memory hourly statistics.
-#[derive(Debug)]
+struct State {
+    settings: Settings,
+    current: Unit,
+}
+
+/// `StatsCtx`.
 pub struct Stats {
-    config: StatsConfig,
-    current_id: u32,
-    units: BTreeMap<u32, Unit>,
-    db: Option<Db>,
+    filename: PathBuf,
+    /// Locked before `state`, so that readers see a unit either in the file or
+    /// in memory.  `update` never waits for it.
+    db: Mutex<Option<Db>>,
+    state: Mutex<State>,
+    should_count_client: Box<ShouldCountClient>,
+    unit_id: Box<UnitIdGen>,
+}
+
+fn open(path: &Path) -> Result<Db, Error> {
+    Db::open(path, 0o600, None).map_err(Error::Open)
+}
+
+fn bucket_name(id: u32) -> [u8; 8] {
+    u64::from(id).to_be_bytes()
+}
+
+/// `loadUnitFromDB`; a unit that cannot be read is like no unit.
+fn load(tx: &Tx<'_>, id: u32) -> Option<UnitDb> {
+    let raw = tx.get(&bucket_name(id), &[0]).ok().flatten()?;
+
+    UnitDb::decode(&raw).ok()
+}
+
+fn store(tx: &mut Tx<'_>, id: u32, unit: &UnitDb) -> Result<(), agh_bbolt::Error> {
+    let name = bucket_name(id);
+    tx.create_bucket_if_not_exists(&name)?;
+
+    tx.put(&name, &[0], &unit.encode())
+}
+
+/// `deleteOldUnits`: the buckets before the first one to keep.
+fn delete_old(tx: &mut Tx<'_>, first: u32) -> Result<usize, agh_bbolt::Error> {
+    let mut deleted = 0;
+    for name in tx.buckets()? {
+        let id = name
+            .first_chunk::<8>()
+            .map(|b| u64::from_be_bytes(*b) as u32);
+        if id.is_some_and(|id| id >= first) {
+            break;
+        }
+        // Go logs a failure and goes on.
+        deleted += usize::from(tx.delete_bucket(&name).is_ok());
+    }
+
+    Ok(deleted)
 }
 
 impl Stats {
-    /// Creates empty statistics at the requested hour.
-    pub fn new(config: StatsConfig, initial_id: u32) -> Self {
-        let mut units = BTreeMap::new();
-        units.insert(initial_id, Unit::default());
-        Self {
-            config,
-            current_id: initial_id,
-            units,
-            db: None,
-        }
-    }
-
-    /// Opens an existing Go-compatible stats.db, or creates a new database.
-    pub fn open(
-        path: impl AsRef<Path>,
-        config: StatsConfig,
-        initial_id: u32,
-    ) -> Result<Self, Error> {
-        let mut db = Db::open(path, 0o600, None)?;
-        let mut units = BTreeMap::new();
+    /// `New`: opens the file, drops old hours and loads the current one.
+    pub fn new(config: Config) -> Result<Self, Error> {
+        validate_interval(config.limit).map_err(Error::Interval)?;
+        let unit_id = config.unit_id.unwrap_or_else(|| Box::new(hour_id));
+        let mut db = open(&config.filename)?;
+        let id = unit_id();
+        let mut current = Unit::new(id);
         {
-            let tx = db.begin()?;
-            for bucket in tx.buckets()? {
-                if bucket.len() != 8 {
-                    continue;
-                }
-                let id64 = u64::from_be_bytes(
-                    bucket
-                        .as_slice()
-                        .try_into()
-                        .map_err(|_| Error::Gob("unit bucket name must be 8 bytes".to_owned()))?,
-                );
-                let Ok(id) = u32::try_from(id64) else {
-                    continue;
-                };
-                if let Some(raw) = tx.get(&bucket, &[0])? {
-                    let data = UnitDb::decode(&raw).map_err(|err| Error::Gob(err.to_string()))?;
-                    units.insert(id, Unit::from_db(data));
-                }
+            let mut tx = db.begin()?;
+            let first = id.wrapping_sub(hours(config.limit)).wrapping_sub(1);
+            // Go goes on without the deletion after a failure.
+            let deleted = delete_old(&mut tx, first).unwrap_or(0);
+            if let Some(stored) = load(&tx, id) {
+                current.deserialize(&stored);
+            }
+            if deleted > 0 {
+                _ = tx.commit();
             }
         }
-        units.entry(initial_id).or_default();
 
         Ok(Self {
-            config,
-            current_id: initial_id,
-            units,
-            db: Some(db),
+            filename: config.filename,
+            db: Mutex::new(Some(db)),
+            state: Mutex::new(State {
+                settings: Settings {
+                    limit: config.limit,
+                    enabled: config.enabled,
+                    ignored: Arc::new(config.ignored),
+                    ignored_nil: false,
+                },
+                current,
+            }),
+            should_count_client: config.should_count_client,
+            unit_id,
         })
     }
 
-    /// Adds a query to its hourly unit unless counting is disabled.
-    pub fn update(&mut self, entry: StatsEntry) {
-        if !self.config.enabled
-            || self.config.limit_hours == 0
-            || entry.domain.is_empty()
-            || entry.client.is_empty()
-        {
+    /// The configuration, as `WriteDiskConfig` reads it.
+    pub fn settings(&self) -> Settings {
+        self.state.lock().settings.clone()
+    }
+
+    fn apply_config(
+        &self,
+        (ignored, ignored_nil): (IgnoreEngine, bool),
+        limit: Duration,
+        enabled: bool,
+    ) {
+        let mut state = self.state.lock();
+        state.settings = Settings {
+            limit,
+            enabled,
+            ignored: Arc::new(ignored),
+            ignored_nil,
+        };
+    }
+
+    /// `Update`.  An entry without a domain or a client is dropped.
+    pub fn update(&self, entry: &Entry) {
+        let mut state = self.state.lock();
+        let s = &state.settings;
+        if !s.enabled || s.limit.is_zero() || entry.domain.is_empty() || entry.client.is_empty() {
             return;
         }
-        self.current_id = self.current_id.max(entry.unit_id);
-        self.units.entry(entry.unit_id).or_default().add(&entry);
-        let first = self
-            .current_id
-            .wrapping_sub(self.config.limit_hours.saturating_sub(1));
-        self.units
-            .retain(|id, _| id.wrapping_sub(first) < self.config.limit_hours);
+        state.current.add(entry);
     }
 
-    /// Reports whether the host and client should be counted.
-    pub fn should_count(&self, host: &str, ids: &[String]) -> bool {
-        self.config.enabled
-            && !self
-                .config
-                .ignored_client_ids
-                .iter()
-                .any(|ignored| ids.iter().any(|id| id == ignored))
-            && !self
-                .config
-                .ignored_domains
-                .iter()
-                .any(|rule| host_matches(rule, host))
-    }
-
-    /// Returns recent statistics; a recent interval can narrow the configured period.
-    pub fn snapshot(&self, recent_hours: Option<u32>) -> StatsResponse {
-        if !self.config.enabled || self.config.limit_hours == 0 {
-            return empty_response("days", 0);
+    /// `ShouldCount`.
+    pub fn should_count(&self, host: &[u8], ids: &[&str]) -> bool {
+        if !(self.should_count_client)(ids) {
+            return false;
         }
-        let limit =
-            recent_hours.map_or(self.config.limit_hours, |n| n.min(self.config.limit_hours));
-        if limit == 0 {
-            return empty_response("days", 0);
-        }
-        let first = self.current_id.wrapping_sub(limit).wrapping_add(1);
-        let units: Vec<_> = (0..limit)
-            .map(|offset| {
-                self.units
-                    .get(&first.wrapping_add(offset))
-                    .cloned()
-                    .unwrap_or_default()
-            })
-            .collect();
-        collect_stats(&units, self.current_id, limit, &self.config.ignored_domains)
+        let ignored = Arc::clone(&self.state.lock().settings.ignored);
+
+        !ignored.has(&String::from_utf8_lossy(host))
     }
 
-    /// Writes all loaded units in Go's bbolt bucket and gob layout.
-    pub fn flush(&mut self) -> Result<(), Error> {
-        let Some(db) = &mut self.db else {
-            return Ok(());
-        };
-        let mut tx = db.begin()?;
-        for (id, unit) in &self.units {
-            let bucket = u64::from(*id).to_be_bytes();
-            tx.create_bucket_if_not_exists(&bucket)?;
-            tx.put(&bucket, &[0], &unit.to_db().encode())?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Clears current counters and deletes persisted hourly buckets.
-    pub fn reset(&mut self) -> Result<(), Error> {
-        self.units.clear();
-        self.units.insert(self.current_id, Unit::default());
-        let Some(db) = &mut self.db else {
-            return Ok(());
-        };
-        let mut tx = db.begin()?;
-        for bucket in tx.buckets()? {
-            tx.delete_bucket(&bucket)?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Flushes and closes the bbolt file, if this instance has one.
-    pub fn close(&mut self) -> Result<(), Error> {
-        self.flush()?;
-        self.db = None;
-        Ok(())
-    }
-}
-
-fn collect_stats(units: &[Unit], current_id: u32, limit: u32, ignored: &[String]) -> StatsResponse {
-    let days = limit / 24;
-    let daily = days > 7;
-    let size = if daily { days as usize } else { limit as usize };
-    let mut out = empty_response(if daily { "days" } else { "hours" }, size);
-    let mut domains = HashMap::new();
-    let mut blocked = HashMap::new();
-    let mut clients = HashMap::new();
-    let mut upstreams = HashMap::new();
-    let mut upstream_time = HashMap::new();
-    let mut time_sum = 0_u64;
-    let mut time_units = 0_u64;
-
-    for unit in units {
-        out.num_dns_queries = out.num_dns_queries.wrapping_add(unit.total);
-        out.num_blocked_filtering = out.num_blocked_filtering.wrapping_add(unit.results[2]);
-        out.num_replaced_safebrowsing = out.num_replaced_safebrowsing.wrapping_add(unit.results[3]);
-        out.num_replaced_safesearch = out.num_replaced_safesearch.wrapping_add(unit.results[4]);
-        out.num_replaced_parental = out.num_replaced_parental.wrapping_add(unit.results[5]);
-        let unit_avg = unit.time_sum.checked_div(unit.total).unwrap_or(0);
-        if unit_avg != 0 {
-            time_sum = time_sum.wrapping_add(unit_avg);
-            time_units = time_units.wrapping_add(1);
-        }
-        collect_map(&mut domains, &unit.domains, ignored);
-        collect_map(&mut blocked, &unit.blocked, ignored);
-        collect_map(&mut clients, &unit.clients, &[]);
-        collect_map(&mut upstreams, &unit.upstreams, &[]);
-        collect_map(&mut upstream_time, &unit.upstream_time, &[]);
-    }
-    out.avg_processing_time = time_sum.checked_div(time_units).unwrap_or(0) as f64 * 1e-6;
-    out.top_queried_domains = top(&domains, 100);
-    out.top_blocked_domains = top(&blocked, 100);
-    out.top_clients = top(&clients, 100);
-    out.top_upstreams_responses = top(&upstreams, 100);
-    out.top_upstreams_avg_time = upstreams
-        .iter()
-        .filter_map(|(name, count)| {
-            let sum = upstream_time.get(name).copied().unwrap_or_default();
-            (*count > 0 && sum > 0).then(|| (name.clone(), sum as f64 / *count as f64 * 1e-6))
-        })
-        .collect();
-    out.top_upstreams_avg_time
-        .sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    out.top_upstreams_avg_time.truncate(100);
-
-    if daily {
-        let rest = (days.saturating_sub(1) * 24) as usize;
-        let current_hour = current_id % 24;
-        let current_day = (if current_hour == 0 { 24 } else { current_hour }) as usize;
-        let n = rest.saturating_add(current_day).min(units.len());
-        let start = units.len().saturating_sub(n);
-        for (index, unit) in units[start..].iter().enumerate() {
-            let day = index / 24;
-            if day < size {
-                out.dns_queries[day] = out.dns_queries[day].wrapping_add(unit.total);
-                out.blocked_filtering[day] =
-                    out.blocked_filtering[day].wrapping_add(unit.results[2]);
-                out.replaced_safebrowsing[day] =
-                    out.replaced_safebrowsing[day].wrapping_add(unit.results[3]);
-                out.replaced_parental[day] =
-                    out.replaced_parental[day].wrapping_add(unit.results[5]);
+    /// One step of `periodicFlush`: at a new hour it writes the old unit and
+    /// removes the one that is too old.  Returns how long to wait.
+    pub fn tick(&self) -> Result<Duration, Error> {
+        let id = (self.unit_id)();
+        let mut db = self.db.lock();
+        let (old, limit) = {
+            let mut state = self.state.lock();
+            let limit = hours(state.settings.limit);
+            if limit == 0 || state.current.id == id {
+                return Ok(Duration::from_secs(1));
             }
+            if db.is_none() {
+                return Ok(Duration::from_secs(1));
+            }
+            (std::mem::replace(&mut state.current, Unit::new(id)), limit)
+        };
+        let Some(db) = db.as_mut() else {
+            return Ok(Duration::from_secs(1));
+        };
+        let mut tx = db.begin()?;
+        store(&mut tx, old.id, &old.serialize())?;
+        match tx.delete_bucket(&bucket_name(id.wrapping_sub(limit))) {
+            Ok(()) | Err(agh_bbolt::Error::BucketNotFound) => tx.commit()?,
+            Err(e) => return Err(e.into()),
         }
-    } else {
-        for (index, unit) in units.iter().enumerate() {
-            out.dns_queries[index] = unit.total;
-            out.blocked_filtering[index] = unit.results[2];
-            out.replaced_safebrowsing[index] = unit.results[3];
-            out.replaced_parental[index] = unit.results[5];
+
+        Ok(Duration::ZERO)
+    }
+
+    /// `Close`: writes the current unit and closes the file.
+    pub fn close(&self) -> Result<(), Error> {
+        let mut slot = self.db.lock();
+        let Some(mut db) = slot.take() else {
+            return Ok(());
+        };
+        let (id, unit) = {
+            let state = self.state.lock();
+            (state.current.id, state.current.serialize())
+        };
+        let mut tx = db.begin()?;
+        store(&mut tx, id, &unit)?;
+        tx.commit()?;
+
+        Ok(())
+    }
+
+    /// `clear`: a new empty file and unit.
+    pub fn clear(&self) -> Result<(), Error> {
+        let mut slot = self.db.lock();
+        *slot = None;
+        // Go logs these failures and goes on.
+        _ = fs::remove_file(&self.filename);
+        *slot = open(&self.filename).ok();
+        let current = Unit::new((self.unit_id)());
+        self.state.lock().current = current;
+
+        Ok(())
+    }
+
+    /// `loadUnits`: one unit for every hour of the period, the current last.
+    fn load_units(&self, limit: u32) -> Option<(Vec<UnitDb>, u32)> {
+        let mut db = self.db.lock();
+        let tx = db.as_mut()?.begin().ok()?;
+        let (id, current) = {
+            let state = self.state.lock();
+            (state.current.id, state.current.serialize())
+        };
+        let mut units = Vec::with_capacity(limit as usize);
+        let mut at = id.wrapping_sub(limit).wrapping_add(1);
+        while at != id {
+            units.push(load(&tx, at).unwrap_or_default());
+            at = at.wrapping_add(1);
         }
+        units.push(current);
+
+        Some((units, id))
     }
-    out
-}
 
-fn empty_response(units: &str, size: usize) -> StatsResponse {
-    StatsResponse {
-        time_units: units.to_owned(),
-        dns_queries: vec![0; size],
-        blocked_filtering: vec![0; size],
-        replaced_safebrowsing: vec![0; size],
-        replaced_parental: vec![0; size],
-        ..StatsResponse::default()
-    }
-}
-
-fn add_count(values: &mut BTreeMap<String, u64>, name: &str, count: u64) {
-    let value = values.entry(name.to_owned()).or_default();
-    *value = value.wrapping_add(count);
-}
-
-fn collect_map(
-    target: &mut HashMap<String, u64>,
-    source: &BTreeMap<String, u64>,
-    ignored: &[String],
-) {
-    for (name, count) in source {
-        if !ignored.iter().any(|rule| host_matches(rule, name)) {
-            let value = target.entry(name.clone()).or_default();
-            *value = value.wrapping_add(*count);
+    /// `getData` for a period of `limit` hours; `None` after [`Stats::close`].
+    pub fn data(&self, limit: u32) -> Option<StatsResp> {
+        if limit == 0 {
+            return Some(StatsResp {
+                time_units: "days",
+                ..StatsResp::default()
+            });
         }
+        let (units, current) = self.load_units(limit)?;
+        let ignored = Arc::clone(&self.state.lock().settings.ignored);
+
+        Some(unit::data_from_units(&units, current, &ignored, |client| {
+            (self.should_count_client)(&[client])
+        }))
     }
-}
 
-fn top(values: &HashMap<String, u64>, limit: usize) -> Vec<(String, u64)> {
-    let mut result: Vec<_> = values
-        .iter()
-        .map(|(name, count)| (name.clone(), *count))
-        .collect();
-    result.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    result.truncate(limit);
-    result
-}
+    /// `TopClientsIP`.
+    pub fn top_clients_ip(&self, max: usize) -> Vec<Addr> {
+        let settings = self.settings();
+        let limit = hours(settings.limit);
+        if !settings.enabled || limit == 0 {
+            return Vec::new();
+        }
+        let Some((units, _)) = self.load_units(limit) else {
+            return Vec::new();
+        };
 
-fn to_pairs(values: &BTreeMap<String, u64>) -> Vec<CountPair> {
-    let mut pairs: Vec<_> = values
-        .iter()
-        .map(|(name, count)| CountPair {
-            name: name.as_bytes().to_vec(),
-            count: *count,
-        })
-        .collect();
-    pairs.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
-    pairs.truncate(100);
-    pairs
-}
-
-fn from_pairs(pairs: Vec<CountPair>) -> BTreeMap<String, u64> {
-    pairs
-        .into_iter()
-        .filter_map(|pair| {
-            String::from_utf8(pair.name)
-                .ok()
-                .map(|name| (name, pair.count))
-        })
-        .collect()
-}
-
-fn host_matches(rule: &str, host: &str) -> bool {
-    let rule = rule.to_ascii_lowercase();
-    let host = host.to_ascii_lowercase();
-    if let Some(domain) = rule.strip_prefix("||") {
-        let domain = domain.trim_end_matches('^');
-        return host == domain || host.ends_with(&format!(".{domain}"));
+        unit::top_clients(&units, max)
+            .iter()
+            .filter_map(Addr::try_parse)
+            .collect()
     }
-    if let Some(domain) = rule.strip_prefix("*.") {
-        return host.ends_with(&format!(".{domain}"));
-    }
-    host == rule
 }
