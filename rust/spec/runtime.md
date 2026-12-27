@@ -82,7 +82,7 @@ Folder per-scope `rust/oracle/{filtering,client,querylog,stats,dnsforward}` beri
 
 Status pembuktian:
 
-- Belum ada crate Rust scope 7–10 pada worktree oracle ini, sehingga semua bukti di atas membuktikan perilaku Go/oracle saja, bukan parity Rust.
+- Bukti Go/oracle di atas tidak membuktikan parity Rust. Scope 10 sudah memiliki crate `agh-dnsforward` dalam bentuk kerangka test-first, tetapi implementasi handler dan tes Rust belum diverifikasi; scope 7–9 juga masih menunggu integrasi/parity sesuai handoff masing-masing.
 - Peta tes memberi status PARTIAL, NOT_REPRESENTABLE, atau SCOPE 12 pada jalur yang belum punya input/output tetap. Rincian dan alasan per tes ada di tiap `GO-TEST-MAP.md`.
 - Urutan sembilan stage `ServeDNS` dibuktikan oleh `trace` pada jalur penuh, request terfilter, tiap early finish, dan error upstream (`rust/oracle/dnsforward/cases_test.go`).
 - HTTPS/SVCB upstream hint filtering tetap terbuka karena stub response runtime hanya menerima A/AAAA/CNAME/rcode. Admin HTTP config/settings endpoints adalah scope 12 dan tetap dipetakan terpisah.
