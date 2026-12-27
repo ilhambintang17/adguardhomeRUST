@@ -43,6 +43,9 @@
 | `internal/configmigrate` `migrateTo20` dan migrasi lain | Nilai `null` pada objek (misalnya `statistics:`) membuat program panik `assignment to entry in nil map` saat upgrade skema | `agh_config::migrate` mengembalikan error `panic: assignment to entry in nil map`; berkas tidak diubah |
 | `internal/configmigrate` `migrateTo5` | Kata sandi lama lebih dari 72 byte menggagalkan upgrade | `agh_config::migrate` |
 | go.yaml.in/yaml/v4, `<<` sebagai nilai | Kunci merge yang dipakai sebagai nilai diterima sebagai teks untuk string, dan diabaikan tanpa error untuk tipe lain | `agh_config::yaml` |
+| `aghnet` `ifaceSetStaticIP` (Linux) | Berkas ditulis ke path relatif `etc/dhcpcd.conf` terhadap direktori kerja, bukan di bawah `/`, padahal dibaca dari `/` | `agh_net::staticip::set_static_ip` |
+| `aghuser.DefaultSessionStorage` | Kunci record sesi yang lebih pendek dari 16 byte membuat panic saat memuat. Di Rust menjadi error dengan teks panic itu, tidak panic | `agh_user` `session` |
+| `aghtls` / `crypto/x509` `buildChains` | Kalau tidak ada rantai, error cek validitas kandidat terakhir dikembalikan tanpa bungkus `unknown authority`, sedangkan error tanda tangan dibungkus | `agh_net::tls::verify` |
 
 ## Perilaku Go yang tidak ditiru
 

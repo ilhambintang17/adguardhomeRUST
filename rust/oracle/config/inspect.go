@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"testing/fstest"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/aghnet"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
@@ -12,6 +13,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/configmgr"
 	"github.com/AdguardTeam/dnsproxy/upstream"
 	yaml "go.yaml.in/yaml/v4"
+	"golang.org/x/crypto/bcrypt"
 )
 
 var discardLogger = slog.New(slog.DiscardHandler)
@@ -95,6 +97,14 @@ func inspectValue(req request) (v any, err error) {
 		return addrs, nil
 	case "sessions":
 		return runSessions(req)
+	case "hosts_file":
+		return hostsContainerResult(
+			fstest.MapFS{"hosts": &fstest.MapFile{Data: req.Body}},
+			newLocalHostsWatcher(nil),
+			"hosts",
+		)
+	case "tls_corpus":
+		return runTLSCorpus()
 	case "tls_reload":
 		if req.TLSReload == nil {
 			return nil, fmt.Errorf("missing tls_reload payload")
@@ -113,6 +123,12 @@ func inspectValue(req request) (v any, err error) {
 		return runLoad(req)
 	case "yaml":
 		return runYAML(req.Body)
+	case "bcrypt":
+		return bcrypt.CompareHashAndPassword(req.Body, req.DBFile) == nil, nil
+	case "bcrypt_hash":
+		hash, hErr := bcrypt.GenerateFromPassword(req.Body, bcrypt.MinCost)
+
+		return string(hash), hErr
 	case "user_db":
 		return runUserDB()
 	case "aghnet_local":
