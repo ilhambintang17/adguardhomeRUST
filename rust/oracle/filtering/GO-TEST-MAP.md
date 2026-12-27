@@ -1,18 +1,18 @@
 # Scope 7 Go test map: filtering
 
-Go source baseline: `internal/filtering/...` (including `hashprefix`, `rewrite`, `rulelist`, and `safesearch`). Fixed oracle inputs are in `cases.jsonl`; `cases_test.go` checks the resulting reason for all nine cases. `refresh_test.go` drives `rulelist.Engine.Refresh` against a loopback HTTP stub and proves that the old rule leaves and the new rule matches.
+Go source baseline: `internal/filtering/...` (including `hashprefix`, `rewrite`, `rulelist`, and `safesearch`). Fixed oracle inputs are in `cases.jsonl`; `cases_test.go` compares the whole result of all 13 cases with `golden.jsonl` (reason, rewrite addresses, rule text, filter list ID, service name). `refresh_test.go` drives `rulelist.Engine.Refresh` against a loopback HTTP stub and proves that the old rule leaves and the new rule matches.
 
 | Go test | Oracle case or status | What the evidence covers / remains open |
 |---|---|---|
-| `internal/filtering/filtering_internal_test.go::TestDNSFilter_CheckHost_hostRules` | `network_host_rule` | Host-rule block result and reason. Broad rule matching matrix is only partial. |
+| `internal/filtering/filtering_internal_test.go::TestDNSFilter_CheckHost_hostRules` | `host_rule_null_ip`; `host_rule_two_ips` (partial) | Hosts-syntax rules in a filter list: null-IP block and two addresses for one name. IPv6, cross-family and subdomain non-matches remain open. |
 | `::TestSafeBrowsing`; `::TestParentalControl` | `safe_browsing_stub_hit`; `parental_stub_hit` | Fixed local hashprefix-stub hits. Cache, error, and concurrency paths remain open. |
 | `::TestParallelSB` | PARTIAL | Fixed safe-browsing hit exists; concurrent checker behavior has no oracle case. |
-| `::TestMatching` | PARTIAL | Basic network host-rule case exists; full pattern/option matrix is not represented. |
-| `::TestWhitelist` | `whitelist_precedence` | Allow rule wins over matching block rule for the fixed input. |
+| `::TestMatching` | `network_rule` (partial) | One adblock network rule; the pattern/option matrix is not represented. |
+| `::TestWhitelist` | `whitelist_precedence` (partial) | Allow list wins over a matching block rule for the fixed input. |
 | `::TestClientSettings` | `client/persistent_mutations_and_conflict` | Per-client filtering, parental, and blocked-service settings are applied; complete settings matrix remains open. |
-| `internal/filtering/hosts_test.go::TestDNSFilter_CheckHost_hostsContainer` | `hosts_container` | Hosts-container block lookup from a local hosts-format list. Live hosts-file replacement is not covered. |
+| `internal/filtering/hosts_test.go::TestDNSFilter_CheckHost_hostsContainer` | `hosts_container` (partial) | `Config.EtcHosts` built with `hostsfile.Parse`, winning over a block rule. PTR, AAAA, mapped addresses and file watching are not covered. |
 | `internal/filtering/dnsrewrite_test.go::TestDNSFilter_CheckHostRules_dnsrewrite` | `dnsrewrite_rule` | Fixed `$dnsrewrite` A rule and `RewriteRule` result. Full DNS rewrite type matrix remains open. |
-| `internal/filtering/rewrites_internal_test.go::TestRewrites` | `legacy_rewrite` | Fixed legacy wildcard A rewrite. |
+| `internal/filtering/rewrites_internal_test.go::TestRewrites` | `legacy_rewrite`; `rewrite_beats_block` (partial) | Wildcard A rewrite, and a rewrite returning before a matching block rule. |
 | `::TestRewritesLevels`; `::TestRewritesExceptionCNAME`; `::TestRewritesExceptionIP`; `::TestLegacyRewrite_trailingDot` | PARTIAL | Only a legacy wildcard rewrite is fixed. Level precedence, CNAME/IP exceptions, and trailing-dot cases remain open. |
 | `internal/filtering/filter_internal_test.go::TestDNSFilter_Update`; `::TestFilterYAML_EnsureName` | NOT_REPRESENTABLE | Runtime filter updates/name normalization are config/storage operations not exposed by `filter_check`; source: `internal/filtering/filter.go::DNSFilter.Update` and `filter_internal_test.go`. |
 | `internal/filtering/rulelist/engine_test.go::TestEngine_Refresh` | `TestEngineRefreshReplacesRulesOracle` | Real refresh with local HTTP stub, including replacement semantics. |
@@ -27,5 +27,6 @@ Go source baseline: `internal/filtering/...` (including `hashprefix`, `rewrite`,
 | `internal/filtering/idgenerator_internal_test.go::TestIDGenerator_Fix`; `internal/filtering/path_unix_internal_test.go::TestPathInAnyDir` | NOT_APPLICABLE | Internal ID repair and platform path helper are not runtime DNS behavior. Unix variant ran; Windows-only variant is build-tagged and was not run here. |
 | `internal/filtering/rewritehttp_test.go::TestDNSFilter_HandleRewriteHTTP`; `::TestDNSFilter_HandleRewriteHTTP_errors`; `::TestDNSFilter_HandleRewriteSettings` | SCOPE 12 | Admin HTTP handlers; keep with `agh-home` route tests, not scope 7 runtime filtering. |
 | `internal/filtering/http_internal_test.go::TestDNSFilter_handleFilteringSetURL`; `::TestDNSFilter_handleSettings`; `::TestDNSFilter_handleSafeBrowsingStatus`; `::TestDNSFilter_handleParentalStatus`; `::TestDNSFilter_HandleCheckHost` | SCOPE 12 | Admin HTTP handlers; keep with `agh-home` route tests, not scope 7 runtime filtering. |
+| Blocked-service weekly pause schedule (`internal/filtering/blocked.go::ApplyBlockedServices`) | `blocked_service_list`; `blocked_service_schedule_paused` (partial) | Empty schedule blocks; a full-week UTC pause does not. Partial days and time-zone edges depend on the wall clock and remain open. |
 
 `go test` and `go vet` evidence is recorded in [`../runtime/HANDOFF.md`](../runtime/HANDOFF.md). All rows marked PARTIAL, NOT_REPRESENTABLE, or SCOPE 12 remain visibly unproven for Rust parity.

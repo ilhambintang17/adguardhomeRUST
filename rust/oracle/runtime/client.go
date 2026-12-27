@@ -180,7 +180,19 @@ func newMockARPDB(in []arpNeighborIn) (*mockARPDB, error) {
 func (m *mockARPDB) Refresh(context.Context) error { return nil }
 func (m *mockARPDB) Neighbors() []*arp.Neighbor    { return m.neighbors }
 
-func toPersistent(in persistentIn) (*client.Persistent, error) {
+// fixedUIDs returns UIDv7-shaped identifiers in creation order, replacing the
+// random ones from client.NewUID.
+func fixedUIDs() func() string {
+	n := 0
+
+	return func() string {
+		n++
+
+		return fmt.Sprintf("00000000-0000-7000-8000-%012d", n)
+	}
+}
+
+func toPersistent(in persistentIn, nextUID func() string) (*client.Persistent, error) {
 	initBlockedServicesOnce()
 	p := &client.Persistent{
 		Name:                  in.Name,
@@ -203,12 +215,12 @@ func toPersistent(in persistentIn) (*client.Persistent, error) {
 		IgnoreQueryLog:   in.IgnoreQueryLog,
 		IgnoreStatistics: in.IgnoreStatistics,
 	}
-	if in.UID != "" {
-		if err := p.UID.UnmarshalText([]byte(in.UID)); err != nil {
-			return nil, err
-		}
-	} else {
-		p.UID = client.NewUID()
+	uid := in.UID
+	if uid == "" {
+		uid = nextUID()
+	}
+	if err := p.UID.UnmarshalText([]byte(uid)); err != nil {
+		return nil, err
 	}
 	if len(in.IDs) > 0 {
 		if err := p.SetIDs(in.IDs); err != nil {
@@ -243,9 +255,11 @@ func fromPersistent(p *client.Persistent) persistentOut {
 }
 
 func runClientScript(ctx context.Context, req clientReq) (out clientOut, err error) {
+	nextUID := fixedUIDs()
+
 	var initClients []*client.Persistent
 	for _, ic := range req.InitialClients {
-		p, pErr := toPersistent(ic)
+		p, pErr := toPersistent(ic, nextUID)
 		if pErr != nil {
 			return out, pErr
 		}
@@ -279,7 +293,7 @@ func runClientScript(ctx context.Context, req clientReq) (out clientOut, err err
 	}
 
 	for _, st := range req.Steps {
-		out.Steps = append(out.Steps, execClientStep(ctx, s, st))
+		out.Steps = append(out.Steps, execClientStep(ctx, s, nextUID, st))
 	}
 
 	s.RangeByName(func(p *client.Persistent) bool {
@@ -309,16 +323,21 @@ func runClientScript(ctx context.Context, req clientReq) (out clientOut, err err
 	return out, nil
 }
 
-func execClientStep(ctx context.Context, s *client.Storage, st clientStep) answer {
+func execClientStep(
+	ctx context.Context,
+	s *client.Storage,
+	nextUID func() string,
+	st clientStep,
+) answer {
 	switch st.Op {
 	case "add":
-		p, err := toPersistent(*st.Client)
+		p, err := toPersistent(*st.Client, nextUID)
 		if err != nil {
 			return answer{Err: err.Error()}
 		}
 		return outcome(true, s.Add(ctx, p))
 	case "update":
-		p, err := toPersistent(*st.Client)
+		p, err := toPersistent(*st.Client, nextUID)
 		if err != nil {
 			return answer{Err: err.Error()}
 		}
@@ -352,6 +371,10 @@ func execClientStep(ctx context.Context, s *client.Storage, st clientStep) answe
 		}
 		setts := &filtering.Settings{FilteringEnabled: true}
 		s.ApplyClientFiltering(st.ClientID, ip, setts)
+		var services []string
+		if setts.BlockedServices != nil {
+			services = append([]string{}, setts.BlockedServices.IDs...)
+		}
 		b, _ := json.Marshal(map[string]any{
 			"client_name":      setts.ClientName,
 			"client_tags":      setts.ClientTags,
@@ -359,7 +382,7 @@ func execClientStep(ctx context.Context, s *client.Storage, st clientStep) answe
 			"safe_browsing":    setts.SafeBrowsingEnabled,
 			"parental":         setts.ParentalEnabled,
 			"safe_search":      setts.SafeSearchEnabled,
-			"blocked_services": setts.BlockedServices != nil,
+			"blocked_services": services,
 		})
 		var v any
 		_ = json.Unmarshal(b, &v)
@@ -370,9 +393,11 @@ func execClientStep(ctx context.Context, s *client.Storage, st clientStep) answe
 			return answer{Err: err.Error()}
 		}
 		idx := 0
+		var dialed []string
 		w := whois.New(&whois.Config{
 			Logger: discardLogger,
-			DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
+				dialed = append(dialed, addr)
 				c1, c2 := net.Pipe()
 				reply := ""
 				if idx < len(st.WhoisReplies) {
@@ -397,7 +422,7 @@ func execClientStep(ctx context.Context, s *client.Storage, st clientStep) answe
 			Port:            43,
 		})
 		wi, changed := w.Process(ctx, ip)
-		return outcome(map[string]any{"info": wi, "changed": changed}, nil)
+		return outcome(map[string]any{"info": wi, "changed": changed, "dialed": dialed}, nil)
 	default:
 		return answer{Err: fmt.Sprintf("unknown client step %q", st.Op)}
 	}

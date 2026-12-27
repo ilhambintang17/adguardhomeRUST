@@ -41,11 +41,11 @@ The four oracle tests are Go-side tests of the recorder itself, not Rust parity 
 
 ## Scope 7–10 oracle audit follow-up
 
-This follow-up is still Go-only. The five scope folders now have dedicated `cases.jsonl`, Go assertion tests, and `GO-TEST-MAP.md` files. Every Go `Test*`/`Fuzz*` function name found under the in-scope packages appears in one map: filtering 54, client/WHOIS 26, querylog 20, stats 10, dnsforward 57 (167 names total). Admin HTTP tests are explicitly labeled SCOPE 12. PARTIAL/NOT_REPRESENTABLE rows state the missing behavior and source reason.
+This follow-up is still Go-only. The five scope folders now have dedicated `cases.jsonl`, Go assertion tests, and `GO-TEST-MAP.md` files. Every Go `Test*`/`Fuzz*` function name found under the in-scope packages appears in one map: filtering 55, client/WHOIS 26, querylog 20, stats 10, dnsforward 57 (168 names total). Admin HTTP tests are explicitly labeled SCOPE 12. PARTIAL/NOT_REPRESENTABLE rows state the missing behavior and source reason.
 
-Fixed case counts: filtering 9; client 4; querylog 6; stats 2; dnsforward 2. Additional scope-local Go tests cover loopback rule-list replacement, ARP refresh, local rDNS/WHOIS processing, a 50,101-entry querylog file (50,100 newer filler rows around the old match), 12,000 stats updates, stats close/reopen persistence, and DNSForward `ServeDNS` querylog/stats capture. Nine-stage `ServeDNS` order remains explicitly NOT_REPRESENTABLE because the public handler has no stage observer; upstream HTTPS/SVCB hint mutation remains open because the existing DNS stub only constructs A/AAAA/CNAME/RCode records.
+Fixed case counts at that audit: filtering 9; client 4; querylog 6; stats 2; dnsforward 2. Additional scope-local Go tests cover loopback rule-list replacement, ARP refresh, local rDNS/WHOIS processing, a 50,101-entry querylog file (50,100 newer filler rows around the old match), 12,000 stats updates, stats close/reopen persistence, and DNSForward `ServeDNS` querylog/stats capture. At that time the nine-stage order was unproven (see the review follow-up below); upstream HTTPS/SVCB hint mutation remains open because the existing DNS stub only constructs A/AAAA/CNAME/RCode records.
 
-The DNS-forward map separates two formerly grouped entries. `TestServer_timeout` is a deterministic custom/default timeout assertion after `Server.Prepare` (`internal/dnsforward/dnsforward_internal_test.go:451–492`), but `dnsforward_script` exposes request results and cannot inspect private effective `Server.conf`, so no exact config-output case was added. `TestServerRace` is marked skipped because the upstream body calls `t.Skip` at `internal/dnsforward/dnsforward_internal_test.go:572`. Neither correction closes the nine-stage trace or HTTPS/SVCB hint filtering.
+The DNS-forward map separates two formerly grouped entries. `TestServer_timeout` is a deterministic custom/default timeout assertion after `Server.Prepare` (`internal/dnsforward/dnsforward_internal_test.go:451–492`), but `dnsforward_script` exposes request results and cannot inspect private effective `Server.conf`, so no exact config-output case was added. `TestServerRace` is marked skipped because the upstream body calls `t.Skip` at `internal/dnsforward/dnsforward_internal_test.go:572`. Neither correction closes HTTPS/SVCB hint filtering.
 
 Revalidation after this map-only correction used TMPDIR `/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/runtime-map-review-0d76fa46-20261226`, which was removed after the run:
 
@@ -96,3 +96,27 @@ exit status: 0; no files listed
 ```
 
 No Cargo command ran. This worktree has no Rust scope 7–10 implementation, so none of these Go results proves Rust parity; parser fuzz, non-Linux Go tests, and all Rust gates remain unrun.
+
+## Independent review follow-up
+
+Gaps verified against the Go source and fixed in the oracle, still Go-only:
+
+- Subnet-only clients are filtered by `ApplyClientFiltering`; spec corrected, CIDR cases added.
+- `stats_script` rotation now waits for the real flush. The earlier day-rollup assertion passed without any rotation.
+- Non-`via_udp` queries go through `Server.Wrap`. The step output has drop/REFUSED, reason, result, CNAMEs, stats and a context-logger trace, which proves the stage order.
+- Outputs are normalized (see the spec) and compared with `golden.jsonl` per scope.
+
+Fixed case counts: filtering 13; client 5; querylog 6; stats 2; dnsforward 4.
+
+Still open: DoQ and real TLS/QUIC listeners, allowlist access mode, upstream HTTPS/SVCB hint filtering, custom/null blocking modes through dnsforward, partial-day schedules, ipset side effects, admin HTTP routes (scope 12), and every Rust parity gate.
+
+Verified after these fixes, from the repository root with TMPDIR under `rust/target/` (removed afterwards):
+
+```text
+rtk proxy go test -count=1 ./rust/oracle/... ./internal/filtering/... ./internal/client ./internal/whois ./internal/querylog ./internal/stats ./internal/dnsforward   PASS
+rtk proxy go vet (same packages)   PASS
+rtk proxy gofmt -l rust/oracle     no files
+rtk git diff --check               clean
+```
+
+Repeated runs against the golden files: filtering, client, querylog, stats and runtime 12 times (3 x `-count=4`, `TZ=Asia/Jakarta`), dnsforward `-count=6`. Fuzz targets and benchmarks were not run.

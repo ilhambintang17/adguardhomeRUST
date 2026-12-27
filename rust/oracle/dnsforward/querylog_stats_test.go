@@ -69,6 +69,7 @@ func TestDNSForwardQueryLogAndStatsOracle(t *testing.T) {
 	stat := &statsCapture{}
 	dfilter, err := filtering.New(&filtering.Config{
 		Logger:               slogutil.NewDiscardLogger(),
+		DataDir:              t.TempDir(),
 		BlockingMode:         filtering.BlockingModeDefault,
 		ApplyClientFiltering: func(string, netip.Addr, *filtering.Settings) {},
 		BlockedServices:      &filtering.BlockedServices{Schedule: schedule.EmptyWeekly()},

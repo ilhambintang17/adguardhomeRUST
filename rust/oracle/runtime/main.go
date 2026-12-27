@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"time"
 )
 
 type request struct {
@@ -100,6 +101,9 @@ func run(ctx context.Context, in io.Reader, out io.Writer) (err error) {
 }
 
 func main() {
+	// Times printed from Unix values use the local zone.
+	time.Local = time.UTC
+
 	if err := run(context.Background(), os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

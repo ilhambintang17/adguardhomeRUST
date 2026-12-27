@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
+	"slices"
 	"testing"
 )
 
@@ -41,6 +41,10 @@ func TestQueryLogDefaultFileScanLimit(t *testing.T) {
 			"file_json":      file.Bytes(),
 			"steps": []any{
 				map[string]any{"op": "search", "query": "search=oldest-marker"},
+				// Positive controls: a recent row is found under the default
+				// cap, and limit lifts the cap so the oldest row is found.
+				map[string]any{"op": "search", "query": "search=filler-50099"},
+				map[string]any{"op": "search", "query": "search=oldest-marker&limit=10"},
 				map[string]any{"op": "shutdown"},
 			},
 		},
@@ -73,22 +77,38 @@ func TestQueryLogDefaultFileScanLimit(t *testing.T) {
 	if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
 		t.Fatal(err)
 	}
-	if row.Err != "" || len(row.OK.Steps) != 2 || row.OK.Steps[0].Err != "" {
+	if row.Err != "" || len(row.OK.Steps) != 4 {
 		t.Fatalf("unexpected file scan result: %+v", row)
 	}
-	var search struct {
-		Data []struct {
-			Question struct {
-				Name string `json:"name"`
-			} `json:"question"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(row.OK.Steps[0].OK, &search); err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range search.Data {
-		if strings.Contains(entry.Question.Name, "oldest-marker") {
-			t.Fatalf("default scan reached the oldest entry after %d newer records", fillerCount)
+	names := func(i int) (res []string) {
+		t.Helper()
+
+		var search struct {
+			Data []struct {
+				Question struct {
+					Name string `json:"name"`
+				} `json:"question"`
+			} `json:"data"`
 		}
+		if row.OK.Steps[i].Err != "" {
+			t.Fatalf("search %d: %s", i, row.OK.Steps[i].Err)
+		}
+		if err := json.Unmarshal(row.OK.Steps[i].OK, &search); err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range search.Data {
+			res = append(res, entry.Question.Name)
+		}
+
+		return res
+	}
+	if got := names(0); len(got) != 0 {
+		t.Fatalf("default scan reached the oldest entry after %d newer records: %q", fillerCount, got)
+	}
+	if got := names(1); !slices.Equal(got, []string{"filler-50099.example"}) {
+		t.Fatalf("recent entry search = %q", got)
+	}
+	if got := names(2); !slices.Equal(got, []string{"oldest-marker.example"}) {
+		t.Fatalf("uncapped search = %q", got)
 	}
 }

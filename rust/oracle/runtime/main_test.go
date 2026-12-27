@@ -150,8 +150,23 @@ func TestClientScriptOracle(t *testing.T) {
 	})
 	require.Empty(t, res.Err)
 	raw, _ := json.Marshal(res.OK)
-	require.Contains(t, string(raw), "kids-tablet")
-	require.Contains(t, string(raw), "Google LLC")
+	var out struct {
+		Steps []struct {
+			OK  map[string]any `json:"ok"`
+			Err string         `json:"err"`
+		} `json:"steps"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &out))
+	require.Len(t, out.Steps, 4)
+	for _, s := range out.Steps {
+		require.Empty(t, s.Err)
+	}
+	require.Equal(t, "kids-tablet", out.Steps[0].OK["name"])
+	require.Equal(t, "kids-tablet", out.Steps[1].OK["name"])
+	require.Equal(t, "kids-tablet", out.Steps[2].OK["client_name"])
+	require.Equal(t, true, out.Steps[2].OK["parental"])
+	require.Equal(t, []any{"youtube"}, out.Steps[2].OK["blocked_services"])
+	require.Equal(t, "Google LLC", out.Steps[3].OK["info"].(map[string]any)["orgname"])
 }
 
 func TestQueryLogAndStatsOracle(t *testing.T) {
@@ -302,6 +317,8 @@ func TestDNSForwardScriptOracle(t *testing.T) {
 	require.Contains(t, out.Steps[3].Answers[0], "192.0.2.50")
 	require.Contains(t, out.Steps[4].Answers[0], "64:ff9b::c000:209")
 	require.Contains(t, out.Steps[5].Answers[0], "dns.example.org.")
-	require.Equal(t, dns.RcodeNotImplemented, out.Steps[6].RCode)
+	require.Equal(t, dns.RcodeNotImplemented, *out.Steps[6].RCode)
 	require.True(t, out.Steps[7].BlockedClient)
+	require.True(t, out.Steps[7].Dropped)
+	require.Nil(t, out.Steps[7].RCode)
 }

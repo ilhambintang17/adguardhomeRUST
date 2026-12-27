@@ -9,8 +9,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/agh"
@@ -25,6 +26,45 @@ type upstreamStatIn struct {
 	DurationMs int64  `json:"duration_ms"`
 	Cached     bool   `json:"cached,omitempty"`
 	Error      string `json:"error,omitempty"`
+}
+
+// unitClock is the unit ID source of one stats_script.
+type unitClock struct {
+	mu   sync.Mutex
+	id   uint32
+	seen int
+}
+
+func (c *unitClock) get() uint32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.seen++
+
+	return c.id
+}
+
+// rotate moves the clock to id and waits until the real periodic flush has
+// saved the previous unit.  After New, only that goroutine reads the clock.
+// Its first read of the new id starts the flush, so its second read proves the
+// flush has returned.
+func (c *unitClock) rotate(id uint32) (err error) {
+	c.mu.Lock()
+	changed := c.id != id
+	c.id, c.seen = id, 0
+	c.mu.Unlock()
+
+	for deadline := time.Now().Add(10 * time.Second); changed; time.Sleep(10 * time.Millisecond) {
+		c.mu.Lock()
+		changed = c.seen < 2
+		c.mu.Unlock()
+
+		if changed && time.Now().After(deadline) {
+			return fmt.Errorf("unit %d was not flushed in time", id)
+		}
+	}
+
+	return nil
 }
 
 type statsStep struct {
@@ -82,11 +122,9 @@ func runStatsScript(req statsReq) (out statsOut, err error) {
 		ignoreSet[strings.ToLower(id)] = struct{}{}
 	}
 
-	var curUnit atomic.Uint32
+	clock := &unitClock{id: 500_000}
 	if req.InitialID != 0 {
-		curUnit.Store(req.InitialID)
-	} else {
-		curUnit.Store(500_000)
+		clock.id = req.InitialID
 	}
 
 	limitHours := req.LimitHours
@@ -96,7 +134,7 @@ func runStatsScript(req statsReq) (out statsOut, err error) {
 	routes := make(mockRegistrar)
 	sCtx, err := stats.New(stats.Config{
 		Logger:         discardLogger,
-		UnitID:         curUnit.Load,
+		UnitID:         clock.get,
 		ConfigModifier: agh.EmptyConfigModifier{},
 		ShouldCountClient: func(ids []string) bool {
 			for _, id := range ids {
@@ -126,7 +164,14 @@ func runStatsScript(req statsReq) (out statsOut, err error) {
 
 	for _, st := range req.Steps {
 		if st.UnitID != 0 {
-			curUnit.Store(st.UnitID)
+			if closed {
+				out.Steps = append(out.Steps, answer{Err: "unit_id after close"})
+
+				continue
+			}
+			if err = clock.rotate(st.UnitID); err != nil {
+				return out, err
+			}
 		}
 		out.Steps = append(out.Steps, execStatsStep(sCtx, routes, st, &closed))
 	}
@@ -175,6 +220,9 @@ func execStatsStep(
 		for i, ip := range ips {
 			strs[i] = ip.String()
 		}
+		// Set semantics: Go's order for equal counts is random.
+		slices.Sort(strs)
+
 		return outcome(strs, nil)
 	case "get_stats":
 		h := routes[httpRouteKey{method: http.MethodGet, path: "/control/stats"}]
@@ -195,6 +243,8 @@ func execStatsStep(
 		if err := json.NewDecoder(bytes.NewReader(body)).Decode(&resp); err != nil {
 			return answer{Err: err.Error()}
 		}
+		sortStatsTops(&resp)
+
 		return outcome(resp, nil)
 	case "reset":
 		h := routes[httpRouteKey{method: http.MethodPost, path: "/control/stats_reset"}]

@@ -1,12 +1,10 @@
 package querylogoracle_test
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
-	"os"
-	"os/exec"
 	"testing"
+
+	"github.com/AdguardTeam/AdGuardHome/rust/oracle/runtime/golden"
 )
 
 type resultEnvelope struct {
@@ -34,32 +32,14 @@ type searchResult struct {
 func runQueryLogCases(t *testing.T) (rows []resultEnvelope) {
 	t.Helper()
 
-	input, err := os.ReadFile("cases.jsonl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("go", "run", "../runtime")
-	cmd.Stdin = bytes.NewReader(input)
-	cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("running runtime oracle: %v\n%s", err, output)
-	}
-
-	sc := bufio.NewScanner(bytes.NewReader(output))
-	for sc.Scan() {
-		var row resultEnvelope
-		if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
+	for _, row := range golden.Run(t) {
+		r := resultEnvelope{}
+		if err := json.Unmarshal(row.OK, &r.OK); err != nil {
 			t.Fatalf("decoding oracle result: %v", err)
 		}
-		if row.Err != "" {
-			t.Fatalf("runtime oracle error: %s", row.Err)
-		}
-		rows = append(rows, row)
+		rows = append(rows, r)
 	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
-	}
+
 	return rows
 }
 

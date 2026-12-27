@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering/safesearch"
 	"github.com/AdguardTeam/AdGuardHome/internal/schedule"
 	"github.com/AdguardTeam/dnsproxy/upstream"
+	"github.com/AdguardTeam/golibs/hostsfile"
 	"github.com/AdguardTeam/urlfilter/rules"
 	"github.com/miekg/dns"
 )
@@ -134,6 +137,11 @@ type filterCheckReq struct {
 	ClientIP          string         `json:"client_ip,omitempty"`
 	ClientID          string         `json:"client_id,omitempty"`
 	ApplyServiceList  bool           `json:"apply_service_list,omitempty"`
+	// EtcHosts is the content of an operating-system hosts file.
+	EtcHosts string `json:"etc_hosts,omitempty"`
+	// ServiceSchedule is the weekly pause schedule of the blocked services, in
+	// the HTTP API form.
+	ServiceSchedule json.RawMessage `json:"service_schedule,omitempty"`
 }
 
 func buildDNSFilter(
@@ -239,6 +247,29 @@ func buildDNSFilter(
 		applyClient = func(string, netip.Addr, *filtering.Settings) {}
 	}
 
+	sched := schedule.EmptyWeekly()
+	if len(req.ServiceSchedule) > 0 {
+		if err = json.Unmarshal(req.ServiceSchedule, sched); err != nil {
+			return nil, fmt.Errorf("service schedule: %w", err)
+		}
+	}
+
+	var etcHosts hostsfile.Storage
+	if req.EtcHosts != "" {
+		// The same steps as aghnet.HostsContainer's refresh, without the file
+		// watcher.
+		strg, sErr := hostsfile.NewDefaultStorage(ctx, &hostsfile.DefaultStorageConfig{
+			Logger: discardLogger,
+		})
+		if sErr != nil {
+			return nil, sErr
+		}
+		if err = hostsfile.Parse(ctx, strg, strings.NewReader(req.EtcHosts), nil); err != nil {
+			return nil, fmt.Errorf("etc_hosts: %w", err)
+		}
+		etcHosts = strg
+	}
+
 	d, err := filtering.New(&filtering.Config{
 		Logger:                 discardLogger,
 		BlockingMode:           mode,
@@ -255,11 +286,15 @@ func buildDNSFilter(
 		SafeBrowsingEnabled:    req.SafeBrowsingOn,
 		ParentalControlChecker: pcChecker,
 		ParentalEnabled:        req.ParentalOn,
+		// IP block hosts, so that blocked answers need no upstream lookup.
+		ParentalBlockHost:     "192.0.2.201",
+		SafeBrowsingBlockHost: "192.0.2.202",
 		BlockedServices: &filtering.BlockedServices{
-			Schedule: schedule.EmptyWeekly(),
+			Schedule: sched,
 			IDs:      append([]string{}, req.BlockedServices...),
 		},
 		ApplyClientFiltering: applyClient,
+		EtcHosts:             etcHosts,
 		Filters:              filterYAMLs,
 		WhitelistFilters:     allowYAMLs,
 		UserRules:            append([]string{}, req.UserRules...),

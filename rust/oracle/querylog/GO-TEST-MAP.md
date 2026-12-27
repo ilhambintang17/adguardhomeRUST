@@ -1,12 +1,12 @@
 # Scope 9 Go test map: query log
 
-Fixed inputs are in `cases.jsonl`. `cases_test.go` checks pagination, client-name search/enrichment, ignored hosts/client IDs, disabled logging, reason search, backward decode, and file-disabled memory behavior. `file_scan_test.go` generates 50,101 ordered local file entries and verifies the default 50,000-entry scan limit through the registered HTTP route.
+Fixed inputs are in `cases.jsonl`. `cases_test.go` checks pagination, client-name search/enrichment, ignored hosts/client IDs, disabled logging, reason search, backward decode, and file-disabled memory behavior, and compares all output with `golden.jsonl`. `file_scan_test.go` generates 50,101 ordered local file entries and verifies the default 50,000-entry scan limit through the registered HTTP route.
 
 | Go test | Oracle case or status | What the evidence covers / remains open |
 |---|---|---|
 | `internal/querylog/qlog_internal_test.go::TestQueryLog` | PARTIAL | Add/search/shutdown and fixed answer/result serialization are exercised; full ring-buffer and filtering-result matrix is open. |
 | `::TestQueryLogOffsetLimit`; `internal/querylog/http_internal_test.go::TestQuerylog_ParseSearchParams_pagination` | `file_pagination_client_search` (partial) | Valid `limit`/`offset` page is asserted. Negative, overflow, and malformed parameter fallbacks remain open. |
-| `::TestQueryLogMaxFileScanEntries` | `TestQueryLogDefaultFileScanLimit` | Public route scans 50,000 newer file entries and does not reach the older matching row. |
+| `::TestQueryLogMaxFileScanEntries` | `TestQueryLogDefaultFileScanLimit` | The default search stops before the oldest matching row after 50,100 newer rows. Controls: a recent row is found, and `limit` lifts the cap and finds the oldest. |
 | `::TestQueryLogFileDisabled` | `memory_only_file_disabled` | File output disabled while the two newest in-memory entries remain searchable. |
 | `::TestQueryLogShouldLog` | `should_log_ignore_rules` | Exact host, domain, wildcard, root, and client-ignore cases. |
 | `::TestQueryLog_Shutdown_emptyBuffer` | `disabled_querylog` (partial) | Shutdown after a no-entry search is exercised; close error and buffer race cases are not. |

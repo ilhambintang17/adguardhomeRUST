@@ -1,13 +1,23 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/agh"
@@ -16,6 +26,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/arpdb"
 	"github.com/AdguardTeam/AdGuardHome/internal/client"
 	"github.com/AdguardTeam/AdGuardHome/internal/dnsforward"
+	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
 	"github.com/AdguardTeam/AdGuardHome/internal/querylog"
 	"github.com/AdguardTeam/AdGuardHome/internal/stats"
 	"github.com/AdguardTeam/dnsproxy/proxy"
@@ -31,6 +42,8 @@ type stubRecordIn struct {
 	A     []string `json:"a,omitempty"`
 	AAAA  []string `json:"aaaa,omitempty"`
 	RCode int      `json:"rcode,omitempty"`
+	// Drop makes the stub stay silent, so that the upstream exchange fails.
+	Drop bool `json:"drop,omitempty"`
 }
 
 type dnsForwardQuery struct {
@@ -42,6 +55,9 @@ type dnsForwardQuery struct {
 	Private     bool   `json:"private,omitempty"`
 	PrivateRDNS string `json:"private_rdns,omitempty"`
 	ViaUDP      bool   `json:"via_udp,omitempty"`
+	// Proto is udp (default), tcp, tls, https, or dnscrypt.  Only tls and https
+	// carry a ClientID.
+	Proto string `json:"proto,omitempty"`
 }
 
 type dnsForwardReq struct {
@@ -64,19 +80,102 @@ type dnsForwardReq struct {
 }
 
 type dnsForwardStepOut struct {
-	BlockedClient bool     `json:"blocked_client"`
-	BlockedRule   string   `json:"blocked_rule,omitempty"`
-	Error         string   `json:"error,omitempty"`
-	RCode         int      `json:"rcode"`
-	Answers       []string `json:"answers"`
-	RawPacket     []byte   `json:"raw_packet,omitempty"`
+	BlockedClient bool   `json:"blocked_client"`
+	BlockedRule   string `json:"blocked_rule,omitempty"`
+	// Dropped means no response: Go drops denied UDP and DNSCrypt requests.
+	Dropped bool   `json:"dropped,omitempty"`
+	Error   string `json:"error,omitempty"`
+	// RCode is nil when there is no response.
+	RCode     *int     `json:"rcode,omitempty"`
+	Answers   []string `json:"answers"`
+	CNAMEs    []string `json:"cnames,omitempty"`
+	RawPacket []byte   `json:"raw_packet,omitempty"`
+	// Reason and Result are taken from the query log entry, so they are absent
+	// for requests that never reach it.
+	Reason string            `json:"reason,omitempty"`
+	Result *filtering.Result `json:"result,omitempty"`
+	// Trace lists the messages the request's context logger received.  It is
+	// absent with via_udp, where the proxy owns that logger.
+	Trace []string `json:"trace,omitempty"`
+}
+
+// setResponse copies resp, which may be nil, into the step.
+func (s *dnsForwardStepOut) setResponse(resp *dns.Msg) {
+	if resp == nil {
+		return
+	}
+
+	rcode := resp.Rcode
+	s.RCode = &rcode
+	for _, rr := range resp.Answer {
+		s.Answers = append(s.Answers, rr.String())
+		if c, ok := rr.(*dns.CNAME); ok {
+			s.CNAMEs = append(s.CNAMEs, c.Target)
+		}
+	}
+	if raw, err := resp.Pack(); err == nil {
+		s.RawPacket = raw
+	}
 }
 
 type dnsForwardOut struct {
 	Steps       []dnsForwardStepOut `json:"steps"`
 	QueryLogRaw string              `json:"querylog_json,omitempty"`
-	Stats       any                 `json:"stats,omitempty"`
+	Stats       *stats.StatsResp    `json:"stats,omitempty"`
 }
+
+// recordingQueryLog keeps the last entry added to the real query log.
+type recordingQueryLog struct {
+	querylog.QueryLog
+
+	mu   sync.Mutex
+	last *querylog.AddParams
+}
+
+func (q *recordingQueryLog) Add(p *querylog.AddParams) {
+	q.mu.Lock()
+	q.last = p
+	q.mu.Unlock()
+
+	q.QueryLog.Add(p)
+}
+
+func (q *recordingQueryLog) take() (p *querylog.AddParams) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	p, q.last = q.last, nil
+
+	return p
+}
+
+// traceHandler records log messages without their attributes.
+type traceHandler struct{ msgs *[]string }
+
+func (traceHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h traceHandler) Handle(_ context.Context, r slog.Record) error {
+	*h.msgs = append(*h.msgs, r.Message)
+
+	return nil
+}
+func (h traceHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h traceHandler) WithGroup(string) slog.Handler      { return h }
+
+// fakeTLSConn provides the server name of a DNS-over-TLS connection.
+type fakeTLSConn struct {
+	net.Conn
+
+	serverName string
+}
+
+func (c fakeTLSConn) ConnectionState() tls.ConnectionState {
+	return tls.ConnectionState{ServerName: c.serverName}
+}
+
+var (
+	loopbackPortRe = regexp.MustCompile(`127\.0\.0\.1:\d+`)
+	elapsedRe      = regexp.MustCompile(`"Elapsed":\d+`)
+)
 
 func startStubDNSServer(records []stubRecordIn) (addr string, closeFn func(), err error) {
 	byHost := make(map[string]stubRecordIn, len(records))
@@ -100,6 +199,9 @@ func startStubDNSServer(records []stubRecordIn) (addr string, closeFn func(), er
 			}
 			q := r.Question[0]
 			rec, ok := byHost[strings.ToLower(q.Name)]
+			if rec.Drop {
+				return
+			}
 			if !ok {
 				resp.Rcode = dns.RcodeNameError
 				_ = w.WriteMsg(resp)
@@ -177,9 +279,11 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 		return out, err
 	}
 
+	nextUID := fixedUIDs()
+
 	var initClients []*client.Persistent
 	for _, ic := range req.Clients {
-		p, pErr := toPersistent(ic)
+		p, pErr := toPersistent(ic, nextUID)
 		if pErr != nil {
 			return out, pErr
 		}
@@ -205,6 +309,7 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 	}
 	defer dfilter.Close()
 
+	start := time.Now()
 	qlogRoutes := make(mockRegistrar)
 	ignEmpty, _ := aghnet.NewIgnoreEngine(nil, false)
 	ql, err := querylog.New(querylog.Config{
@@ -223,6 +328,7 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 		return out, err
 	}
 	_ = ql.Start(ctx)
+	rec := &recordingQueryLog{QueryLog: ql}
 
 	statsRoutes := make(mockRegistrar)
 	fixedUnit := uint32(500_000)
@@ -262,7 +368,7 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 	srv, err := dnsforward.NewServer(dnsforward.DNSCreateParams{
 		DNSFilter:   dfilter,
 		Stats:       stCtx,
-		QueryLog:    ql,
+		QueryLog:    rec,
 		DHCPServer:  forwardDHCPAdapter{dhcpMock},
 		PrivateNets: netutil.SubnetSetFunc(netutil.IsLocallyServed),
 		Logger:      discardLogger,
@@ -322,19 +428,56 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 		srv.Close(ctx)
 	}()
 
-	logCtx := slogutil.ContextWithLogger(ctx, discardLogger)
 	udpAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(udpPort))
 	for _, q := range req.Queries {
-		out.Steps = append(out.Steps, runForwardQuery(logCtx, srv, udpAddr, q))
+		step := runForwardQuery(ctx, srv, udpAddr, req.ServerName, q)
+		if p := rec.take(); p != nil {
+			// The pipeline passes a non-nil result for every logged request.
+			step.Result = p.Result
+			step.Reason = p.Result.Reason.String()
+		}
+		out.Steps = append(out.Steps, step)
 	}
+
+	h := statsRoutes[httpRouteKey{method: http.MethodGet, path: "/control/stats"}]
+	resp := httptest.NewRecorder()
+	h(resp, httptest.NewRequest(http.MethodGet, "/control/stats", nil))
+	out.Stats = &stats.StatsResp{}
+	if err = json.Unmarshal(resp.Body.Bytes(), out.Stats); err != nil {
+		return out, fmt.Errorf("decoding stats: %w", err)
+	}
+	normalizeForwardStats(out.Stats, stubAddr)
 
 	_ = ql.Shutdown(ctx)
 	_ = stCtx.Close()
 
 	if b, rErr := os.ReadFile(filepath.Join(dir, "querylog.json")); rErr == nil {
+		b = bytes.ReplaceAll(b, []byte(stubAddr), []byte("stub-upstream"))
+		b = elapsedRe.ReplaceAll(b, []byte(`"Elapsed":0`))
+		normalizeTimes(start, &b)
 		out.QueryLogRaw = string(b)
 	}
+
 	return out, nil
+}
+
+// normalizeForwardStats removes the measured durations and the stub's
+// ephemeral port from resp.
+func normalizeForwardStats(resp *stats.StatsResp, stubAddr string) {
+	resp.AvgProcessingTime = 0
+	for _, m := range resp.TopUpstreamsResponses {
+		if v, ok := m[stubAddr]; ok {
+			delete(m, stubAddr)
+			m["stub-upstream"] = v
+		}
+	}
+	for _, m := range resp.TopUpstreamsAvgTime {
+		if _, ok := m[stubAddr]; ok {
+			delete(m, stubAddr)
+			m["stub-upstream"] = 0
+		}
+	}
+	sortStatsTops(resp)
 }
 
 func reserveFreeLoopbackPort() (int, error) {
@@ -347,7 +490,13 @@ func reserveFreeLoopbackPort() (int, error) {
 	return port, nil
 }
 
-func runForwardQuery(ctx context.Context, srv *dnsforward.Server, udpAddr string, q dnsForwardQuery) dnsForwardStepOut {
+func runForwardQuery(
+	ctx context.Context,
+	srv *dnsforward.Server,
+	udpAddr string,
+	serverName string,
+	q dnsForwardQuery,
+) (step dnsForwardStepOut) {
 	qt := q.QType
 	if qt == 0 {
 		qt = dns.TypeA
@@ -357,21 +506,23 @@ func runForwardQuery(ctx context.Context, srv *dnsforward.Server, udpAddr string
 		qc = dns.ClassINET
 	}
 	msg := makeMsg(q.Host, qt, qc)
-	msg.Id = 42
 
 	if q.ViaUDP {
-		c := &dns.Client{Net: "udp", Timeout: 2 * time.Second}
+		if q.Proto != "" || q.ClientID != "" || q.RemoteAddr != "" {
+			return dnsForwardStepOut{Error: "via_udp takes no proto, client_id, or remote_addr"}
+		}
+
+		// Longer than the upstream timeout, so that only a drop times out.
+		c := &dns.Client{Net: "udp", Timeout: 6 * time.Second}
 		resp, _, err := c.ExchangeContext(ctx, msg, udpAddr)
-		if err != nil {
-			return dnsForwardStepOut{Error: err.Error()}
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return dnsForwardStepOut{Dropped: true}
+		} else if err != nil {
+			return dnsForwardStepOut{Error: loopbackPortRe.ReplaceAllString(err.Error(), "127.0.0.1:PORT")}
 		}
-		step := dnsForwardStepOut{RCode: resp.Rcode}
-		for _, rr := range resp.Answer {
-			step.Answers = append(step.Answers, rr.String())
-		}
-		if raw, pErr := resp.Pack(); pErr == nil {
-			step.RawPacket = raw
-		}
+		step.setResponse(resp)
+
 		return step
 	}
 
@@ -382,10 +533,6 @@ func runForwardQuery(ctx context.Context, srv *dnsforward.Server, udpAddr string
 	ap, err := netip.ParseAddrPort(rAddr)
 	if err != nil {
 		return dnsForwardStepOut{Error: err.Error()}
-	}
-	blocked, rule := srv.IsBlockedClient(ap.Addr(), q.ClientID)
-	if blocked {
-		return dnsForwardStepOut{BlockedClient: true, BlockedRule: rule}
 	}
 
 	var privPref netip.Prefix
@@ -401,18 +548,56 @@ func runForwardQuery(ctx context.Context, srv *dnsforward.Server, udpAddr string
 		IsPrivateClient:      q.Private,
 		RequestedPrivateRDNS: privPref,
 	}
-	if err = srv.ServeDNS(ctx, nil, pctx); err != nil {
-		return dnsForwardStepOut{Error: err.Error()}
-	}
-	step := dnsForwardStepOut{}
-	if pctx.Res != nil {
-		step.RCode = pctx.Res.Rcode
-		for _, rr := range pctx.Res.Answer {
-			step.Answers = append(step.Answers, rr.String())
+
+	switch q.Proto {
+	case "", "udp":
+	case "tcp":
+		pctx.Proto = proxy.ProtoTCP
+	case "dnscrypt":
+		pctx.Proto = proxy.ProtoDNSCrypt
+	case "tls":
+		pctx.Proto = proxy.ProtoTLS
+		sni := serverName
+		if q.ClientID != "" {
+			sni = q.ClientID + "." + serverName
 		}
-		if raw, pErr := pctx.Res.Pack(); pErr == nil {
-			step.RawPacket = raw
+		pctx.Conn = fakeTLSConn{serverName: sni}
+	case "https":
+		pctx.Proto = proxy.ProtoHTTPS
+		pctx.HTTPRequest = &http.Request{Pattern: "/dns-query"}
+		if q.ClientID != "" {
+			pctx.HTTPRequest.Pattern = "/dns-query/{ClientID}"
+			pctx.HTTPRequest.SetPathValue("ClientID", q.ClientID)
 		}
+	default:
+		return dnsForwardStepOut{Error: fmt.Sprintf("unsupported proto %q", q.Proto)}
 	}
+
+	clientID := ""
+	if pctx.Proto == proxy.ProtoTLS || pctx.Proto == proxy.ProtoHTTPS {
+		clientID = strings.ToLower(q.ClientID)
+	} else if q.ClientID != "" {
+		return dnsForwardStepOut{Error: "client_id requires proto tls or https"}
+	}
+	if blocked, rule := srv.IsBlockedClient(ap.Addr(), clientID); blocked {
+		step.BlockedClient, step.BlockedRule = true, rule
+	}
+
+	var trace []string
+	logCtx := slogutil.ContextWithLogger(ctx, slog.New(traceHandler{msgs: &trace}))
+
+	// Wrap applies the access settings and extracts the ClientID, as in the
+	// proxy's handler chain.
+	err = srv.Wrap(srv).ServeDNS(logCtx, nil, pctx)
+	step.Trace = trace
+	if errors.Is(err, proxy.ErrDrop) {
+		step.Dropped = true
+
+		return step
+	} else if err != nil {
+		step.Error = loopbackPortRe.ReplaceAllString(err.Error(), "127.0.0.1:PORT")
+	}
+	step.setResponse(pctx.Res)
+
 	return step
 }

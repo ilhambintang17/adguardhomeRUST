@@ -90,6 +90,8 @@ func makeMsg(host string, qtype, qclass uint16) (m *dns.Msg) {
 	}
 	m = new(dns.Msg)
 	m.SetQuestion(dns.Fqdn(host), qtype)
+	// The packed message goes into the query log, so its ID must not be random.
+	m.Id = 42
 	m.Question[0].Qclass = qclass
 
 	return m
@@ -192,6 +194,7 @@ func runQueryLogScript(ctx context.Context, req queryLogReq) (out queryLogOut, e
 		return out, err
 	}
 
+	start := time.Now()
 	qCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err = ql.Start(qCtx); err != nil {
@@ -215,7 +218,33 @@ func runQueryLogScript(ctx context.Context, req queryLogReq) (out queryLogOut, e
 		out.FileJSON1 = b
 	}
 
-	return out, nil
+	return out, normalizeQueryLog(start, &out)
+}
+
+// normalizeQueryLog replaces the timestamps the query log took from the wall
+// clock in search results and in both files.
+func normalizeQueryLog(start time.Time, out *queryLogOut) (err error) {
+	blobs := []*[]byte{&out.FileJSON, &out.FileJSON1}
+	steps := make([][]byte, len(out.Steps))
+	for i, st := range out.Steps {
+		if st.OK == nil {
+			continue
+		}
+		if steps[i], err = json.Marshal(*st.OK); err != nil {
+			return err
+		}
+		blobs = append(blobs, &steps[i])
+	}
+
+	normalizeTimes(start, blobs...)
+
+	for i, b := range steps {
+		if b != nil {
+			*out.Steps[i].OK = json.RawMessage(b)
+		}
+	}
+
+	return nil
 }
 
 func execQueryLogStep(
