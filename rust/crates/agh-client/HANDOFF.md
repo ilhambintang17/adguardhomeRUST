@@ -25,25 +25,24 @@ evidence for them.
 
 ## Evidence
 
-- `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test
-  --manifest-path rust/Cargo.toml -p agh-client` — PASS, 13 unit + 6 identity
-  + 4 storage tests; doc tests 0. This compiled and exercised the current
-  WHOIS, runtime, and address-processor modules.
-- `cargo fmt --manifest-path rust/Cargo.toml -p agh-client -- --check` — PASS
-  on the current source.
+- `cargo fmt --manifest-path rust/Cargo.toml --all -- --check` — PASS.
+- `cargo test --manifest-path rust/Cargo.toml -p agh-client` — PASS: 13 unit,
+  6 identity, 3 IP set, 7 storage; 0 doc tests. This includes the expanded
+  `TestPersistent_EqualIDs` cases, all four clash kinds, link-local subnet
+  lookup, name-order iteration, and the IP set manager core.
 - `cargo clippy --manifest-path rust/Cargo.toml -p agh-client --all-targets
-  -- -D warnings` — PASS on the current source.
-- After those PASS results, the identity test was expanded to all 15 upstream
-  `TestPersistent_EqualIDs` cases and storage tests were added for all four
-  clash kinds, link-local subnet lookup, and name-order iteration. These
-  additions have not been formatted or run yet; the counts above do not cover
-  them.
-- The IP set module and its three tests were added after those PASS results.
-  They have not been compiled or run. `close()` now takes the same mutex as
-  `add()` to match Go's shutdown serialization; this change is also unverified.
-- `go test ./...` in `rust/oracle/client` passed before the latest Rust-only
-  module additions. No current full differential result, 600-second fuzz,
-  workspace gate, aarch64 check, or independent review is available.
+  -- -D warnings` — PASS.
+- `cargo check --manifest-path rust/Cargo.toml --target
+  aarch64-unknown-linux-gnu -p agh-client` — PASS.
+- With worktree-local `GOCACHE` and `TMPDIR`, `go test -count=1
+  ./rust/oracle/client` — PASS, 2.189s.
+- `cargo test --workspace` — BLOCKED in this runner: 7 `agh-dnscrypt` tests
+  cannot bind/connect loopback sockets (`Operation not permitted`). Retrying
+  through `rootlesskit unshare -nm` also fails before tests because `newuidmap`
+  cannot write `uid_map` (`Operation not permitted`). No tests were skipped or
+  changed.
+- No full differential result, 600-second fuzz, successful workspace gate, or
+  independent review is available yet.
 
 ## Remaining scope 8 work
 
