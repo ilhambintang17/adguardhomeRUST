@@ -9,8 +9,10 @@ mod common;
 use std::sync::Arc;
 
 use agh_dnsmsg::TYPE_A;
+use agh_filtering::http::{HttpClient, HttpFuture, HttpResponse};
 use agh_filtering::{Config, DnsFilter, FilterYaml, LegacyRewrite, ListError, Reason, Settings};
 use common::{StubClient, TempDir};
+use tokio::sync::Notify;
 
 const URL: &str = "http://lists.example/a.txt";
 const OTHER: &str = "http://lists.example/b.txt";
@@ -217,6 +219,61 @@ async fn set_url() {
         .await
         .unwrap_err();
     assert_eq!(message(err), "url already exists");
+}
+
+/// A client that never finishes the request for the replacement URL.
+struct PendingClient {
+    started: Notify,
+}
+
+impl HttpClient for PendingClient {
+    fn get<'a>(&'a self, url: &'a str) -> HttpFuture<'a, HttpResponse> {
+        if url.ends_with("/pending") {
+            return Box::pin(async move {
+                self.started.notify_one();
+                std::future::pending().await
+            });
+        }
+
+        Box::pin(async {
+            Ok(HttpResponse {
+                status: 200,
+                body: Box::new(Some(b"||old.example^".to_vec())),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn cancelled_set_url_keeps_previous_list() {
+    let dir = TempDir::new();
+    let client = Arc::new(PendingClient {
+        started: Notify::new(),
+    });
+    let mut conf = Config::new(dir.path(), client.clone());
+    conf.filters = vec![FilterYaml::new(URL, "old", 5, true)];
+    std::fs::create_dir_all(dir.path().join("filters")).unwrap();
+    std::fs::write(dir.path().join("filters/5.txt"), "||old.example^").unwrap();
+    let filter = Arc::new(DnsFilter::new(conf).unwrap());
+    filter.enable_filters(false);
+
+    let update = {
+        let filter = Arc::clone(&filter);
+        tokio::spawn(async move {
+            filter
+                .set_url(URL, "http://lists.example/pending", "new", true, false)
+                .await
+        })
+    };
+    client.started.notified().await;
+    update.abort();
+    assert!(update.await.unwrap_err().is_cancelled());
+
+    let list = filter.status().filters.remove(0);
+    assert_eq!(
+        (list.url.as_str(), list.name.as_str(), list.rules_count),
+        (URL, "old", 1)
+    );
 }
 
 #[tokio::test]

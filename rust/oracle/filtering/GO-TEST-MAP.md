@@ -34,3 +34,10 @@ Go source: `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`,
 `AGH_FUZZ_SECS` and `AGH_FUZZ_SEED` set the length and seed of the three
 randomized tests. `cases.jsonl`, `golden.jsonl`, `cases_test.go` and
 `refresh_test.go` here are the earlier fixed cases.
+
+The Rust `cancelled_set_url_keeps_previous_list` regression has no direct Go
+future-cancellation twin: Go's set-URL handler performs the update synchronously
+and restores the prior visible fields when the update returns an error. The
+existing Go filter-update/set-URL cases remain the parity oracle for ordinary
+success and failure; the Rust-only case checks that dropping its async future
+also leaves the prior list visible.

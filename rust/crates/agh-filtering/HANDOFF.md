@@ -1,7 +1,29 @@
 # agh-filtering handoff
 
-Status: scope 7 ported, awaiting review by another agent. Go source:
+Status: scope 7 ported; review findings remain open. Go source:
 `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`, `safesearch`.
+
+## Review findings to close
+
+- Large-list RSS is not acceptable yet. Rust reads each saved list into a
+  `Vec<u8>` in `DnsFilter::init_filtering`, then `agh-urlfilter::DnsEngine`
+  retains the bytes along with its parsed rule/index structures. Go's
+  `filterlist.File` holds an open file, streams its scanner, and parses rules on
+  demand into a cache. Matching that memory model needs a lazy file-backed
+  `agh-urlfilter` design, outside this crate's current edit scope. The reported
+  million-rule memory figures are historical and need a fresh comparable
+  measurement.
+- `refresh_lists` calls synchronous engine construction from the async refresh
+  path. Move the file reads and engine build off the Tokio worker after adding
+  a regression test for executor responsiveness.
+- Engine publication needs ordering: synchronous builds and `run_pending` can
+  both store snapshots, so an older build must not replace a newer request.
+- `set_url` changes the visible list before awaiting its download and does not
+  serialize that file replacement with refresh. Dropping the future can leave
+  the new URL and unloaded count behind. Stage changes until success and test
+  cancellation and overlap with refresh.
+- The future `agh-dnsforward` adapter is not present in this worktree. Confirm
+  its input type and protection-resume API when that crate is integrated.
 
 ## Public API
 
@@ -97,7 +119,7 @@ text; `BadRequest` is 400, `Unprocessable` 422, `Internal` 500. The HTTP layer
 - `run_updates` builds queued engines on a blocking thread; `refresh` builds
   them inline, so run it outside latency-critical tasks.
 
-## Evidence
+## Historical evidence (not revalidated after the latest merge)
 
 Final run on 2026-12-27. All cargo commands through `rust/tools/slot.sh`.
 See `rust/oracle/filtering/GO-TEST-MAP.md` for the test mapping.
