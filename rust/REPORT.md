@@ -112,3 +112,11 @@ exec unshare -Urnm "$@"
 - Latest Go-only prep commits: DHCP `prep-dhcp` `7c90edba` closes the exact Rapid Commit and INIT-REBOOT response-option assertion findings; final independent re-review after that commit is not recorded. Runtime `prep-runtime` `3e1f09c3` corrects map status for deterministic `TestServer_timeout` and skipped `TestServerRace`; its HANDOFF records Go package test/vet/gofmt PASS. Runtime exact nine-stage trace, HTTPS/SVCB hint behavior and parser fuzz remain open. No Rust parity is claimed for either branch.
 
 Urutan pekerjaan berikutnya dan pembagian tiga subagen ada di [PROMPT-LANJUT.md](PROMPT-LANJUT.md).
+
+## 2026-12-27: merge `harness`
+
+- `harness` `f8e8d5eb` digabung ke `rust-rewrite`; review oleh koordinator (bukan penulisnya).
+- `bin/dnsdiff -a bin/agh-go -b bin/agh-go -ageddata bin/ageddata -s aged-data,fastest-addr -n 1600 -seq 320 -bad 160 -par 1 -port 24400 -slack 0` → 0 beda, 0 transient, 0 loss (Go lawan Go).
+- `cargo test --workspace` dengan adapter `unshare -Urnm`: 236 lulus, 0 gagal, 1 ignored, 38 suite, tanpa skip.
+- Tiga tanda `features.done` dari branch itu dicabut: buktinya tes crate, belum ada binary aplikasi Rust yang menjalankan fitur tersebut. `features.py` 0/447.
+- Review `prep-config` dan `prep-runtime`: ISSUES (celah oracle yang meloloskan port salah). Belum digabung; perbaikan config berjalan.
