@@ -371,7 +371,10 @@ fn decode_base64url(text: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::decode_base64url;
+    use bytes::Bytes;
+    use http::Method;
+
+    use super::{decode_base64url, decode_doh_packet};
 
     #[test]
     fn base64url_without_padding() {
@@ -383,5 +386,22 @@ mod tests {
         for bad in ["Z", "Zg==", "Zm9vY", "a+b/", "%2D"] {
             assert_eq!(decode_base64url(bad.as_bytes()), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn doh_get_decoder_accepts_go_raw_url_query_at_h3_handler_boundary() {
+        // The H3 client sends GET on the wire after its GET_0RTT request has
+        // been rewritten by quic-go. This tests the shared request decoder,
+        // not QUIC early-data or listener behavior.
+        let uri =
+            http::Uri::from_static("/dns-query?dns=RlcBAAABAAAAAAAAA2dldAdleGFtcGxlBHRlc3QAAAEAAQ");
+        let wire = [
+            0x46, 0x57, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 3, b'g', b'e', b't', 7, b'e',
+            b'x', b'a', b'm', b'p', b'l', b'e', 4, b't', b'e', b's', b't', 0, 0, 1, 0, 1,
+        ];
+        assert_eq!(
+            decode_doh_packet(&Method::GET, &uri, None, Bytes::new()),
+            Ok(Bytes::copy_from_slice(&wire))
+        );
     }
 }

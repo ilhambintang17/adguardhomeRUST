@@ -107,6 +107,20 @@ Open work for this scope:
   there is no direct Rust H1/H2 TLS-session `DidResume` assertion. DoQ tests
   cover client reconnect, server restart, reuse, and accepted 0-RTT, but not
   Go's server-side active-connection close followed by ten concurrent queries.
+- DoH3 GET boundary work: Go `proxy/serverhttps_test.go` builds the RFC 8484
+  query with `base64.RawURLEncoding` and selects `http3.MethodGet0RTT` for its
+  H3 client; quic-go `http3/client.go` rewrites `GET_0RTT` to wire method
+  `GET`; `proxy/serverhttps.go` accepts GET and decodes the `dns` parameter.
+  Rust `https3::answer` routes GET through the shared `decode_doh_packet`, and
+  `server.rs` sets TLS `max_early_data_size = u32::MAX`. Added a Go
+  `Proxy.ServeHTTP` handler-boundary oracle and a Rust unit test for the same
+  raw URL-safe DNS packet. Go baseline passed:
+  `rtk env GOCACHE=/tmp/agh-doh3-get-oracle-20261227/gocache TMPDIR=/tmp/agh-doh3-get-oracle-20261227 go test ./rust/oracle/dnsproxy -count=1 -run '^TestDoH3ServerVisibleGETHandlerBoundary$' -v`
+  (1/1, 0.006 s). This does not exercise QUIC. The Rust focused unit command
+  is pending because the coordinator's bbolt fuzz owns the Cargo slot:
+  `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test -p agh-dnsproxy --lib https::tests::doh_get_decoder_accepts_go_raw_url_query_at_h3_handler_boundary -- --exact`.
+  Actual H3 GET listener dispatch, accepted 0-RTT, and a full Go-equivalent
+  transport exchange remain unverified; keep the map row Partial.
 - Go resolver cache/staleness/expiry and hosts-file tests have no counterpart
   in this crate. `internal/bootstrap.TestResolveDialContext` also lacks a Rust
   resolver-backed dial handler, preferred-family sorting, invalid-address
