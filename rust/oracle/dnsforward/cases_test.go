@@ -109,12 +109,31 @@ func TestDNSForwardRuntimeCases(t *testing.T) {
 		"REFUSED", "REFUSED", "drop", "REFUSED", "drop", "drop",
 	}, {
 		"NOERROR 192.0.2.1", "NOERROR 0.0.0.0", "NOERROR", "NXDOMAIN", "SERVFAIL",
+	}, {
+		"NOERROR 0.0.0.0", "NOERROR 192.0.2.11", "NOERROR 0.0.0.0", "NOERROR 192.0.2.44",
+		"NOERROR 192.0.2.77", "NOERROR 0.0.0.0",
+	}, {
+		"NOERROR 0.0.0.0", "NOERROR ::",
+	}, {
+		"NXDOMAIN",
+	}, {
+		"REFUSED",
+	}, {
+		"NOERROR 0.0.0.0", "NOERROR ::",
+	}, {
+		"NOERROR 198.51.100.123", "NOERROR 2001:db8::123",
 	}}
 	wantLogged := [][]string{
 		{"ok.test", "blocked.test", "alias.bad.test", "laptop.lan", "50.0.0.10.in-addr.arpa", "v4only.test"},
 		{"ok.test"},
 		{"child.test", "child.test", "child.test", "child.test"},
 		{"ok.test", "blocked.test"},
+		{"by-client.test", "by-client.test", "by-tag.test", "hosts-rule.test", "rewrite-rule.test", "user-blocked.test"},
+		{"ip-v4.test", "ip-v6.test"},
+		{"mode.test"},
+		{"mode.test"},
+		{"mode.test", "mode.test"},
+		{"mode.test", "mode.test"},
 	}
 	if len(rows) != len(wantOutcomes) {
 		t.Fatalf("got %d DNS-forward cases, want %d", len(rows), len(wantOutcomes))
@@ -130,6 +149,21 @@ func TestDNSForwardRuntimeCases(t *testing.T) {
 		}
 		if !slices.Equal(got, wantOutcomes[i]) {
 			t.Fatalf("case %d outcomes = %q, want %q", i, got, wantOutcomes[i])
+		}
+		if i == 4 {
+			wantReasons := []string{"FilteredBlackList", "NotFilteredNotFound", "FilteredBlackList", "RewriteEtcHosts", "RewriteRule", "FilteredBlackList"}
+			for j, want := range wantReasons {
+				if got := row.Steps[j].Reason; got != want {
+					t.Errorf("client/hosts/rewrite step %d reason = %q, want %q", j, got, want)
+				}
+			}
+		}
+		if i == 5 {
+			for j, step := range row.Steps {
+				if step.Reason != "FilteredBlackList" {
+					t.Errorf("answer IP step %d reason = %q, want FilteredBlackList", j, step.Reason)
+				}
+			}
 		}
 		if names := logged(t, row.QueryLog); !slices.Equal(names, wantLogged[i]) {
 			t.Fatalf("case %d query log = %q, want %q", i, names, wantLogged[i])

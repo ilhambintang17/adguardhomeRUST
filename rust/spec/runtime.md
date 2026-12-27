@@ -78,7 +78,7 @@ Folder per-scope `rust/oracle/{filtering,client,querylog,stats,dnsforward}` beri
 | 8 `agh-client` | add/update/find/remove termasuk ID lama hilang, konflik IP/CIDR, subnet-only dengan prefix terpanjang, settings per-client, MAC DHCP dipakai dan MAC ARP tidak, WHOIS parse dan redirect dengan alamat yang di-dial; `DefaultAddrProc` dan refresh ARP. |
 | 9 `agh-querylog` | pagination, client-ID search dan display name, domain/client ignore, disabled logging, filtering-reason search, backward result decode, file-disabled memory; scan file default dibuat dengan 50.101 record untuk membuktikan batas 50.000. |
 | 9 `agh-stats` | domain/client ignore, month/day rollup, recent-hour rollup, upstream counts/latency, reset, 12.000 query count, dan close/reopen database. |
-| 10 `agh-dnsforward` | UDP A, blocklist, CNAME target, DHCP A/PTR, DNS64, DDR, `RefuseAny`, drop/REFUSED per protokol, ClientID DoH/DoT, client CIDR, `blocked_hosts`, early finish, error upstream, trace stage persis, query log dan statistik. |
+| 10 `agh-dnsforward` | UDP A, blocklist, CNAME target and blocked upstream A/AAAA IPs, DHCP A/PTR, DNS64, DDR, `RefuseAny` → NOTIMP, drop/REFUSED per protokol, ClientID DoH/DoT, `$client` and `$ctag` rules, `user_rules`, `/etc/hosts`, `$dnsrewrite` A, custom/null/NXDOMAIN/REFUSED block modes, client CIDR, `blocked_hosts`, canary and healthcheck early finishes, error upstream, trace stage persis, query log dan statistik. |
 
 Status pembuktian:
 
