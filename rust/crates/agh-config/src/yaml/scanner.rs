@@ -205,7 +205,7 @@ impl Scanner {
     /// even when the caller asked for only a few characters. If that refill
     /// fails, Go keeps the valid prefix already decoded from that chunk.
     fn ensure_buffer(&mut self, characters: usize) -> Result<()> {
-        while self.buffered_characters() < characters {
+        while self.buffered_characters(characters) < characters {
             let chunk = self.go_loaded_chunks;
             if let Some(failure) = self.input.error.as_ref().filter(|f| f.chunk == chunk) {
                 if chunk > 0 && self.go_initial_bom && self.pos > 0 {
@@ -242,7 +242,9 @@ impl Scanner {
         Ok(())
     }
 
-    fn buffered_characters(&self) -> usize {
+    /// The characters ahead in Go's buffer, counted up to `limit`: the buffer
+    /// holds the whole input if it ends within a character.
+    fn buffered_characters(&self, limit: usize) -> usize {
         let end = self.go_buffer_end.min(self.input.text.len());
         self.input
             .text
@@ -250,6 +252,7 @@ impl Scanner {
             .unwrap_or_default()
             .iter()
             .filter(|&&b| b & 0xC0 != 0x80)
+            .take(limit)
             .count()
     }
 
@@ -448,7 +451,7 @@ impl Scanner {
                     .input
                     .text
                     .get(self.pos..)
-                    .is_none_or(|r| r.iter().filter(|&&b| b & 0xC0 != 0x80).count() < 4))
+                    .is_none_or(|r| r.iter().filter(|&&b| b & 0xC0 != 0x80).take(4).count() < 4))
                 || (!f.at_end && self.pos.saturating_add(4) > f.at))
         {
             return Err(line_error(0, &f.message));
@@ -511,7 +514,7 @@ impl Scanner {
         let start = self.pos;
         let mut comment = None;
         for peek in 0..512 {
-            if self.buffered_characters() <= peek && self.ensure_buffer(peek + 1).is_err() {
+            if self.buffered_characters(peek + 1) <= peek && self.ensure_buffer(peek + 1).is_err() {
                 self.ignored_reader_chunk = Some(self.go_loaded_chunks);
                 break;
             }
@@ -605,7 +608,7 @@ impl Scanner {
             self.check_reader()?;
             self.ensure_buffer(1)?;
             if self.mark.column == 1
-                && (self.buffered_characters() > 0 || self.go_bom_buffer_end.is_some())
+                && (self.buffered_characters(1) > 0 || self.go_bom_buffer_end.is_some())
             {
                 if self.go_buffer_starts_with_bom() {
                     // Go's isBOM examines buffer[0], not buffer[pos].  Once an
@@ -681,17 +684,7 @@ impl Scanner {
 
     /// Whether Go's four-character lookahead has to refill at this BOM.
     fn go_refill_starts_at_bom(&self) -> bool {
-        let end = self.go_buffer_end.min(self.input.text.len());
-        let characters = self
-            .input
-            .text
-            .get(self.pos..end)
-            .unwrap_or_default()
-            .iter()
-            .filter(|&&b| b & 0xC0 != 0x80)
-            .count();
-
-        (1..4).contains(&characters)
+        (1..4).contains(&self.buffered_characters(4))
     }
 
     fn note_bom_refill(&mut self, skip_at_end: bool) {
@@ -749,7 +742,7 @@ impl Scanner {
         let mut at = self.pos;
         let mut in_comment = false;
         for peek in 0..512 {
-            if self.buffered_characters() <= peek && self.ensure_buffer(peek + 1).is_err() {
+            if self.buffered_characters(peek + 1) <= peek && self.ensure_buffer(peek + 1).is_err() {
                 self.ignored_reader_chunk = Some(self.go_loaded_chunks);
                 return;
             }

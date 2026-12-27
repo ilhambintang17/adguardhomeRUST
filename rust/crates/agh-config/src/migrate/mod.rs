@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use agh_base::Error;
 
 use crate::LAST_SCHEMA_VERSION;
-use crate::yaml::{Out, RootMap, Value, encode, unmarshal};
+use crate::yaml::{Out, RootMap, Value, encode, unmarshal, with_stack};
 use object::{Kind, Obj, Step, field};
 
 /// Settings of [`Migrator`].
@@ -80,6 +80,11 @@ impl Migrator {
     /// Migrations 1 and 2 delete files of old versions from the working
     /// directory.
     pub fn migrate(&self, body: &[u8], target: u32) -> Result<Migrated, Error> {
+        with_stack(body, || self.upgrade(body, target))
+            .map_err(|e| Error::msg(format!("parsing config file for upgrade: {e}")))?
+    }
+
+    fn upgrade(&self, body: &[u8], target: u32) -> Result<Migrated, Error> {
         let mut root = RootMap(Some(BTreeMap::new()));
         unmarshal(body, &mut root)
             .map_err(|e| Error::msg(format!("parsing config file for upgrade: {e}")))?;

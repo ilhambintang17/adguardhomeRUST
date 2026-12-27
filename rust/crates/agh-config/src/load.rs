@@ -12,7 +12,7 @@ use crate::codec::Uid;
 use crate::migrate::Migrator;
 use crate::model::{Config, Filter, LogConfig};
 use crate::validate::{self, Invalid};
-use crate::yaml::{Value, unmarshal};
+use crate::yaml::{Value, unmarshal, with_stack};
 use crate::{LAST_SCHEMA_VERSION, path};
 
 /// The permissions of the configuration file.
@@ -164,6 +164,10 @@ fn migrator(opts: &LoadOptions) -> Migrator {
 /// but the migrations from very old versions delete files of the working
 /// directory.
 pub fn parse(body: &[u8], opts: &LoadOptions) -> Result<Loaded, LoadError> {
+    with_stack(body, || parse_body(body, opts)).map_err(Error::msg)?
+}
+
+fn parse_body(body: &[u8], opts: &LoadOptions) -> Result<Loaded, LoadError> {
     let log = log_settings(body);
     let migrated = migrator(opts).migrate(body, LAST_SCHEMA_VERSION)?;
     let (config, warnings) = finish(&migrated.body, log)?;
@@ -192,8 +196,13 @@ fn read(path: &Path) -> Result<Vec<u8>, Error> {
 /// returns the settings.
 pub fn load(conf_path: &Path, opts: &LoadOptions) -> Result<Loaded, LoadError> {
     let body = read(&file_path(&opts.work_dir, conf_path))?;
-    let log = log_settings(&body);
-    let migrated = migrator(opts).migrate(&body, LAST_SCHEMA_VERSION)?;
+
+    with_stack(&body, || load_body(conf_path, &body, opts)).map_err(Error::msg)?
+}
+
+fn load_body(conf_path: &Path, body: &[u8], opts: &LoadOptions) -> Result<Loaded, LoadError> {
+    let log = log_settings(body);
+    let migrated = migrator(opts).migrate(body, LAST_SCHEMA_VERSION)?;
     if migrated.upgraded {
         let path = file_path(&opts.work_dir, conf_path);
         agh_os::renameio::write_file(&path, &migrated.body, PERM)

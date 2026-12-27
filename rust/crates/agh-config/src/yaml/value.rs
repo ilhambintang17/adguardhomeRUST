@@ -103,6 +103,15 @@ fn go_syntax(v: &Value) -> String {
     }
 }
 
+/// What equal keys of a Go map share, or `None` for a key that equals nothing.
+pub(super) fn key_id(key: &Value) -> Option<String> {
+    match key {
+        Value::Float(f) if f.is_nan() => None,
+        Value::Float(f) if *f == 0.0 => Some("Float(0.0)".to_owned()),
+        key => Some(format!("{key:?}")),
+    }
+}
+
 /// A key of a mapping, which must be hashable.
 fn hashable(v: &Value) -> bool {
     !matches!(v, Value::Seq(_) | Value::Map(_) | Value::AnyMap(_))
@@ -182,14 +191,19 @@ impl Target for Value {
                 if !c.construct(v, &mut value)? && c.short_tag(v) != "!!null" {
                     continue;
                 }
-                match index.get(&format!("{key:?}")) {
+                let Some(id) = key_id(&key) else {
+                    map.push((key, value));
+                    continue;
+                };
+                match index.get(&id) {
+                    // Go replaces the key too, which shows for -0.0 and 0.0.
                     Some(&i) => {
                         if let Some(slot) = map.get_mut(i) {
-                            slot.1 = value;
+                            *slot = (key, value);
                         }
                     }
                     None => {
-                        index.insert(format!("{key:?}"), map.len());
+                        index.insert(id, map.len());
                         map.push((key, value));
                     }
                 }

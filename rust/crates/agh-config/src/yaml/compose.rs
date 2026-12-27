@@ -37,6 +37,10 @@ pub(crate) struct Doc {
     pub nodes: Vec<Node>,
     /// The root node, unless the stream has no document.
     pub root: Option<usize>,
+    /// Collections nested in each other in the root, with aliases expanded.
+    pub height: usize,
+    /// Aliases of a collection that contains them.
+    pub cycles: usize,
 }
 
 impl Doc {
@@ -58,6 +62,10 @@ pub(crate) fn compose(input: &[u8]) -> Result<Doc, String> {
     let mut doc = Doc::default();
     let mut anchors: HashMap<String, usize> = HashMap::new();
     let mut stack: Vec<usize> = Vec::new();
+    // The height of each node, zero while it is open.
+    let mut heights: Vec<usize> = Vec::new();
+    // The height of the highest child of each open node.
+    let mut highest: Vec<usize> = Vec::new();
     let explicit = |tag: Option<String>| tag.map(short_tag).unwrap_or_default();
 
     loop {
@@ -74,10 +82,21 @@ pub(crate) fn compose(input: &[u8]) -> Result<Doc, String> {
         let mut anchor_name = None;
         let mut open = false;
 
+        let mut height = 1;
         match event {
             Event::StreamEnd | Event::DocumentEnd => return Ok(doc),
             Event::End => {
-                stack.pop();
+                let closed = stack.pop().zip(highest.pop());
+                if let Some((id, child)) = closed {
+                    let height = child.saturating_add(1);
+                    if let Some(h) = heights.get_mut(id) {
+                        *h = height;
+                    }
+                    match highest.last_mut() {
+                        Some(h) => *h = (*h).max(height),
+                        None => doc.height = height,
+                    }
+                }
 
                 continue;
             }
@@ -91,6 +110,10 @@ pub(crate) fn compose(input: &[u8]) -> Result<Doc, String> {
                 node.kind = NodeKind::Alias;
                 node.value = anchor;
                 node.alias = target;
+                match heights.get(target) {
+                    Some(&h) if h > 0 => height = h.saturating_add(1),
+                    _ => doc.cycles += 1,
+                }
             }
             Event::Scalar {
                 anchor,
@@ -128,11 +151,19 @@ pub(crate) fn compose(input: &[u8]) -> Result<Doc, String> {
         } else {
             doc.root = Some(id);
         }
+        heights.push(if open { 0 } else { height });
+        if !open {
+            match highest.last_mut() {
+                Some(h) => *h = (*h).max(height),
+                None => doc.height = height,
+            }
+        }
         if let Some(name) = anchor_name {
             anchors.insert(name, id);
         }
         if open {
             stack.push(id);
+            highest.push(0);
             // Indentless sequences don't count as levels of the scanner.
             if stack.len() > 2 * MAX_DEPTH {
                 return Err(line_error(

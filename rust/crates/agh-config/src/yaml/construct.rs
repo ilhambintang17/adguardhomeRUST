@@ -450,7 +450,9 @@ impl<'a> Constructor<'a> {
                 let Some(key) = self.merge_key(k, string_keys)? else {
                     continue;
                 };
-                owners.entry(key.clone()).or_insert(group);
+                if let Some(key) = &key {
+                    owners.entry(key.clone()).or_insert(group);
+                }
                 keyed.push((group, key, k, v));
             }
         }
@@ -458,24 +460,30 @@ impl<'a> Constructor<'a> {
         Ok(Some(
             keyed
                 .into_iter()
-                .filter(|(group, key, ..)| owners.get(key) == Some(group))
+                .filter(|(group, key, ..)| {
+                    key.as_ref()
+                        .is_none_or(|key| owners.get(key) == Some(group))
+                })
                 .map(|(_, _, k, v)| (k, v))
                 .collect(),
         ))
     }
 
-    fn merge_key(&mut self, id: usize, string_keys: bool) -> Result<Option<String>, Fatal> {
+    /// The decoded key `id`, or `None` if it can't be decoded.  The inner
+    /// `None` is a key that no other key equals.
+    #[expect(clippy::option_option, reason = "the two cases differ")]
+    fn merge_key(&mut self, id: usize, string_keys: bool) -> Result<Option<Option<String>>, Fatal> {
         if string_keys {
             let mut key = String::new();
 
-            return Ok(self.construct(id, &mut key)?.then_some(key));
+            return Ok(self.construct(id, &mut key)?.then_some(Some(key)));
         }
         let mut key = super::Value::Null;
         if !self.construct(id, &mut key)? {
             return Ok(None);
         }
 
-        Ok(Some(format!("{key:?}")))
+        Ok(Some(super::value::key_id(&key)))
     }
 
     /// The items of a sequence.

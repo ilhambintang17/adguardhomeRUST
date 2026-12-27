@@ -25,8 +25,10 @@ pub const LAST_SCHEMA_VERSION: u32 = 35;
 /// migrations do.  It is here to compare the YAML layer with Go.
 #[doc(hidden)]
 pub fn yaml_round_trip(body: &[u8]) -> Result<Vec<u8>, String> {
-    let mut value = yaml::Value::Null;
-    yaml::unmarshal(body, &mut value)?;
+    yaml::with_stack(body, || {
+        let mut value = yaml::Value::Null;
+        yaml::unmarshal(body, &mut value)?;
 
-    Ok(yaml::encode(&yaml::Out::from(&value)))
+        Ok(yaml::encode(&yaml::Out::from(&value)))
+    })?
 }

@@ -97,13 +97,45 @@ disiapkan untuk commit berikutnya.
   diubah. Gate workspace penuh perlu dijalankan di runner yang mengizinkan
   namespace jaringan.
 
-### Usulan ADR-016 untuk koordinator
+### Perbaikan review (2026-12-27)
 
-Izinkan `agh-config` mempertahankan parser YAML mandiri di `src/yaml/` sebagai
-port `go.yaml.in/yaml/v4` v4.0.0. Pengujian yang ada menunjukkan `saphyr` dan
-`libyaml-safer` berbeda dari Go pada input yang diterima, urutan error, dan
-nomor baris. Usulan ini bukan bukti kesetaraan; parser masih harus meluluskan
-fixture dan fuzz tanpa suppression sebelum scope dapat dinyatakan selesai.
+Diperbaiki: stack overflow pada dokumen dalam (`yaml::with_stack`), waktu
+kuadratik pada rune terpotong di akhir berkas, dan key NaN serta `-0.0` pada map
+ber-key bukan string. Status di atas tentang fuzz 600 detik tidak berlaku lagi:
+
+- Run 600 detik seed `2026122601` sesudah perbaikan GAGAL: 8 masukan beda,
+  disimpan di `tests/cases/open/` (belum dijalankan tes mana pun; pindahkan ke
+  `fixed/` setelah diperbaiki). Ke-8 berkas memberi 31 beda yang sama persis
+  pada kode sebelum perbaikan (`014f965c`), jadi bukan regresi.
+- Semuanya berisi BOM di tengah berkas atau UTF-8 rusak. Penyebab yang diduga:
+  model isi buffer Go di `scanner.rs` hanya heuristik; Go bergantung pada setiap
+  `updateBuffer`. Perbaikan tuntas: port `updateBuffer` apa adanya beserta semua
+  titik panggilnya di scanner.
+
+### Usulan teks ADR untuk koordinator (mengganti ADR-016)
+
+## ADR-016: Parser/emitter YAML adalah port `go.yaml.in/yaml/v4`
+Konteks: `AdGuardHome.yaml` dan 35 migrasi memakai `go.yaml.in/yaml/v4` v4.0.0;
+masukan yang diterima, teks error, dan nomor baris terlihat pengguna. `saphyr`
+dan `libyaml-safer` berbeda dari Go pada ketiganya.
+Keputusan: tidak memakai crate YAML. `agh-config/src/yaml/` adalah port tulisan
+tangan (reader, scanner, parser, composer, resolver, constructor, emitter),
+diuji diferensial dengan `rust/oracle/config`. Rekursi atas dokumen yang dalam
+berjalan di thread dengan stack sebanding kedalamannya (`yaml::with_stack`),
+pengganti stack goroutine yang tumbuh.
+Akibat: perbaikan upstream harus di-port manual saat versi yaml di `go.mod`
+naik; fixture dan fuzz tanpa suppression wajib tetap 0 beda.
+
+### Catatan untuk `KNOWN_BUGS.md` (diisi koordinator)
+
+- Pesan key ganda dibatasi sekitar 1000 laporan; Go tidak membatasi (60 baris
+  sama: Go 93301 byte, Rust 54558 byte). Batas dipertahankan.
+- Key waktu pada map ber-key bukan string: Rust menyamakan waktu dengan offset
+  sama; Go membedakan `Z` dari `+00:00` dan offset bukan jam bulat (pointer
+  lokasi). Urutan key waktu dan NaN terhadap angka acak di Go.
+- Ditiru dari Go: key NaN tidak pernah sama, dan nilainya ditulis `null`.
+- Dokumen yang butuh stack di atas 1 GiB ditolak dengan `exceeded max depth`;
+  Go mati pada batas yang sama.
 
 ## Belum
 

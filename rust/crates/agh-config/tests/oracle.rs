@@ -346,6 +346,80 @@ fn fixed_cases() {
     report(&differences);
 }
 
+/// Runs `f` on a thread with the default stack of a spawned one.
+fn on_small_stack(f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(f)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn nested(open: &str, inner: &str, close: &str, depth: usize) -> String {
+    format!("{}{inner}{}", open.repeat(depth), close.repeat(depth))
+}
+
+#[test]
+fn deep_documents() {
+    on_small_stack(|| {
+        // An alias chain nests deeper than the text does.
+        let mut chain = format!("a0: &a0 {}\n", nested("[", "1", "]", 100));
+        for i in 1..40 {
+            let value = nested("[", &format!("*a{}", i - 1), "]", 100);
+            chain.push_str(&format!("a{i}: &a{i} {value}\n"));
+        }
+        let documents = [
+            format!("a: {}\n", nested("[", "", "]", 4000)),
+            format!("a: {}\n", nested("{a: ", "1", "}", 3000)),
+            format!("a: {}\n", nested("[", "", "]", 10_001)),
+            format!("a: {}\n", nested("{a: ", "1", "}", 10_001)),
+            format!("a: {}\n", nested("- ", "1", "", 10_001)),
+            format!("a: &a [{}, *a]\n", nested("[", "", "]", 3000)),
+            format!("? {}\n: 1\n2: 3\n", nested("[", "", "]", 3000)),
+            chain,
+        ];
+        let mut go = Oracle::start();
+        let mut differences = Vec::new();
+        for body in documents {
+            for op in all_ops() {
+                differences.extend(differ(&mut go, &op, body.as_bytes()));
+            }
+        }
+        report(&differences);
+    });
+}
+
+/// The deepest text that is accepted, in both styles of nesting.
+#[test]
+fn deepest_document() {
+    on_small_stack(|| {
+        let flow = nested("{a: ", "1", "}", 10_000);
+        let body = format!("a: {flow}\n");
+        let mut go = Oracle::start();
+        let differences: Vec<String> = differ(&mut go, &Op::Yaml, body.as_bytes())
+            .into_iter()
+            .collect();
+        report(&differences);
+    });
+}
+
+#[test]
+fn truncated_rune_at_the_end_is_linear() {
+    let mut body = b"a: [".to_vec();
+    body.extend(b"x, ".repeat(200_000));
+    body.extend(b"x]\n# \xc3");
+    let mut go = Oracle::start();
+    let start = Instant::now();
+    let differences: Vec<String> = differ(&mut go, &Op::Yaml, &body).into_iter().collect();
+    report(&differences);
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
 /// SplitMix64.
 struct Rng(u64);
 

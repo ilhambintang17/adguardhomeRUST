@@ -314,7 +314,12 @@ impl From<&Value> for Out {
                 Self::Map(
                     pairs
                         .into_iter()
-                        .map(|(k, v)| (Self::from(k), Self::from(v)))
+                        .map(|(k, v)| match k {
+                            // Go looks each sorted key up again, and finds
+                            // nothing for a NaN.
+                            Value::Float(f) if f.is_nan() => (Self::from(k), Self::null()),
+                            _ => (Self::from(k), Self::from(v)),
+                        })
                         .collect(),
                 )
             }
