@@ -2,24 +2,21 @@
 
 ## Current takeover state — 2026-12-27
 
-Branch `s3-dnsproxy`, worktree `.worktrees/s3-dnsproxy`. The preceding scoped
-test commit is `8a482ec` (`wip: stage lazy bootstrap API test`), following
-`c3ab0f9` (`wip: add bootstrap timeout parity test`), `eaf1f80` (`wip:
-stabilize DoT deadline and race cases`), `24caaa5` (`wip: align DoT pool test
-coverage`), `7d15969` (`wip: cover concurrent DoT exchanges`), and `a29af82`
-(`wip: add DoT and truncated DoQ cases`). Together they cover ten serial DoT
-exchanges, concurrent DoT requests released by a barrier, pooled DoT
-reconnect/deadline behavior, truncated DoQ listener input, and staged Rust
-bootstrap timeout parity tests. The Rust tests remain unrun because the Cargo
-slot is held by the DHCP agent.
-`rustfmt --edition 2024 --check` and `git diff --check` passed on the test
-changes; this does not establish compilation or behavior.
+Branch `s3-dnsproxy`, worktree `.worktrees/s3-dnsproxy`, current DoT bootstrap
+parity commits `2dd339f9`, `bb6eaae1`, and `62b72099`. The preceding transport
+tests also cover ten serial DoT exchanges, concurrent DoT requests released by
+a barrier, pooled DoT reconnect/deadline behavior, and truncated DoQ listener
+input. The current bootstrap adapter is DoT-only, keeps one persistent
+`DotUpstream` pool, resolves before each pool check, and uses the current
+exchange's resolved addresses only for new/retried dials.
 
-The current unverified WIP replaces the generic owned-bootstrap wrapper with a
-DoT-only owned bootstrap dial path, keeps DoT's pool in one persistent upstream,
-and adds injected fake dial/connection coverage for changed answers, resolver
-timeout, and reconnect target selection. It has not been compiled or run; the
-coordinator still owns the Cargo slot.
+Coordinator verification on the current source: four focused DoT unit tests
+and the owned DoT Go-oracle test passed; the full crate has 9/10 unit tests
+passing, with QUIC 0-RTT blocked by socket permission before integration tests
+run. Formatting and clippy pass. AArch64 is blocked by missing
+`aarch64-linux-gnu-gcc`. The `plain_proxy_go` 600-second attempt exits after
+0.60 seconds on denied loopback bind, so no fuzz scripts run. No generic
+DoH/DoQ bootstrap parity or Scope 5 completion is claimed.
 
 Scope 5 source already contains DoT, DoH over H1/H2/H3, DoQ, and DNSCrypt
 upstreams; DNS stamps; ALPN handling; 0-RTT; QUIC connection reuse; DoT/DoH
@@ -44,14 +41,17 @@ Open work for this scope:
   working diff), and Go `proxy/cache.go` has a TODO noting direct `time.Now`
   can make cache tests flaky; a cached-answer TTL can differ across a Unix
   second boundary because Rust and Go scripts run sequentially.
-- Rerun the current oracle suite and then run 600 seconds of differential fuzz
-  after the last source change. Previous fuzz numbers are historical and do
-  not satisfy this rerun.
+- The coordinator reran the focused DoT unit and owned-bootstrap oracle tests;
+  both pass on the current source. The 600-second `plain_proxy_go` attempt is
+  BLOCKED before any fuzz scripts run: the Go listener cannot bind loopback
+  (`Operation not permitted`) after 0.60 seconds. Retry the full differential
+  campaign only when local loopback sockets are available.
 - Complete the rows and gaps in [GO-TEST-MAP.md](GO-TEST-MAP.md). The new DoT
-  pool reconnect/deadline and truncated DoQ tests are explicitly pending. The
-  map still records no direct expired-socket DoT deadline check and no
-  local-only encrypted bootstrap fallback. The owned bootstrap timeout change
-  below is WIP and unverified.
+  pool reconnect/deadline unit tests now pass. The truncated DoQ oracle test
+  was not reached because the full crate test stops at a QUIC 0-RTT socket
+  permission failure. The map still records no real expired-socket DoT
+  deadline check and no local-only encrypted bootstrap fallback. DoH/DoQ
+  bootstrap lifecycle parity remains Partial.
 - The borrowed `&dyn BootstrapResolver` constructor remains eager for
   compatibility. The owned `Arc<dyn BootstrapResolver>` path is explicitly
   `dot_upstream_with_owned_bootstrap`; it accepts hostname DoT only. Every DoT
@@ -87,10 +87,12 @@ Open work for this scope:
   zero fuzz scripts ran. `rootlesskit` is not available in PATH.
 - The Go `bootstrap_timeout` oracle case uses a delayed in-process
   `upstream.Resolver` stub; `TestBootstrapTimeout` passed in 0.106 seconds when
-  rerun by the coordinator. The Rust test expects constructor return before
-  lookup and each delayed lookup to stop within the configured exchange
-  deadline. It is unrun. Loopback UDP binding and `rootlesskit unshare -nm`
-  were both denied by the sandbox, so this test uses no sockets.
+  rerun by the coordinator. Coordinator reran the Rust
+  `owned_dot_bootstrap_defers_to_exchange_and_matches_go` oracle test: 1/1
+  passed. It checks constructor return before lookup and each delayed lookup
+  stopping within the configured exchange deadline. Loopback UDP binding and
+  `rootlesskit unshare -nm` were both denied by the sandbox, so this test uses
+  no sockets.
 - Exact-name Go test audit now includes `upstream`, encrypted `proxy` listener,
   and `internal/bootstrap` `Test`/`Fuzz` declarations. There are no Go `Fuzz*`
   targets in those transport packages; the required 600-second campaign is
