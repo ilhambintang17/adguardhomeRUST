@@ -99,3 +99,34 @@ Go-parity candidate fallback are implemented and tested. All crate gates,
 workspace tests (with the documented host adapter), final 600-second fuzz, and
 W1's independent re-review passed. Benchmarking was not run; it is held for the
 coordinator's solo M1/final benchmark slots.
+
+## Review fixes (2026-12-28)
+
+API change for `agh-dnsproxy`:
+
+- The `Resolver::start` handler now returns `Result<Option<Msg>, Error>`.
+  `Ok(None)` sends nothing and keeps a TCP connection open (Go: the handler
+  writes no message, `Res == nil` in the proxy). `Err` still answers SERVFAIL.
+- `Client::connect` takes `udp_size` as Go's `ClientConfig.UDPSize`: 0 means
+  512, other values are no longer raised to 512. Go's DNSCrypt upstream leaves
+  it unset, so the proxy has to pass 0 or 512 to behave the same. The
+  `resp.Id != req.Id` check lives in Go's upstream, not in this crate.
+
+Fixed, each with a test that failed before:
+
+- Wildcard UDP sockets reply from the queried address (`src/udp.rs`, `nix`
+  packet info, already locked; `Cargo.lock` gained the one dependency line).
+- `shutdown` waits for running handlers. TCP replies are still sent; the UDP
+  socket closes at once, so UDP replies are lost, as in Go. `shutdown` has no
+  deadline of its own; wrap it in a timeout.
+- Client: `dnscrypt query is too large`, random certificate query ID with the
+  `miekg/dns` check (UDP skips other IDs, TCP fails), recursion desired.
+- TCP frames are written in one write.
+- The provider name is no longer lowercased for the handshake, as in Go.
+
+`tests/oracle/hostile.rs` sends the same hostile packets to a Go and a Rust
+server with one certificate, and runs both clients against one hostile resolver.
+
+Not done or not tested: Go binds `0.0.0.0` with network `udp`/`tcp` as a
+dual-stack socket, Rust binds the address as given; link-local IPv6 replies;
+UDP hostile cases are 40 per construction per run, the long run is over TCP.
