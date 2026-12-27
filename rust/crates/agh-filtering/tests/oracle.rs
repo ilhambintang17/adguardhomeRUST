@@ -30,6 +30,7 @@ impl SafeSearch for GoogleSafeSearch {
             (host == "www.google.com" && rr_type == 1).then(|| SafeSearchResult {
                 canon_name: Some("forcesafesearch.google.com".into()),
                 ip_list: Vec::new(),
+                rules: Vec::new(),
             }),
         )
     }

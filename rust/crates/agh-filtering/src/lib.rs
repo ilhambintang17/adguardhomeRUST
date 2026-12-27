@@ -162,6 +162,8 @@ pub struct SafeSearchResult {
     pub canon_name: Option<String>,
     /// The addresses returned for an address-style rewrite.
     pub ip_list: Vec<String>,
+    /// Matching rule records, when the rewrite supplies addresses for this type.
+    pub rules: Vec<ResultRule>,
 }
 
 /// A pluggable Safe Search provider.
@@ -172,6 +174,118 @@ pub trait SafeSearch: Send + Sync {
         host: &str,
         rr_type: u16,
     ) -> std::result::Result<Option<SafeSearchResult>, String>;
+}
+
+/// Safe Search providers selected for the built-in DNS rewrite engine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SafeSearchConfig {
+    /// Whether any Safe Search provider is enabled.
+    pub enabled: bool,
+    /// Whether Bing Safe Search is enabled.
+    pub bing: bool,
+    /// Whether DuckDuckGo Safe Search is enabled.
+    pub duckduckgo: bool,
+    /// Whether Ecosia Safe Search is enabled.
+    pub ecosia: bool,
+    /// Whether Google Safe Search is enabled.
+    pub google: bool,
+    /// Whether Pixabay Safe Search is enabled.
+    pub pixabay: bool,
+    /// Whether Yandex Safe Search is enabled.
+    pub yandex: bool,
+    /// Whether YouTube Safe Search is enabled.
+    pub youtube: bool,
+}
+
+/// Safe Search backed by the Go-compatible built-in provider rule lists.
+pub struct RulesSafeSearch {
+    engine: Option<DnsEngine>,
+}
+
+impl RulesSafeSearch {
+    /// Builds the selected Safe Search rules into a DNS rewrite engine.
+    pub fn new(config: SafeSearchConfig) -> std::result::Result<Self, String> {
+        if !config.enabled {
+            return Ok(Self { engine: None });
+        }
+
+        let mut text = String::new();
+        for (enabled, rules) in [
+            (config.bing, include_str!("safesearch/bing.txt")),
+            (config.duckduckgo, include_str!("safesearch/duckduckgo.txt")),
+            (config.ecosia, include_str!("safesearch/ecosia.txt")),
+            (config.google, include_str!("safesearch/google.txt")),
+            (config.pixabay, include_str!("safesearch/pixabay.txt")),
+            (config.yandex, include_str!("safesearch/yandex.txt")),
+            (config.youtube, include_str!("safesearch/youtube.txt")),
+        ] {
+            if enabled {
+                text.push_str(rules);
+                text.push('\n');
+            }
+        }
+
+        let engine = if text.is_empty() {
+            None
+        } else {
+            Some(DnsEngine::new([RuleList::new(
+                u64::MAX - 4,
+                text.into_bytes().into_boxed_slice(),
+            )])?)
+        };
+        Ok(Self { engine })
+    }
+}
+
+impl SafeSearch for RulesSafeSearch {
+    fn check(
+        &self,
+        host: &str,
+        rr_type: u16,
+    ) -> std::result::Result<Option<SafeSearchResult>, String> {
+        if !matches!(rr_type, 1 | 28 | 65) {
+            return Ok(None);
+        }
+        let Some(engine) = &self.engine else {
+            return Ok(None);
+        };
+
+        let hostname = host.to_ascii_lowercase();
+        let request = DnsRequest {
+            hostname: hostname.as_bytes(),
+            rr_type,
+            ..DnsRequest::default()
+        };
+        let matched = engine.match_request(&request);
+        let Some(result) = process_dns_rewrites(&matched, &hostname) else {
+            return Ok(None);
+        };
+        let ip_list = result
+            .dns_rewrite
+            .as_ref()
+            .and_then(|rewrite| rewrite.response.get(&rr_type))
+            .cloned()
+            .unwrap_or_default();
+        let rules = if matches!(rr_type, 1 | 28) {
+            result
+                .rules
+                .into_iter()
+                .zip(&ip_list)
+                .map(|(mut rule, ip)| {
+                    rule.ip = Some(ip.clone());
+                    rule
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        Ok(Some(SafeSearchResult {
+            canon_name: result.canon_name,
+            ip_list,
+            rules,
+        }))
+    }
 }
 
 /// A filtering engine built from allow and block lists.
@@ -372,6 +486,7 @@ impl FilterEngine {
             return Ok(Result {
                 is_filtered: true,
                 reason: Reason::FilteredSafeSearch,
+                rules: rewrite.rules,
                 canon_name: rewrite.canon_name,
                 ip_list: rewrite.ip_list,
                 ..Result::default()
@@ -673,6 +788,7 @@ mod tests {
             Ok(self.0.as_ref().map(|canon_name| SafeSearchResult {
                 canon_name: Some(canon_name.clone()),
                 ip_list: Vec::new(),
+                rules: Vec::new(),
             }))
         }
     }
@@ -1179,5 +1295,73 @@ mod tests {
             result.canon_name.as_deref(),
             Some("forcesafesearch.google.com")
         );
+    }
+
+    #[test]
+    fn built_in_safe_search_rules_match_go_providers() {
+        let safe_search = RulesSafeSearch::new(SafeSearchConfig {
+            enabled: true,
+            bing: true,
+            duckduckgo: true,
+            ecosia: true,
+            google: true,
+            pixabay: true,
+            yandex: true,
+            youtube: true,
+        })
+        .unwrap();
+
+        let google = safe_search.check("www.google.co.in", 1).unwrap().unwrap();
+        assert_eq!(
+            google.canon_name.as_deref(),
+            Some("forcesafesearch.google.com")
+        );
+        assert!(google.rules.is_empty());
+
+        let yandex = safe_search.check("YANDEX.ru", 1).unwrap().unwrap();
+        assert_eq!(yandex.ip_list, ["213.180.193.56"]);
+        assert_eq!(yandex.rules.len(), 1);
+        assert_eq!(yandex.rules[0].filter_list_id, -5);
+        assert_eq!(yandex.rules[0].ip.as_deref(), Some("213.180.193.56"));
+
+        let yandex_aaaa = safe_search.check("yandex.ru", 28).unwrap().unwrap();
+        assert!(yandex_aaaa.ip_list.is_empty());
+        assert!(yandex_aaaa.rules.is_empty());
+
+        let duckduckgo = safe_search
+            .check("www.duckduckgo.com", 28)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            duckduckgo.canon_name.as_deref(),
+            Some("safe.duckduckgo.com")
+        );
+
+        for (host, canon_name) in [
+            ("www.bing.com", "strict.bing.com"),
+            ("www.ecosia.org", "strict-safe-search.ecosia.org"),
+            ("pixabay.com", "safesearch.pixabay.com"),
+            ("www.youtube.com", "restrictmoderate.youtube.com"),
+        ] {
+            let result = safe_search.check(host, 1).unwrap();
+            assert!(result.is_some(), "no Safe Search result for {host}");
+            let Some(result) = result else {
+                continue;
+            };
+            assert_eq!(result.canon_name.as_deref(), Some(canon_name), "{host}");
+        }
+
+        assert!(safe_search.check("www.google.com", 15).unwrap().is_none());
+
+        let google_only = RulesSafeSearch::new(SafeSearchConfig {
+            enabled: true,
+            google: true,
+            ..SafeSearchConfig::default()
+        })
+        .unwrap();
+        assert!(google_only.check("yandex.ru", 1).unwrap().is_none());
+
+        let disabled = RulesSafeSearch::new(SafeSearchConfig::default()).unwrap();
+        assert!(disabled.check("www.google.com", 1).unwrap().is_none());
     }
 }

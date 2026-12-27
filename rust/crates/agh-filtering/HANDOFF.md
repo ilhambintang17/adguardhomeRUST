@@ -13,12 +13,14 @@ Status: WIP. This crate currently ports the first runtime `CheckHost` slice.
 - Filter-list hosts rules for IPv4/IPv6, family mismatches, exact hostnames,
   subdomain non-matches, and multiple addresses for one hostname.
 - Blocked-service rule matching with `agh-json::schedule::Weekly` pause checks.
-- Pluggable Safe Browsing, parental, and Safe Search checks with Go result IDs/text.
+- Pluggable Safe Browsing and parental checks with Go result IDs/text.
+- Built-in Go-compatible Safe Search rules for Bing, DuckDuckGo, Ecosia, Google,
+  Pixabay, Yandex, and YouTube, including Yandex address rule IDs/results.
 - Ordering for legacy rewrites, system hosts, allow/block rules, blocked services, Safe Browsing, parental, and Safe Search.
 
 ## Evidence
 
-- `cargo test --manifest-path rust/Cargo.toml -p agh-filtering` — PASS, 14 unit
+- `cargo test --manifest-path rust/Cargo.toml -p agh-filtering` — PASS, 15 unit
   tests and one integration test. The integration test compares all 13 fixed
   `rust/oracle/filtering` cases with their Go goldens.
 - `cargo fmt --manifest-path rust/Cargo.toml --all -- --check` — PASS.
@@ -36,8 +38,7 @@ Cargo test, clippy, and the aarch64 check were run through
 - Port the built-in service catalog and per-client/global service settings.
 - Port Safe Browsing and parental hash-prefix protocol/cache behavior; current
   `Checker` is a testable boundary only.
-- Port Safe Search providers and their cache/update behavior; current provider
-  behavior is supplied by a trait.
+- Port Safe Search result caching and dynamic configuration update behavior.
 - The fixed Go-golden corpus is covered. Finish every remaining row of
   `GO-TEST-MAP.md` that belongs in scope 7, including generated differential
   cases and error-path coverage.
