@@ -8,6 +8,7 @@ mod common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use agh_dnsmsg::TYPE_A;
 use agh_filtering::http::{HttpClient, HttpFuture, HttpResponse};
@@ -303,16 +304,58 @@ async fn set_url_serializes_with_refresh() {
     };
     client.started.notified().await;
 
-    let overlapping_refresh = filter.try_refresh(true, false, true).await;
+    // As in Go, a refresh waits for the running edit instead of failing.
+    let refresh = {
+        let filter = Arc::clone(&filter);
+        tokio::spawn(async move { filter.try_refresh(true, false, true).await })
+    };
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!refresh.is_finished());
     update.abort();
     assert!(update.await.unwrap_err().is_cancelled());
 
-    assert!(overlapping_refresh.is_none());
+    assert_eq!(refresh.await.unwrap(), Some((0, false)));
     let list = filter.status().filters.remove(0);
     assert_eq!(
         (list.url.as_str(), list.name.as_str(), list.rules_count),
         (URL, "old", 1)
     );
+}
+
+/// A refresh must not build the engines on the thread of the runtime.
+#[tokio::test]
+async fn refresh_builds_off_the_worker() {
+    let dir = TempDir::new();
+    let client = Arc::new(PendingClient {
+        started: Notify::new(),
+        pending_calls: AtomicUsize::new(0),
+    });
+    let mut conf = Config::new(dir.path(), client);
+    conf.filters = vec![FilterYaml::new(URL, "block", 5, true)];
+    conf.whitelist_filters = vec![FilterYaml::new("http://lists.example/allow", "allow", 6, true)];
+    let filter = DnsFilter::new(conf).unwrap();
+
+    // Reading this list blocks the build until something is written to it.
+    let fifo = dir.path().join("filters/6.txt");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let other_task_ran = rx.recv_timeout(Duration::from_secs(5)).is_ok();
+        std::fs::write(fifo, "").unwrap();
+
+        other_task_ran
+    });
+    let other = tokio::spawn(async move { tx.send(()) });
+
+    assert_eq!(filter.try_refresh(true, false, true).await, Some((1, false)));
+    other.await.unwrap().ok();
+    assert!(writer.join().unwrap(), "the build blocked the runtime");
 }
 
 #[tokio::test]

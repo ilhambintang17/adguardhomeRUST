@@ -199,10 +199,10 @@ pub struct DnsFilter {
     pub(crate) http_client: Arc<dyn HttpClient>,
     pub(crate) conf: RwLock<Conf>,
     pub(crate) lists: RwLock<Lists>,
-    pub(crate) engines: ArcSwap<Engines>,
+    pub(crate) engines: Arc<ArcSwap<Engines>>,
     /// Orders engine build requests and publication so an older build cannot
     /// replace a newer snapshot.
-    pub(crate) build_generation: Mutex<u64>,
+    pub(crate) build_generation: Arc<Mutex<u64>>,
     /// Whether filtering is on, which is set when the lists are enabled.
     pub(crate) enabled: AtomicBool,
     pub(crate) next_id: AtomicU64,
@@ -212,8 +212,10 @@ pub struct DnsFilter {
     parental: Option<Arc<dyn Checker>>,
     etc_hosts: Option<Arc<dyn HostsSource>>,
     apply_client_filtering: Option<ApplyClientFiltering>,
-    /// Serializes the refreshes of the lists.
+    /// Rejects a second refresh while one is running.
     pub(crate) refresh_lock: tokio::sync::Mutex<()>,
+    /// Held by a refresh and by `set_url`, which both replace list files.
+    pub(crate) files_lock: tokio::sync::Mutex<()>,
     /// Serializes the changes of the set of lists.
     pub(crate) edit_lock: tokio::sync::Mutex<()>,
     /// The lists that wait for the updates loop to build the engines.
@@ -309,8 +311,8 @@ impl DnsFilter {
                 whitelist: conf.whitelist_filters,
                 user_rules: conf.user_rules,
             }),
-            engines: ArcSwap::default(),
-            build_generation: Mutex::new(0),
+            engines: Arc::default(),
+            build_generation: Arc::default(),
             enabled: AtomicBool::new(false),
             next_id: AtomicU64::new(now),
             storage: None,
@@ -320,6 +322,7 @@ impl DnsFilter {
             etc_hosts: conf.etc_hosts,
             apply_client_filtering: conf.apply_client_filtering,
             refresh_lock: tokio::sync::Mutex::new(()),
+            files_lock: tokio::sync::Mutex::new(()),
             edit_lock: tokio::sync::Mutex::new(()),
             pending: Mutex::new(None),
             pending_ready: tokio::sync::Notify::new(),
@@ -376,23 +379,24 @@ impl DnsFilter {
         *generation
     }
 
-    /// Publishes `engines` if no newer build was requested.
-    pub(crate) fn install_engines(&self, generation: u64, engines: Engines) -> bool {
-        let current = self.build_generation.lock();
-        if *current != generation {
-            return false;
-        }
-
-        self.engines.store(Arc::new(engines));
-
-        true
-    }
-
     /// Builds the engines from the sources.  Missing files are skipped.
     pub(crate) fn init_filtering(&self, pending: PendingLists) -> Result<(), agh_base::Error> {
+        Self::build_and_install(pending, &self.build_generation, &self.engines)
+    }
+
+    /// Builds the engines and publishes them if no newer build was requested.
+    /// It doesn't borrow the filter, so it can run on a blocking thread.
+    pub(crate) fn build_and_install(
+        pending: PendingLists,
+        latest: &Mutex<u64>,
+        published: &ArcSwap<Engines>,
+    ) -> Result<(), agh_base::Error> {
         let generation = pending.generation;
         let engines = Self::build_engines(pending)?;
-        self.install_engines(generation, engines);
+        let latest = latest.lock();
+        if *latest == generation {
+            published.store(Arc::new(engines));
+        }
 
         Ok(())
     }

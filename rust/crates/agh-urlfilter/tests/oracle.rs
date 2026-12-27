@@ -1585,6 +1585,41 @@ fn fixed() -> Vec<Input> {
                 queries: vec![query],
             }),
     );
+    // Names repeated in a line, in several lines and lists, and names which are
+    // only addresses, comments or the address field of a line.
+    cases.push(Input::Match {
+        lists: vec![
+            (
+                1,
+                b"1.1.1.1 a.example b.example a.example\n\
+                  2.2.2.2\tb.example # c.example\n\
+                  c.example\n\
+                  ::1 a.example 1.1.1.1\n\
+                  0.0.0.0 d.example#e.example\n\
+                  0.0.0.0 #f.example\n\
+                  1.1.1.1 a.example b.example a.example"
+                    .to_vec(),
+            ),
+            (2, b"::ffff:1.1.1.1 b.example\n127.0.0.1 A.example\n".to_vec()),
+        ],
+        queries: [
+            "a.example",
+            "A.example",
+            "b.example",
+            "c.example",
+            "d.example",
+            "d.exampl",
+            "e.example",
+            "f.example",
+            "#f.example",
+            "#",
+            "1.1.1.1",
+            "0.0.0.0",
+            "::1",
+        ]
+        .map(Query::new)
+        .into(),
+    });
     cases
 }
 

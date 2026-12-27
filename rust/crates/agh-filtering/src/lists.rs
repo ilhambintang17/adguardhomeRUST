@@ -400,6 +400,27 @@ impl DnsFilter {
         self.set_enabled(enabled);
     }
 
+    /// `EnableFilters(false)` for async callers: building the engines of large
+    /// lists takes long enough to stall the other tasks of a worker thread.
+    /// The engines are published even if the future is dropped.
+    async fn enable_filters_off_worker(&self) {
+        let sources = self.sources();
+        let latest = Arc::clone(&self.build_generation);
+        let engines = Arc::clone(&self.engines);
+        let built = tokio::task::spawn_blocking(move || {
+            Self::build_and_install(sources, &latest, &engines)
+        })
+        .await;
+        match built {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => self.log(Level::Error, format!("enabling filters: {err}")),
+            Err(err) => self.log(Level::Error, format!("enabling filters: {err}")),
+        }
+
+        let enabled = self.lists.read().filtering_enabled;
+        self.set_enabled(enabled);
+    }
+
     /// Builds the engines that wait for it, if any.
     pub(crate) fn run_pending(&self) {
         let pending = self.pending.lock().take();
@@ -489,6 +510,8 @@ impl DnsFilter {
     }
 
     async fn refresh_lists(&self, block: bool, allow: bool, force: bool) -> (usize, bool) {
+        // Go's refresh waits for a running `set_url` on the lock of the lists.
+        let _files_guard = self.files_lock.lock().await;
         let mut count = 0;
         let mut updated = Vec::new();
         let mut network_error = false;
@@ -507,7 +530,7 @@ impl DnsFilter {
             return (0, false);
         }
 
-        self.enable_filters(false);
+        self.enable_filters_off_worker().await;
         for flt in &updated {
             let mut old = flt.path(&self.data_dir).into_os_string();
             old.push(".old");
@@ -758,10 +781,10 @@ impl DnsFilter {
             .map_err(|err| bad(format!("invalid url: {err}")))?;
 
         let _guard = self.edit_lock.lock().await;
-        // Refresh writes the list file before publishing its metadata.  Hold
+        // A refresh writes the list file before publishing its metadata.  Hold
         // the same lock while staging, downloading, and publishing this edit so
         // both operations cannot replace the same list file concurrently.
-        let _refresh_guard = self.refresh_lock.lock().await;
+        let _files_guard = self.files_lock.lock().await;
         let url_taken = old_url != url && self.exists(url);
 
         let (old, mut flt, mut restart) = {

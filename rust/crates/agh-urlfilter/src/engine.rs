@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{BuildHasher as _, RandomState};
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 
@@ -53,6 +54,81 @@ struct ShortcutBucket {
     len: u32,
 }
 
+/// The names of the hosts rules.  Only a hash of each name is kept, the name
+/// itself is read from the rule text again, which saves two allocations and
+/// the copy of the name per rule.
+#[derive(Debug, Default)]
+struct HostIndex {
+    hasher: RandomState,
+    /// By name hash: a rule index, or [`MANY`] and an offset into `many`.
+    first: HashMap<u32, u32>,
+    /// For hashes of several rules: their count, then the rule indexes.
+    many: Box<[u32]>,
+}
+
+/// The flag of the values of [`HostIndex::first`] which point into `many`.
+const MANY: u32 = 1 << 31;
+
+impl HostIndex {
+    fn hash(&self, name: &[u8]) -> u32 {
+        // Truncation is intended.
+        self.hasher.hash_one(name) as u32
+    }
+
+    fn fill(&mut self, mut entries: Vec<(u32, u32)>) -> Result<(), String> {
+        // Sorting by the rule index too keeps the order of the rules.
+        entries.sort_unstable();
+        entries.dedup();
+        let same = |a: &(u32, u32), b: &(u32, u32)| a.0 == b.0;
+        let mut first = HashMap::with_capacity(entries.chunk_by(same).count());
+        let mut many = Vec::new();
+        for chunk in entries.chunk_by(same) {
+            let value = match chunk {
+                [(_, id)] if id & MANY == 0 => *id,
+                _ => {
+                    let offset = u32::try_from(many.len())
+                        .ok()
+                        .filter(|offset| offset & MANY == 0)
+                        .ok_or("too many host names")?;
+                    // A chunk is shorter than the number of rules.
+                    many.push(chunk.len() as u32);
+                    many.extend(chunk.iter().map(|&(_, id)| id));
+                    MANY | offset
+                }
+            };
+            first.insert(chunk[0].0, value);
+        }
+        self.first = first;
+        self.many = many.into();
+
+        Ok(())
+    }
+
+    /// The rules which may have a name with this hash.
+    fn get(&self, hash: u32) -> impl Iterator<Item = u32> + '_ {
+        let (one, more) = match self.first.get(&hash) {
+            None => (None, &[][..]),
+            Some(&value) if value & MANY == 0 => (Some(value), &[][..]),
+            Some(&value) => {
+                let at = (value & !MANY) as usize;
+                let len = self.many[at] as usize;
+                (None, &self.many[at + 1..at + 1 + len])
+            }
+        };
+
+        one.into_iter().chain(more.iter().copied())
+    }
+}
+
+/// Data needed only while the lists are loaded.
+#[derive(Default)]
+struct Loading<'a> {
+    seen_no_index: HashSet<&'a [u8]>,
+    /// Indexes into `host_ips`, most lists repeat one or two addresses.
+    ips: HashMap<Addr, u32>,
+    names: Vec<(u32, u32)>,
+}
+
 /// Fast lookup by the selected five-byte shortcut. This index is kept in the
 /// exact order required by Go, even when two matching rules have equal priority.
 #[derive(Debug)]
@@ -62,7 +138,7 @@ pub struct DnsEngine {
     network: Vec<NetworkSpec>,
     host_ips: Vec<Addr>,
     shortcuts: HashMap<[u8; 5], ShortcutBucket>,
-    hosts: HashMap<Box<[u8]>, Vec<u32>>,
+    hosts: HostIndex,
     no_index: Vec<u32>,
     regexps: Mutex<RegexCache>,
 }
@@ -84,16 +160,21 @@ impl DnsEngine {
             network: Vec::new(),
             host_ips: Vec::new(),
             shortcuts: HashMap::new(),
-            hosts: HashMap::new(),
+            hosts: HostIndex::default(),
             no_index: Vec::new(),
             regexps: Mutex::default(),
         };
 
-        let mut seen_no_index = HashSet::new();
+        let mut loading = Loading::default();
         for (list_id, list) in lists.iter().enumerate() {
             let list_id = u32::try_from(list_id).map_err(|_| "too many filter lists")?;
-            e.load_list(list_id, &list.text, &mut seen_no_index)?;
+            e.load_list(list_id, &list.text, &mut loading)?;
         }
+        e.hosts.fill(loading.names)?;
+        e.rules.shrink_to_fit();
+        e.network.shrink_to_fit();
+        e.host_ips.shrink_to_fit();
+        e.no_index.shrink_to_fit();
         e.lists = lists;
 
         Ok(e)
@@ -146,21 +227,24 @@ impl DnsEngine {
             return;
         }
 
-        if let Some(ids) = self.hosts.get(request.hostname) {
-            for &id in ids {
-                let rule = self.rules[id as usize];
-                if let RuleKind::Host(ip_index) = rule.kind {
-                    let ip = &self.host_ips[ip_index as usize];
-                    let host = HostRule {
-                        ip,
-                        text: self.text(rule),
-                        list_id: self.lists[rule.list as usize].id,
-                    };
-                    if ip.is_4() {
-                        result.host_rules_v4.push(host);
-                    } else {
-                        result.host_rules_v6.push(host);
-                    }
+        for id in self.hosts.get(self.hosts.hash(request.hostname)) {
+            let rule = self.rules[id as usize];
+            let RuleKind::Host(ip_index) = rule.kind else {
+                continue;
+            };
+            let ip = &self.host_ips[ip_index as usize];
+            let text = self.text(rule);
+            let host = HostRule {
+                ip,
+                text,
+                list_id: self.lists[rule.list as usize].id,
+            };
+            // A rule matches once for every time it has the name.
+            for _ in host_names(text).filter(|&name| name == request.hostname) {
+                if ip.is_4() {
+                    result.host_rules_v4.push(host);
+                } else {
+                    result.host_rules_v6.push(host);
                 }
             }
         }
@@ -170,7 +254,7 @@ impl DnsEngine {
         &mut self,
         list: u32,
         text: &'a [u8],
-        seen: &mut HashSet<&'a [u8]>,
+        loading: &mut Loading<'a>,
     ) -> Result<(), String> {
         let mut offset = 0_u32;
         for line in text.split_inclusive(|&b| b == b'\n') {
@@ -194,29 +278,28 @@ impl DnsEngine {
 
             if let Some((domain, allow)) = ascii_domain(input) {
                 entry.kind = RuleKind::AsciiDomain { allow };
-                self.add_network(entry, input, domain, seen)?;
+                self.add_network(entry, input, domain, &mut loading.seen_no_index)?;
             } else if rule::is_ignored(input) {
                 continue;
             } else if let Some((ip, names)) = hosts_line(input) {
                 let ip_idx =
                     u32::try_from(self.host_ips.len()).map_err(|_| "too many host rules")?;
-                self.host_ips.push(ip);
+                let ip_idx = *loading.ips.entry(ip).or_insert_with_key(|ip| {
+                    self.host_ips.push(ip.clone());
+                    ip_idx
+                });
                 entry.kind = RuleKind::Host(ip_idx);
                 let id = self.push(entry)?;
-                for name in names {
-                    if let Some(values) = self.hosts.get_mut(name) {
-                        values.push(id);
-                    } else {
-                        self.hosts.insert(Box::from(name), vec![id]);
-                    }
-                }
+                loading
+                    .names
+                    .extend(names.map(|name| (self.hosts.hash(name), id)));
             } else if let Ok(spec) = NetworkSpec::parse(input)
                 && spec.is_host_level()
             {
                 let spec_idx =
                     u32::try_from(self.network.len()).map_err(|_| "too many network rules")?;
                 entry.kind = RuleKind::Network(spec_idx);
-                if self.add_network(entry, input, &spec.shortcut, seen)? {
+                if self.add_network(entry, input, &spec.shortcut, &mut loading.seen_no_index)? {
                     self.network.push(spec);
                 }
             }
@@ -380,26 +463,38 @@ fn ascii_domain(text: &[u8]) -> Option<(&[u8], bool)> {
     Some((stem, allow))
 }
 
-fn hosts_line(line: &[u8]) -> Option<(Addr, impl Iterator<Item = &[u8]>)> {
+/// The fields of a hosts line without its comment.
+fn hosts_fields(line: &[u8]) -> impl Iterator<Item = &[u8]> + Clone {
     let line = match line.iter().position(|&b| b == b'#') {
         Some(comment) if comment != 0 => &line[..comment - 1],
         _ => line,
     };
-    let names = || {
-        line.split(|&b| matches!(b, b' ' | b'\t'))
-            .filter(|part| !part.is_empty())
-    };
-    let mut fields = names();
+    line.split(|&b| matches!(b, b' ' | b'\t'))
+        .filter(|part| !part.is_empty())
+}
+
+/// The names of a line accepted by [`hosts_line`]: the fields after the
+/// address, or the only field.
+fn host_names(line: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let fields = hosts_fields(line);
+    let skip = usize::from(fields.clone().nth(1).is_some());
+    fields.skip(skip)
+}
+
+fn hosts_line(line: &[u8]) -> Option<(Addr, impl Iterator<Item = &[u8]>)> {
+    let mut fields = hosts_fields(line);
     let first = fields.next()?;
-    if fields.clone().next().is_some() {
-        Some((Addr::try_parse(first)?, fields))
+    let ip = if fields.next().is_some() {
+        Addr::try_parse(first)?
     } else {
         if !rule::valid_domain(first) {
             return None;
         }
 
-        Some((Addr::from_4([0; 4]), names()))
-    }
+        Addr::from_4([0; 4])
+    };
+
+    Some((ip, host_names(line)))
 }
 
 fn is_any_url(shortcut: &[u8]) -> bool {
@@ -593,4 +688,40 @@ fn basic_rule<'a>(rules: &[MatchedNetworkRule<'a>]) -> Option<MatchedNetworkRule
     }
 
     best
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colliding_name_hashes_are_told_apart() {
+        let text: &[u8] = b"1.1.1.1 a.example b.example a.example\n\
+            2.2.2.2 b.example # a.example\n\
+            c.example\n\
+            ::1 a.example\n";
+        let mut e = DnsEngine::new([RuleList::new(1, text)]).unwrap();
+        // Make every rule a candidate of every queried name.
+        for name in [b"a.example".as_slice(), b"b.example", b"c.example", b"d"] {
+            let hash = e.hosts.hash(name);
+            let all = (0..e.rules.len() as u32).map(|id| (hash, id)).collect();
+            e.hosts.fill(all).unwrap();
+
+            let res = e.match_request(&DnsRequest::new(name));
+            let got: Vec<_> = res
+                .host_rules_v4
+                .iter()
+                .chain(&res.host_rules_v6)
+                .map(|r| r.ip.to_string())
+                .collect();
+            let want: &[&str] = match name {
+                b"a.example" => &["1.1.1.1", "1.1.1.1", "::1"],
+                b"b.example" => &["1.1.1.1", "2.2.2.2"],
+                b"c.example" => &["0.0.0.0"],
+                _ => &[],
+            };
+            assert_eq!(got, want, "{name:?}");
+        }
+    }
 }

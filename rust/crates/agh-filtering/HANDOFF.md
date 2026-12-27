@@ -1,5 +1,47 @@
 # agh-filtering handoff
 
+## Latest (2026-12-28, stopped on usage limit)
+
+Done, tests of agh-urlfilter and agh-filtering passed (ops included):
+
+- RAM: `agh-urlfilter` keeps hosts rule names as hashes (`HostIndex` in
+  `engine.rs`) and interns their addresses. MiB built / after rebuilds / peak,
+  1M hosts lines: 3 rebuilds Go 158/199/399, Rust 71/155/155 (before the fix
+  227/353/502); 10 rebuilds Go 157/199/403, Rust 72/198/216. 1M adblock lines,
+  3 rebuilds: Go 100/114/259, Rust 53/105/127. Lookup time equal to before
+  within noise, far below Go. Harness: `examples/rss.rs` and
+  `oracle/filtering/rss` (arguments: data directory, rebuild count).
+- Refresh builds on `spawn_blocking`; `set_url` and refresh share `files_lock`
+  (a refresh waits, as in Go). Both new tests were seen failing with the fix
+  removed. Cancelled `set_url` and stale engine publication were already fixed.
+- urlfilter differential: 5,867 fixed + 24,672 generated, 0 differences.
+
+Not done:
+
+- Adblock 10 rebuilds measurement (stopped). Hosts rebuilt RSS grows with the
+  rebuild count (155 at 3, 198 at 10, Go 199): check 30, probably glibc arenas
+  of the blocking threads.
+- Fuzz 600 s of parser and urlfilter engine on this code, fmt, clippy, aarch64.
+- Describe the adapter for the `Filtering` trait of agh-dnsforward
+  (`s1-os` `src/deps.rs`): host is `&[u8]` against `&str`, own
+  `Settings`/`FilterResult`/`BlockingMode` types (`blocking_mode()` here also
+  returns the two addresses), errors as `String`, and `resume_protection` does
+  not exist here.
+- Reading a large local-file list in a refresh still blocks a worker.
+
+Next commands (from `rust/`, prefix
+`sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh env CARGO_BUILD_JOBS=2`):
+
+```sh
+cargo fmt --all -- --check
+cargo clippy -p agh-urlfilter -p agh-filtering --all-targets -- -D warnings
+AGH_FUZZ_SECS=600 cargo test -p agh-urlfilter --test oracle -- --nocapture
+AGH_FUZZ_SECS=600 cargo test -p agh-filtering --lib differential_parser_fuzz -- --nocapture
+cargo check --target aarch64-unknown-linux-gnu -p agh-urlfilter -p agh-filtering
+```
+
+The sections below are older.
+
 Status: Scope 7 implementation remains WIP. Production changes are in
 `511da99`; current focused tests pass, while the full crate suite and aarch64
 check are blocked by local socket and cross-toolchain restrictions. Go source:
