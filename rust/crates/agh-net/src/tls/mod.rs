@@ -3,11 +3,13 @@
 //! The TLS listeners are configured elsewhere; this module gives them the
 //! certificate chain, the key and the cipher suite ids.
 
+mod constraints;
 mod curves;
 mod der;
 mod keys;
 mod manager;
 pub mod pem;
+mod policy;
 mod verify;
 mod x509;
 
@@ -474,6 +476,8 @@ mod tests {
             leaf: Certificate::default(),
         };
 
-        assert!(!format!("{pair:?}").contains("private-key-secret"));
+        // A `Vec<u8>` is printed as numbers.
+        let debug = format!("{pair:?}");
+        assert!(!debug.contains(&format!("{:?}", pair.key)), "{debug}");
     }
 }

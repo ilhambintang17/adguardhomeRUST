@@ -6,10 +6,12 @@ use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
+use crate::tls::constraints::check_chain_constraints;
 use crate::tls::der::Oid;
 use crate::tls::keys::{self, Hash, MlDsaLevel, PublicKey};
 use crate::tls::pem;
-use crate::tls::x509::{self, Certificate, Constraints, SigAlg, Time};
+use crate::tls::policy::policies_valid;
+use crate::tls::x509::{self, Certificate, SigAlg, Time};
 
 const MAX_SIGNATURE_CHECKS: u32 = 100;
 const SIGNATURE_LIMIT: &str =
@@ -204,6 +206,8 @@ fn verify_hostname(c: &Certificate, host: &str) -> Result<(), String> {
         let Ok(ip) = bare.parse::<IpAddr>() else {
             return Err(hostname_error(c, &text, &split_hostname(&text)));
         };
+        // `net.IP.String` writes an IPv4-mapped address as IPv4.
+        let text = ip.to_canonical().to_string();
         let same = |a: &IpAddr| a.to_canonical() == ip.to_canonical();
         return if c.ip_addresses.iter().any(same) {
             Ok(())
@@ -387,10 +391,22 @@ struct Search<'a> {
 }
 
 impl<'a> Search<'a> {
+    /// `alreadyInChain`.
     fn already_in(chain: &[&Certificate], c: &Certificate) -> bool {
-        chain
-            .iter()
-            .any(|x| x.raw_subject == c.raw_subject && x.raw_spki == c.raw_spki && x.san == c.san)
+        // Go stops at the first certificate of this subject and key if only one
+        // of the two has alternative names.
+        for x in chain {
+            if x.raw_subject != c.raw_subject || x.raw_spki != c.raw_spki {
+                continue;
+            }
+            match (&c.san, &x.san) {
+                (None, None) => return true,
+                (Some(a), Some(b)) if a == b => return true,
+                (Some(_), Some(_)) => {}
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn chains(&mut self, chain: &[&'a Certificate]) -> Result<Vec<Vec<&'a Certificate>>, String> {
@@ -470,249 +486,6 @@ fn unknown_authority(hint: Option<(String, &Certificate)>) -> String {
     text
 }
 
-fn contains_ip(constraints: &Constraints, ip: &IpAddr) -> Option<usize> {
-    let bytes = match ip {
-        IpAddr::V4(v) => v.octets().to_vec(),
-        IpAddr::V6(v) => v.octets().to_vec(),
-    };
-    constraints.ips.iter().position(|net| {
-        net.ip.len() == bytes.len()
-            && net
-                .ip
-                .iter()
-                .zip(&net.mask)
-                .zip(&bytes)
-                .all(|((n, m), b)| n & m == b & m)
-    })
-}
-
-/// Whether `name` is the constraint or one of its subdomains.
-fn dns_within(name: &str, constraint: &str) -> bool {
-    if constraint.is_empty() {
-        return true;
-    }
-    let (name, constraint) = (lower_ascii(name), lower_ascii(constraint));
-    if constraint.starts_with('.') {
-        return name.ends_with(&constraint);
-    }
-    name == constraint || name.ends_with(&format!(".{constraint}"))
-}
-
-fn email_within(email: &x509::Mailbox, constraint: &str) -> bool {
-    if constraint.contains('@') {
-        return x509::parse_mailbox(constraint).is_some_and(|c| {
-            email.local == c.local && email.domain.eq_ignore_ascii_case(&c.domain)
-        });
-    }
-    dns_within(&email.domain, constraint)
-}
-
-fn uri_constraint_host(uri: &x509::UriName) -> Result<String, String> {
-    let host = uri.host.to_ascii_lowercase();
-    if host.is_empty() {
-        return Err(format!(
-            "URI with empty host ({}) cannot be matched against constraints",
-            agh_base::quote::quote(&uri.uri)
-        ));
-    }
-    let host = if !host.ends_with(']') {
-        if let Some((name, port)) = host.rsplit_once(':') {
-            if name.is_empty() || port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(format!(
-                    "cannot parse URI host {}",
-                    agh_base::quote::quote(&uri.host)
-                ));
-            }
-            name.to_owned()
-        } else {
-            host
-        }
-    } else {
-        host
-    };
-    let bare = host
-        .strip_prefix('[')
-        .and_then(|h| h.strip_suffix(']'))
-        .unwrap_or(&host);
-    if bare.parse::<IpAddr>().is_ok() || (host.starts_with('[') && host.ends_with(']')) {
-        return Err(format!(
-            "URI with IP ({}) cannot be matched against constraints",
-            agh_base::quote::quote(&uri.uri)
-        ));
-    }
-    if !x509::domain_name_valid(host.as_bytes(), false) {
-        return Err(format!(
-            "x509: internal error: URI SAN {} failed to parse",
-            agh_base::quote::quote(&uri.uri)
-        ));
-    }
-    Ok(host)
-}
-
-/// The DNS and address parts of `checkChainConstraints`.
-fn check_constraints(chain: &[&Certificate]) -> Result<(), String> {
-    let fail = |text: String| {
-        Err(format!(
-            "x509: a root or intermediate certificate is not authorized to sign for this name: {text}"
-        ))
-    };
-    for (i, c) in chain.iter().enumerate() {
-        for ca in chain.iter().skip(i + 1) {
-            if !ca.name_constraints_present {
-                continue;
-            }
-            for name in &c.dns_names {
-                let quoted = agh_base::quote::quote(name);
-                if !x509::domain_name_valid(name.as_bytes(), false) {
-                    return Err(format!("x509: cannot parse dnsName {quoted}"));
-                }
-                if !ca.permitted.dns.is_empty()
-                    && !ca.permitted.dns.iter().any(|p| dns_within(name, p))
-                {
-                    return fail(format!(
-                        "DNS name {quoted} is not permitted by any constraint"
-                    ));
-                }
-                let excluded = ca.excluded.dns.iter().find(|p| {
-                    dns_within(name, p)
-                        || (name.starts_with('*')
-                            && p.split_once('.').is_some_and(|(_, parent)| {
-                                name.split_once('.')
-                                    .is_some_and(|(_, t)| t.eq_ignore_ascii_case(parent))
-                            }))
-                });
-                if let Some(p) = excluded {
-                    return fail(format!(
-                        "DNS name {quoted} is excluded by constraint {}",
-                        agh_base::quote::quote(p)
-                    ));
-                }
-            }
-            for ip in &c.ip_addresses {
-                let quoted = agh_base::quote::quote(ip.to_string());
-                if !ca.permitted.ips.is_empty() && contains_ip(&ca.permitted, ip).is_none() {
-                    return fail(format!(
-                        "IP address {quoted} is not permitted by any constraint"
-                    ));
-                }
-                if contains_ip(&ca.excluded, ip).is_some() {
-                    return fail(format!("IP address {quoted} is excluded by a constraint"));
-                }
-            }
-            for name in &c.email_addresses {
-                let quoted = agh_base::quote::quote(name);
-                let email = x509::parse_mailbox(name)
-                    .ok_or_else(|| format!("x509: cannot parse rfc822Name {quoted}"))?;
-                if !ca.permitted.emails.is_empty()
-                    && !ca.permitted.emails.iter().any(|p| email_within(&email, p))
-                {
-                    return fail(format!(
-                        "email address {quoted} is not permitted by any constraint"
-                    ));
-                }
-                if let Some(p) = ca.excluded.emails.iter().find(|p| email_within(&email, p)) {
-                    return fail(format!(
-                        "email address {quoted} is excluded by constraint {}",
-                        agh_base::quote::quote(p)
-                    ));
-                }
-            }
-            for uri in &c.uri_names {
-                let host = uri_constraint_host(uri)?;
-                let quoted = agh_base::quote::quote(&uri.uri);
-                if !ca.permitted.uris.is_empty()
-                    && !ca.permitted.uris.iter().any(|p| dns_within(&host, p))
-                {
-                    return fail(format!("URI {quoted} is not permitted by any constraint"));
-                }
-                if let Some(p) = ca.excluded.uris.iter().find(|p| dns_within(&host, p)) {
-                    return fail(format!(
-                        "URI {quoted} is excluded by constraint {}",
-                        agh_base::quote::quote(p)
-                    ));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn policies_valid(chain: &[&Certificate]) -> bool {
-    if chain.len() <= 1 {
-        return true;
-    }
-    let n = chain.len() - 1;
-    let any = Oid(vec![2, 5, 29, 32, 0]);
-    let mut explicit = n + 1;
-    let mut inhibit_any = n + 1;
-    let mut policy_mapping = n + 1;
-    let mut expected = Some(vec![any.clone()]);
-
-    for i in (0..n).rev() {
-        let cert = chain[i];
-        let self_signed = cert.raw_issuer == cert.raw_subject;
-        if cert.policies.is_empty() {
-            expected = None;
-        } else if let Some(previous) = expected.take() {
-            let had_any = previous.contains(&any);
-            let has_any = cert.policies.contains(&any);
-            let mut next = Vec::new();
-            for policy in cert.policies.iter().filter(|p| **p != any) {
-                if had_any || previous.contains(policy) {
-                    next.push(policy.clone());
-                }
-            }
-            if has_any && (inhibit_any > 0 || (n - i < n && self_signed)) {
-                next.extend(previous);
-            }
-            expected = Some(next);
-        }
-
-        if explicit == 0 && expected.as_ref().is_none_or(Vec::is_empty) {
-            return false;
-        }
-        if i != 0 {
-            if !self_signed {
-                explicit = explicit.saturating_sub(1);
-                inhibit_any = inhibit_any.saturating_sub(1);
-                policy_mapping = policy_mapping.saturating_sub(1);
-            }
-            if let Some(value) = cert.require_explicit_policy {
-                explicit = explicit.min(value as usize);
-            }
-            if let Some(value) = cert.inhibit_policy_mapping {
-                policy_mapping = policy_mapping.min(value as usize);
-            }
-            if let Some(value) = cert.inhibit_any_policy {
-                inhibit_any = inhibit_any.min(value as usize);
-            }
-
-            if !cert.policy_mappings.is_empty()
-                && let Some(policies) = &mut expected
-            {
-                if policy_mapping > 0 {
-                    for (issuer, subject) in &cert.policy_mappings {
-                        if issuer == &any || subject == &any {
-                            return false;
-                        }
-                        if let Some(policy) = policies.iter_mut().find(|p| *p == issuer) {
-                            *policy = subject.clone();
-                        }
-                    }
-                } else {
-                    policies
-                        .retain(|p| !cert.policy_mappings.iter().any(|(issuer, _)| p == issuer));
-                }
-            }
-        }
-    }
-    explicit = explicit.saturating_sub(1);
-    if chain[0].require_explicit_policy == Some(0) {
-        explicit = 0;
-    }
-    explicit != 0 || expected.as_ref().is_some_and(|p| !p.is_empty())
-}
-
 fn is_distrusted_spki_hash(hash: &[u8; 32]) -> bool {
     const DISTRUSTED: [&str; 8] = [
         "ebed6475c2c2d80fcb199f3fe8dd6e6b3ce60b77eb15d4e42c3dec0c6f5b5105",
@@ -728,6 +501,11 @@ fn is_distrusted_spki_hash(hash: &[u8; 32]) -> bool {
     for byte in hash {
         use std::fmt::Write as _;
         let _ = write!(text, "{byte:02x}");
+    }
+    // The keys of the distrusted hashes are not at hand, so the tests add one.
+    #[cfg(test)]
+    if text == tests::DISTRUSTED_TEST_HASH {
+        return true;
     }
     DISTRUSTED.contains(&text.as_str())
 }
@@ -789,7 +567,7 @@ pub fn verify(
             incompatible_usage += 1;
             continue;
         }
-        if let Err(e) = check_constraints(chain) {
+        if let Err(e) = check_chain_constraints(chain) {
             constraint_error.get_or_insert(e);
             continue;
         }
@@ -829,6 +607,7 @@ pub fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tls::x509::Constraints;
 
     #[test]
     fn certificate_expires_after_the_fractional_end_time() {
@@ -852,50 +631,153 @@ mod tests {
         assert!(is_valid(&cert, Position::Leaf, &[], half_second_later).is_err());
     }
 
-    #[test]
-    fn email_and_uri_constraints_reject_outside_names() {
-        let leaf = Certificate {
-            email_addresses: vec!["user@outside.test".into()],
-            uri_names: vec![x509::UriName {
-                uri: "https://outside.test/dns".into(),
-                host: "outside.test".into(),
-            }],
+    /// SHA-256 of `distrusted test key`.
+    pub(super) const DISTRUSTED_TEST_HASH: &str =
+        "31ab168dbbb6c4ecb8f84d1487fd12c931afbcf833d994f6326e548606627267";
+
+    fn names(email: Option<&str>, uri: Option<(&str, &str)>) -> Certificate {
+        Certificate {
+            san: Some(Vec::new()),
+            email_addresses: email.into_iter().map(str::to_owned).collect(),
+            uri_names: uri
+                .into_iter()
+                .map(|(uri, host)| x509::UriName {
+                    uri: uri.to_owned(),
+                    host: host.to_owned(),
+                })
+                .collect(),
             ..Certificate::default()
-        };
-        let ca = Certificate {
-            permitted: Constraints {
-                emails: vec!["inside.test".into()],
-                uris: vec!["inside.test".into()],
-                ..Constraints::default()
-            },
+        }
+    }
+
+    fn ca(permitted: Constraints, excluded: Constraints) -> Certificate {
+        Certificate {
+            permitted,
+            excluded,
             name_constraints_present: true,
             ..Certificate::default()
-        };
+        }
+    }
 
-        assert!(check_constraints(&[&leaf, &ca]).is_err());
+    fn rejection(leaf: &Certificate, ca: &Certificate) -> String {
+        check_chain_constraints(&[leaf, ca])
+            .err()
+            .unwrap_or_default()
+    }
+
+    const PREFIX: &str =
+        "x509: a root or intermediate certificate is not authorized to sign for this name: ";
+
+    #[test]
+    fn email_constraints_reject_outside_names() {
+        let ca = ca(
+            Constraints {
+                emails: vec!["inside.test".into()],
+                ..Constraints::default()
+            },
+            Constraints::default(),
+        );
+        assert_eq!(
+            rejection(&names(Some("user@Outside.test"), None), &ca),
+            format!(
+                "{PREFIX}email address \"user@outside.test\" is not permitted by any constraint"
+            )
+        );
+    }
+
+    #[test]
+    fn uri_constraints_reject_outside_and_excluded_names() {
+        let leaf = names(None, Some(("https://outside.test/dns", "outside.test")));
+        let constraint = |name: &str| Constraints {
+            uris: vec![name.into()],
+            ..Constraints::default()
+        };
+        assert_eq!(
+            rejection(
+                &leaf,
+                &ca(constraint("inside.test"), Constraints::default())
+            ),
+            format!("{PREFIX}URI \"https://outside.test/dns\" is not permitted by any constraint")
+        );
+        assert_eq!(
+            rejection(
+                &leaf,
+                &ca(Constraints::default(), constraint("outside.test"))
+            ),
+            format!(
+                "{PREFIX}URI \"https://outside.test/dns\" is excluded by constraint \"outside.test\""
+            )
+        );
     }
 
     #[test]
     fn email_and_uri_constraints_allow_matching_domains_and_ports() {
-        let leaf = Certificate {
-            email_addresses: vec!["user@api.example.test".into()],
-            uri_names: vec![x509::UriName {
-                uri: "https://api.example.test:8443/dns".into(),
-                host: "api.example.test:8443".into(),
-            }],
-            ..Certificate::default()
-        };
-        let ca = Certificate {
-            permitted: Constraints {
+        let leaf = names(
+            Some("user@api.example.test"),
+            Some(("https://api.example.test:8443/dns", "api.example.test:8443")),
+        );
+        let ca = ca(
+            Constraints {
                 emails: vec![".example.test".into()],
                 uris: vec![".example.test".into()],
                 ..Constraints::default()
             },
-            name_constraints_present: true,
+            Constraints::default(),
+        );
+
+        assert_eq!(check_chain_constraints(&[&leaf, &ca]), Ok(()));
+    }
+
+    #[test]
+    fn uri_hosts_are_split_like_go() {
+        let excluded = ca(
+            Constraints::default(),
+            Constraints {
+                uris: vec!["bad.com".into()],
+                ..Constraints::default()
+            },
+        );
+        // An empty name before the port is no error.
+        let leaf = names(None, Some(("https://:80/", ":80")));
+        assert_eq!(check_chain_constraints(&[&leaf, &excluded]), Ok(()));
+        // Neither is an empty port.
+        let leaf = names(None, Some(("https://bad.com:/", "bad.com:")));
+        assert_eq!(
+            rejection(&leaf, &excluded),
+            format!("{PREFIX}URI \"https://bad.com:/\" is excluded by constraint \"bad.com\"")
+        );
+        let leaf = names(None, Some(("https://a:b:80/", "a:b:80")));
+        assert_eq!(
+            rejection(&leaf, &excluded),
+            format!(
+                "{PREFIX}cannot parse URI host \"a:b:80\": address a:b:80: too many colons in address"
+            )
+        );
+    }
+
+    #[test]
+    fn addresses_are_checked_before_names() {
+        let leaf = Certificate {
+            san: Some(Vec::new()),
+            dns_names: vec!["bad.com".into()],
+            ip_addresses: vec![IpAddr::from([10, 0, 0, 1])],
             ..Certificate::default()
         };
-
-        assert!(check_constraints(&[&leaf, &ca]).is_ok());
+        let excluded = ca(
+            Constraints::default(),
+            Constraints {
+                dns: vec!["bad.com".into()],
+                ips: vec![x509::IpNet {
+                    ip: vec![10, 1, 2, 3],
+                    mask: vec![255, 0, 0, 0],
+                }],
+                ..Constraints::default()
+            },
+        );
+        assert_eq!(
+            rejection(&leaf, &excluded),
+            format!("{PREFIX}IP address \"10.0.0.1\" is excluded by constraint \"10.0.0.0/8\"")
+        );
     }
 
     #[test]
@@ -912,7 +794,7 @@ mod tests {
 
     #[test]
     fn explicit_policy_zero_accepts_a_policy_common_to_leaf_and_intermediate() {
-        let policy = Oid(vec![1, 2, 3, 4]);
+        let policy = vec![0x2a, 3, 4];
         let leaf = Certificate {
             policies: vec![policy.clone()],
             ..Certificate::default()
@@ -925,6 +807,31 @@ mod tests {
         let root = Certificate::default();
 
         assert!(policies_valid(&[&leaf, &intermediate, &root]));
+    }
+
+    #[test]
+    fn verify_drops_chains_with_a_distrusted_key() {
+        let now = Time {
+            unix: 10,
+            offset: 0,
+            nanos: 0,
+        };
+        let mut cert = Certificate {
+            raw: b"leaf".to_vec(),
+            raw_spki: b"trusted test key".to_vec(),
+            not_before: Time { unix: 0, ..now },
+            not_after: Time { unix: 20, ..now },
+            ..Certificate::default()
+        };
+        let check = |cert: &Certificate| {
+            let mut roots = CertPool::default();
+            roots.add(cert.clone());
+            verify(cert, "", &roots, &CertPool::default(), now)
+        };
+        assert_eq!(check(&cert), Ok(()));
+
+        cert.raw_spki = b"distrusted test key".to_vec();
+        assert_eq!(check(&cert), Err("x509: no valid chains built".into()));
     }
 
     #[test]

@@ -538,6 +538,8 @@ pub(crate) fn verify_mldsa(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     fn der_integer(value: &BigUint) -> Vec<u8> {
@@ -558,28 +560,95 @@ mod tests {
         out
     }
 
+    /// Each rejected signature satisfies the verification equation, so that
+    /// only the check in question rejects it.
     #[test]
-    fn ecdsa_rejects_zero_order_and_trailing_signatures() {
+    fn ecdsa_rejects_out_of_range_and_trailing_signatures() {
         let domain = Curve::P256.domain();
-        let zero_r = ecdsa_signature(&BigUint::from(0_u8), &BigUint::from(1_u8));
-        let order_s = ecdsa_signature(&BigUint::from(1_u8), &domain.n);
-        let mut trailing = ecdsa_signature(&BigUint::from(1_u8), &BigUint::from(1_u8));
-        trailing.push(0);
+        // With the key and the nonce one, `r` is the x of G and `s` is e + r.
+        let digest = [1; 32];
+        let r = &domain.g.0 % &domain.n;
+        let s = (BigUint::from_bytes_be(&digest) + &r) % &domain.n;
+        let verify = |sig: &[u8]| verify_ecdsa(Curve::P256, &domain.g, &digest, sig);
+        let valid = ecdsa_signature(&r, &s);
+        assert!(verify(&valid));
 
-        assert!(!verify_ecdsa(Curve::P256, &domain.g, &[0; 32], &zero_r));
-        assert!(!verify_ecdsa(Curve::P256, &domain.g, &[0; 32], &order_s));
-        assert!(!verify_ecdsa(Curve::P256, &domain.g, &[0; 32], &trailing));
+        assert!(!verify(&ecdsa_signature(&r, &(&s + &domain.n))));
+        // The same magnitudes with the sign bit set.
+        for index in [0, 1] {
+            let mut values = [der_integer(&r), der_integer(&s)];
+            let magnitude = [&r, &s][index].to_bytes_be();
+            let mut negated = vec![0; magnitude.len() + 1];
+            let mut carry = 1_u16;
+            for (i, b) in magnitude.iter().enumerate().rev() {
+                let v = u16::from(!b) + carry;
+                negated[i + 1] = v as u8;
+                carry = v >> 8;
+            }
+            negated[0] = 0xff;
+            if negated[1] & 0x80 != 0 {
+                negated.remove(0);
+            }
+            values[index] = [&[der::INTEGER, negated.len() as u8][..], &negated].concat();
+            let body = values.concat();
+            assert!(!verify(
+                &[&[der::SEQUENCE, body.len() as u8][..], &body].concat()
+            ));
+        }
+
+        let mut after_sequence = valid.clone();
+        after_sequence.push(0);
+        assert!(!verify(&after_sequence));
+        let mut in_sequence = valid.clone();
+        in_sequence.extend(der_integer(&s));
+        in_sequence[1] += der_integer(&s).len() as u8;
+        assert!(!verify(&in_sequence));
     }
 
-    #[test]
-    fn rsa_pkcs1_rejects_bad_padding_and_trailing_signature_byte() {
-        let n = (BigUint::from(1_u8) << 1023) + BigUint::from(1_u8);
-        let bad_padding = vec![0; 128];
-        let mut trailing = vec![0; 128];
-        trailing.push(0);
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len() / 2)
+            .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    }
 
-        assert!(verify_pkcs1v15(&n, 3, Hash::Sha256, &[0; 32], &bad_padding).is_err());
-        assert!(verify_pkcs1v15(&n, 3, Hash::Sha256, &[0; 32], &trailing).is_err());
+    /// Signatures of `crypto/rsa` with a throwaway 1024-bit key, chosen so
+    /// that adding the modulus still fits in its length.
+    #[test]
+    fn rsa_rejects_signatures_outside_the_modulus_length() {
+        const N: &str = "\
+        a7903a0fed852e8404328c3f680a44f8891f0becdfb11f84830f91dab765b227a6894cf746cd98a3\
+        b347035387371ada33ec320f3f44094cc0f481e07e4f44c91fcfa8320148d4426d90cd000d2f0c6f\
+        7bb0ec753b3ea0ca8d1f225c73097493e604393d9b506b6daa3956f86617087bae96f25f8d167faf\
+        36f6ddf08768ba69";
+        const PSS: &str = "\
+        0ea7cfd6765c9a93d7846905cb0240592279984d7e5e81870cd915743d11ad310b7a5c8ff44a95c7\
+        e58af29cd303d5744d387e91b7941269b6472415dc3a22ae2246963988a6bf5a5ba1a749ee9c61f7\
+        1d3ed9a51847ff7b76f655bf638757b2e6f5eb0a5c0af7a5e9820c0dad8f5fa2df4956bee7e1b591\
+        43f6a46534f08607";
+        const PSS_DIGEST: &str = "\
+        db3b54d8abf3be52622f6ce246b842bc6f173dfa791099121d7c31b56cf50eb6";
+        const V15_DIGEST: &str = "\
+        f0c1998a75e9d904fdf2ce0505331449ee785fd666c30a80add54c2b574453cc";
+        const V15: &str = "\
+        3b0b108308ff354db73e42e22aa79e8242b0a16b7b9b8268d2ee41e25c3f67cf3d7a4b0b128bbd8f\
+        0df3403d20836bfedb16906457ad71ef8ba03296ea828ddc4b35888ba639f590b8cae3d5b3371660\
+        9ee99c4ffe51e0f561dd8a4a9ee2ce723fd70255388ccb14404902d2d7d12b3349d4a9f1ce75851e\
+        b3390ca4a5e206f2";
+        let n = BigUint::from_bytes_be(&unhex(N));
+        let e = 65537;
+        let plus_n = |sig: &[u8]| (BigUint::from_bytes_be(sig) + &n).to_bytes_be();
+
+        let (digest, sig) = (unhex(PSS_DIGEST), unhex(PSS));
+        assert!(verify_pss(&n, e, Hash::Sha256, &digest, &sig).is_ok());
+        let longer = [&[0][..], &sig].concat();
+        assert!(verify_pss(&n, e, Hash::Sha256, &digest, &longer).is_err());
+        assert_eq!(plus_n(&sig).len(), sig.len());
+        assert!(verify_pss(&n, e, Hash::Sha256, &digest, &plus_n(&sig)).is_err());
+
+        let (digest, sig) = (unhex(V15_DIGEST), unhex(V15));
+        assert!(verify_pkcs1v15(&n, e, Hash::Sha256, &digest, &sig).is_ok());
+        assert_eq!(plus_n(&sig).len(), sig.len());
+        assert!(verify_pkcs1v15(&n, e, Hash::Sha256, &digest, &plus_n(&sig)).is_err());
     }
 }
 

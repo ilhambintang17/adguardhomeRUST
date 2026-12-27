@@ -296,7 +296,8 @@ fn extended_tls_config_debug_redacts_private_key_material() {
     };
     let debug = format!("{conf:?}");
     assert!(!debug.contains("private-key-secret"));
-    assert!(!debug.contains("private-key-bytes-secret"));
+    // A `Vec<u8>` is printed as numbers.
+    assert!(!debug.contains(&format!("{:?}", conf.private_key_data.unwrap())));
 }
 
 struct ShutdownWatcher(AtomicUsize);

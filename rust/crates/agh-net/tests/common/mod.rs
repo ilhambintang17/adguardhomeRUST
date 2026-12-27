@@ -49,6 +49,10 @@ pub struct Oracle {
 
 impl Oracle {
     pub fn start(name: &str) -> Self {
+        Self::start_package(name, "./rust/oracle/config")
+    }
+
+    pub fn start_package(name: &str, package: &str) -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .nth(3)
@@ -59,7 +63,7 @@ impl Oracle {
             .current_dir(root)
             .args(["build", "-o"])
             .arg(&exe)
-            .arg("./rust/oracle/config")
+            .arg(package)
             .status()
             .expect("go is needed for the oracle");
         assert!(status.success(), "the oracle does not build");

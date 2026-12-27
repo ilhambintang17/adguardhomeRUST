@@ -63,12 +63,9 @@ impl Time {
     #[must_use]
     pub fn now() -> Self {
         let now = jiff::Timestamp::now();
-        let since_epoch = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
         Self {
             unix: now.as_second(),
-            nanos: since_epoch.subsec_nanos(),
+            nanos: now.subsec_nanosecond().unsigned_abs(),
             offset: agh_os::log::local_time_zone().to_offset(now).seconds(),
         }
     }
@@ -370,8 +367,10 @@ pub struct Certificate {
     pub authority_key_id: Vec<u8>,
     pub subject_key_id: Vec<u8>,
     pub ext_key_usage: Vec<Oid>,
-    pub policies: Vec<Oid>,
-    pub policy_mappings: Vec<(Oid, Oid)>,
+    /// Contents of the policy identifiers.
+    pub policies: Vec<Vec<u8>>,
+    /// Issuer and subject domain policies.
+    pub policy_mappings: Vec<(Vec<u8>, Vec<u8>)>,
     pub require_explicit_policy: Option<u64>,
     pub inhibit_policy_mapping: Option<u64>,
     pub inhibit_any_policy: Option<u64>,
@@ -753,12 +752,9 @@ pub(crate) fn parse_mailbox(value: &str) -> Option<Mailbox> {
             }
             at += 1;
             if b == b'\\' {
-                let escaped = *bytes.get(at)?;
+                // Go takes any byte after a backslash here.
+                local.push(*bytes.get(at)?);
                 at += 1;
-                if !atom(escaped) {
-                    return None;
-                }
-                local.push(escaped);
             } else if atom(b) {
                 local.push(b);
             } else {
@@ -958,7 +954,7 @@ fn parse_name_constraints(cert: &mut Certificate, value: &[u8]) -> Result<bool> 
     Ok(unhandled)
 }
 
-fn parse_policies(value: &[u8]) -> Option<Vec<Oid>> {
+fn parse_policies(value: &[u8]) -> Option<Vec<Vec<u8>>> {
     let mut seq = Reader(value).sequence()?;
     let mut seen: Vec<&[u8]> = Vec::new();
     let mut policies = Vec::new();
@@ -974,21 +970,21 @@ fn parse_policies(value: &[u8]) -> Option<Vec<Oid>> {
             return None;
         }
         seen.push(oid);
-        policies.push(Oid::parse(oid)?);
+        policies.push(oid.to_vec());
     }
     Some(policies)
 }
 
-fn parse_policy_mappings(value: &[u8]) -> Result<Vec<(Oid, Oid)>> {
+/// Like Go, without checks of the identifiers or for trailing data.
+fn parse_policy_mappings(value: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     const BAD: &str = "x509: invalid policy mappings extension";
     let mut seq = Reader(value).sequence().ok_or(BAD)?;
     let mut mappings = Vec::new();
     while !seq.is_empty() {
         let mut pair = seq.sequence().ok_or(BAD)?;
-        mappings.push((pair.oid().ok_or(BAD)?, pair.oid().ok_or(BAD)?));
-        if !pair.is_empty() {
-            return err(BAD);
-        }
+        let issuer = pair.read(der::OID).ok_or(BAD)?;
+        let subject = pair.read(der::OID).ok_or(BAD)?;
+        mappings.push((issuer.to_vec(), subject.to_vec()));
     }
     Ok(mappings)
 }
@@ -1308,7 +1304,7 @@ mod tests {
 
         assert_eq!(
             parse_policies(&policies),
-            Some(vec![Oid(vec![2, 5, 29, 32, 0])])
+            Some(vec![vec![0x55, 0x1d, 0x20, 0x00]])
         );
         assert_eq!(
             parse_policy_constraints(&constraints),
