@@ -854,6 +854,51 @@ async fn dot_upstream_reconnects_after_listener_restart() -> Result<(), Box<dyn 
 }
 
 #[tokio::test]
+async fn dot_upstream_handles_concurrent_requests() -> Result<(), Box<dyn Error>> {
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        ..Config::default()
+    })?);
+    let listeners = proxy
+        .listen(ListenerConfig {
+            tls: vec!["127.0.0.1:0".parse()?],
+            tls_config: Some(Arc::new(server_tls()?)),
+            ..ListenerConfig::default()
+        })
+        .await?;
+    let upstream = Arc::new(DotUpstream::new(
+        listeners.tls[0],
+        "dns.example.com",
+        client_tls(b"")?,
+        std::time::Duration::from_secs(2),
+    ));
+    let mut exchanges = Vec::new();
+    for index in 0..10_u16 {
+        let upstream = Arc::clone(&upstream);
+        exchanges.push(tokio::spawn(async move {
+            let mut request = Msg::default();
+            request.set_question(
+                format!("parallel-{index}.example.test.").into_bytes(),
+                TYPE_A,
+            );
+            request.id = 0x5690 + index;
+            let response = upstream.exchange(&request).await?;
+            if response.id != request.id || response.question != request.question {
+                return Err(agh_dnsproxy::Error::new(
+                    "DoT concurrent response changed question or ID",
+                ));
+            }
+            Ok::<(), agh_dnsproxy::Error>(())
+        }));
+    }
+    for exchange in exchanges {
+        exchange.await??;
+    }
+    listeners.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn dot_upstream_deadlines_a_stalled_pooled_exchange() -> Result<(), Box<dyn Error>> {
     let handler_calls = Arc::new(AtomicUsize::new(0));
     let proxy = Arc::new(Proxy::new(Config {
