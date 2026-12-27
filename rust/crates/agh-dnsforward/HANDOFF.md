@@ -76,3 +76,16 @@ The aarch64 check does not run on this machine: `aws-lc-sys`, pulled in by `agh-
 - `cargo check --target aarch64-unknown-linux-gnu -p agh-dnsforward` — BLOCKED in `aws-lc-sys`: `aarch64-linux-gnu-gcc` is missing. The Rust target is installed.
 
 Remaining: retry the workspace namespace test in an environment that permits `rootlesskit unshare -nm`; retry the aarch64 check where `aarch64-linux-gnu-gcc` is installed; coordinator review and the rest of the project-wide scope gates remain outside this crate task.
+
+## Stop checkpoint 2026-12-28
+
+- Worktree `s1-os` is at WIP test-only commit `749d2286`. It adds direct
+  trailing-slash ClientID and real DoH listener cases; no production change was
+  made in that commit. The Go source baseline and both new Rust tests were not
+  run before stop, so do not claim RED/GREEN or updated parity from them.
+- The earlier crate tests and 600 s differential listed above are author-run
+  evidence, not coordinator reruns. Review found `rust/MAP.md` and the Go test
+  map stale before this stop; the commit updates the crate Go map/HANDOFF only.
+- Workspace `uid_map` and aarch64 C compiler blockers remain. Timeout and
+  cancellation parity remain unverified; their exact private-API test seam is
+  recorded above. No merge to `rust-rewrite` has happened.
