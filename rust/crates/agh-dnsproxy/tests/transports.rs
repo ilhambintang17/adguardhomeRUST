@@ -78,6 +78,35 @@ impl Upstream for RecordedEcho {
     }
 }
 
+struct DelayedSecondHandler(Arc<AtomicUsize>);
+
+impl Handler for DelayedSecondHandler {
+    fn handle<'a>(&'a self, _: &'a Arc<Proxy>, request: Request) -> Handling<'a> {
+        let call = self.0.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async move {
+            if call > 0 {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+            let mut response = Msg::default();
+            response.set_reply(&request.message);
+            Some(response)
+        })
+    }
+}
+
+struct CountedHandler(Arc<AtomicUsize>);
+
+impl Handler for CountedHandler {
+    fn handle<'a>(&'a self, _: &'a Arc<Proxy>, request: Request) -> Handling<'a> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async move {
+            let mut response = Msg::default();
+            response.set_reply(&request.message);
+            Some(response)
+        })
+    }
+}
+
 fn ca_certificate_path() -> std::path::PathBuf {
     let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app-inputs");
     inputs.join("cert.pem")
@@ -163,6 +192,49 @@ async fn doq_listener_answers_one_length_prefixed_query() -> Result<(), Box<dyn 
     assert!(response.response);
     assert_eq!(response.id, request.id);
     assert_eq!(response.question, request.question);
+
+    connection.close(0u32.into(), b"done");
+    endpoint.wait_idle().await;
+    listeners.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn doq_listener_rejects_a_truncated_dns_request_before_handler() -> Result<(), Box<dyn Error>>
+{
+    let handler_calls = Arc::new(AtomicUsize::new(0));
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        handler: Some(Arc::new(CountedHandler(handler_calls.clone()))),
+        ..Config::default()
+    })?);
+    let listeners = proxy
+        .listen(ListenerConfig {
+            doq: vec!["127.0.0.1:0".parse()?],
+            tls_config: Some(Arc::new(server_tls()?)),
+            ..ListenerConfig::default()
+        })
+        .await?;
+    let client_tls = QuicClientConfig::try_from(client_tls(b"doq")?)?;
+    let mut endpoint = Endpoint::client("127.0.0.1:0".parse()?)?;
+    endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(client_tls)));
+    let connection = endpoint
+        .connect(listeners.doq[0], "dns.example.com")?
+        .await?;
+    let (mut send, mut recv) = connection.open_bi().await?;
+    let mut request = Msg::default();
+    request.set_question(b"truncated.example.test.".to_vec(), TYPE_A);
+    let wire = request.pack()?;
+    let truncated_len = wire.len() - wire.len() / 2;
+    assert!(truncated_len > 12);
+    send.write_u16(truncated_len as u16).await?;
+    send.write_all(&wire[..truncated_len]).await?;
+    send.finish()?;
+
+    let read =
+        tokio::time::timeout(std::time::Duration::from_secs(2), recv.read_to_end(65_537)).await?;
+    assert!(read.is_err(), "listener should close an invalid DNS stream");
+    assert_eq!(handler_calls.load(Ordering::Relaxed), 0);
 
     connection.close(0u32.into(), b"done");
     endpoint.wait_idle().await;
@@ -733,6 +805,92 @@ async fn dot_and_doh_http1_http2_upstreams_restore_ids() -> Result<(), Box<dyn E
         assert_eq!(observed_id.load(Ordering::Relaxed), 0);
     }
 
+    listeners.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn dot_upstream_reconnects_after_listener_restart() -> Result<(), Box<dyn Error>> {
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        ..Config::default()
+    })?);
+    let tls = Arc::new(server_tls()?);
+    let first = proxy
+        .listen(ListenerConfig {
+            tls: vec!["127.0.0.1:0".parse()?],
+            tls_config: Some(tls.clone()),
+            ..ListenerConfig::default()
+        })
+        .await?;
+    let address = first.tls[0];
+    let upstream = DotUpstream::new(
+        address,
+        "dns.example.com",
+        client_tls(b"")?,
+        std::time::Duration::from_secs(2),
+    );
+    let mut request = Msg::default();
+    request.set_question(b"restart.example.test.".to_vec(), TYPE_A);
+    for index in 0..10_u16 {
+        request.id = 0x5681 + index;
+        assert_eq!(upstream.exchange(&request).await?.id, request.id);
+    }
+
+    first.shutdown().await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let second = proxy
+        .listen(ListenerConfig {
+            tls: vec![address],
+            tls_config: Some(tls),
+            ..ListenerConfig::default()
+        })
+        .await?;
+    let response = upstream.exchange(&request).await?;
+    assert_eq!(response.id, request.id);
+    assert_eq!(response.question, request.question);
+    second.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn dot_upstream_deadlines_a_stalled_pooled_exchange() -> Result<(), Box<dyn Error>> {
+    let handler_calls = Arc::new(AtomicUsize::new(0));
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        handler: Some(Arc::new(DelayedSecondHandler(handler_calls.clone()))),
+        ..Config::default()
+    })?);
+    let listeners = proxy
+        .listen(ListenerConfig {
+            tls: vec!["127.0.0.1:0".parse()?],
+            tls_config: Some(Arc::new(server_tls()?)),
+            ..ListenerConfig::default()
+        })
+        .await?;
+    let upstream = DotUpstream::new(
+        listeners.tls[0],
+        "dns.example.com",
+        client_tls(b"")?,
+        std::time::Duration::from_millis(75),
+    );
+    let mut request = Msg::default();
+    request.set_question(b"deadline.example.test.".to_vec(), TYPE_A);
+    assert_eq!(
+        upstream.exchange(&request).await?.question,
+        request.question
+    );
+
+    let error = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        upstream.exchange(&request),
+    )
+    .await?
+    .unwrap_err();
+    assert!(error.to_string().contains("i/o timeout"));
+    assert!(handler_calls.load(Ordering::Relaxed) >= 2);
+
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
     listeners.shutdown().await;
     Ok(())
 }
