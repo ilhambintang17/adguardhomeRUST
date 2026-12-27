@@ -31,6 +31,7 @@ type queryLogPayload struct {
 	Cached       bool   `json:"cached"`
 	Upstream     string `json:"upstream"`
 	ClientID     string `json:"client_id"`
+	ServiceName  string `json:"service_name"`
 	AnswerDNSSEC bool   `json:"answer_dnssec"`
 	Status       string `json:"status"`
 	Answer       []struct {
@@ -41,6 +42,10 @@ type queryLogPayload struct {
 	OriginalAnswer []struct {
 		Value string `json:"value"`
 	} `json:"original_answer"`
+	Rules []struct {
+		FilterListID int64  `json:"filter_list_id"`
+		Text         string `json:"text"`
+	} `json:"rules"`
 }
 
 type searchResult struct {
@@ -116,31 +121,31 @@ func TestQueryLogRuntimeCases(t *testing.T) {
 	}
 
 	const matrix = 6
-	byName := decodeSearch(t, rows[matrix].OK.Steps[5].OK)
+	byName := decodeSearch(t, rows[matrix].OK.Steps[6].OK)
 	if len(byName.Data) != 1 || byName.Data[0].Question.Name != "payload.example" || byName.Data[0].ClientInfo.Name != "client-device-main" {
 		t.Fatalf("resolved client-name search = %+v", byName.Data)
 	}
 
-	blocked := decodeSearch(t, rows[matrix].OK.Steps[6].OK)
-	if len(blocked.Data) != 1 || blocked.Data[0].Question.Name != "blocked.example" {
+	blocked := decodeSearch(t, rows[matrix].OK.Steps[7].OK)
+	if got := queryNames(blocked); !equalStrings(got, []string{"service.example", "blocked.example"}) {
 		t.Fatalf("blocked response status must honor Result.IsFiltered: %+v", blocked.Data)
 	}
 
-	filtered := decodeSearch(t, rows[matrix].OK.Steps[7].OK)
-	if got := queryNames(filtered); !equalStrings(got, []string{"blocked.example", "allowlisted.example", "filtered-not-found.example"}) {
+	filtered := decodeSearch(t, rows[matrix].OK.Steps[8].OK)
+	if got := queryNames(filtered); !equalStrings(got, []string{"service.example", "blocked.example", "allowlisted.example", "filtered-not-found.example"}) {
 		t.Fatalf("filtered response status = %v", got)
 	}
-	whitelisted := decodeSearch(t, rows[matrix].OK.Steps[8].OK)
+	whitelisted := decodeSearch(t, rows[matrix].OK.Steps[9].OK)
 	if got := queryNames(whitelisted); !equalStrings(got, []string{"allowlisted.example"}) {
 		t.Fatalf("whitelisted response status = %v", got)
 	}
-	processed := decodeSearch(t, rows[matrix].OK.Steps[9].OK)
+	processed := decodeSearch(t, rows[matrix].OK.Steps[10].OK)
 	if got := queryNames(processed); !equalStrings(got, []string{"payload.example", "filtered-not-found.example"}) {
 		t.Fatalf("processed response status = %v", got)
 	}
-	all := decodeSearch(t, rows[matrix].OK.Steps[10].OK)
-	if len(all.Data) != 5 {
-		t.Fatalf("full HTTP querylog response has %d records, want 5", len(all.Data))
+	all := decodeSearch(t, rows[matrix].OK.Steps[11].OK)
+	if len(all.Data) != 6 {
+		t.Fatalf("full HTTP querylog response has %d records, want 6", len(all.Data))
 	}
 	var payload queryLogPayload
 	for _, row := range all.Data {
@@ -149,8 +154,24 @@ func TestQueryLogRuntimeCases(t *testing.T) {
 		}
 		payload = row
 	}
-	if payload.Reason != "NotFilteredNotFound" || payload.ElapsedMS != "12" || payload.Client != "192.0.2.5" || payload.ClientProto != "doh" || !payload.Cached || payload.Upstream != "127.0.0.1:53" || payload.ClientID != "device-main" || !payload.AnswerDNSSEC || payload.Status != "NOERROR" || len(payload.Answer) != 1 || payload.Answer[0].Value != "203.0.113.1" || len(payload.OriginalAnswer) != 1 || payload.OriginalAnswer[0].Value != "203.0.113.2" {
+	if payload.Reason != "NotFilteredNotFound" || payload.ElapsedMS != "12" || payload.Client != "192.0.2.6" || payload.ClientProto != "doh" || !payload.Cached || payload.Upstream != "127.0.0.1:53" || payload.ClientID != "device-main" || !payload.AnswerDNSSEC || payload.Status != "NOERROR" || len(payload.Answer) != 1 || payload.Answer[0].Type != "A" || payload.Answer[0].Value != "203.0.113.1" || payload.Answer[0].TTL != 60 || len(payload.OriginalAnswer) != 1 || payload.OriginalAnswer[0].Value != "203.0.113.2" {
 		t.Fatalf("full HTTP querylog payload = %+v", payload)
+	}
+	var blockedPayload queryLogPayload
+	var servicePayload queryLogPayload
+	for _, row := range all.Data {
+		switch row.Question.Name {
+		case "blocked.example":
+			blockedPayload = row
+		case "service.example":
+			servicePayload = row
+		}
+	}
+	if len(blockedPayload.Rules) != 1 || blockedPayload.Rules[0].FilterListID != 4 || blockedPayload.Rules[0].Text != "||blocked.example^" {
+		t.Fatalf("HTTP filtering rule payload = %+v", blockedPayload.Rules)
+	}
+	if servicePayload.ServiceName != "games" {
+		t.Fatalf("HTTP blocked service payload = %+v", servicePayload)
 	}
 
 	rotated := decodeSearch(t, rows[7].OK.Steps[0].OK)
