@@ -8,13 +8,15 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use agh_base::netip::Addr;
+use agh_base::netip::{Addr, Prefix};
 use agh_dnsforward::*;
 use agh_dnsmsg::{
     Msg, RCODE_NAME_ERROR, RCODE_NOT_IMPLEMENTED, RCODE_SERVER_FAILURE, RData, SvcbParam, TYPE_A,
     TYPE_AAAA, TYPE_ANY, TYPE_CNAME, TYPE_HTTPS, TYPE_NS, TYPE_PTR, TYPE_SVCB,
 };
-use agh_dnsproxy::{CustomUpstreamConfig, PlainUpstream, Protocol, Routes, Upstream};
+use agh_dnsproxy::{
+    Config as ProxyConfig, CustomUpstreamConfig, PlainUpstream, Protocol, Proxy, Routes, Upstream,
+};
 use serde_json::{Value, json};
 use support::*;
 
@@ -770,4 +772,109 @@ fn client_id_of_https_prefers_the_path() {
     );
     assert_eq!(get(None, None, "cli.example.com"), ok("cli"));
     assert_eq!(get(None, None, "example.com"), ok(""));
+}
+
+/// An upstream that never answers, and one that does.
+async fn with_fallback(records: Value, config: Config) -> World {
+    let main = stub(json!([{"host": "a.example", "drop": true}])).await;
+    let udp = |addr| -> Arc<dyn Upstream> {
+        Arc::new(PlainUpstream::udp(addr, Duration::from_millis(200)))
+    };
+    let fallback = udp(stub(records).await);
+    let config = Config {
+        fallbacks: vec![fallback.address().to_owned()],
+        ..config
+    };
+    let filter = Arc::new(FakeFilter::new(&filtering("default", &[]), &Value::Null));
+    let mut w = world_with(config, main, filter, |_| {});
+    w.proxy = Arc::new(
+        Proxy::new(ProxyConfig {
+            upstreams: vec![udp(main)],
+            fallbacks: vec![fallback],
+            handler: Some(w.server.clone()),
+            ..ProxyConfig::default()
+        })
+        .unwrap(),
+    );
+    w
+}
+
+fn bogus() -> Vec<Prefix> {
+    ["192.0.2.66/32", "64:ff9b::/96"]
+        .map(|p| Prefix::parse(p).unwrap())
+        .to_vec()
+}
+
+#[tokio::test]
+async fn bogus_nxdomain_spares_fallback_answers() {
+    let config = Config {
+        bogus_nxdomain: bogus(),
+        ..Config::default()
+    };
+    let records = json!([{"host": "a.example", "a": ["192.0.2.66"]}]);
+    let w = with_fallback(records.clone(), config.clone()).await;
+    let resp = ask(&w, "a.example", TYPE_A).await;
+    assert_eq!(data(&resp), [v4(192, 0, 2, 66)]);
+
+    // The same answer of a main upstream is bogus.
+    let w = world(config, &filtering("default", &[]), records, |_| {}).await;
+    let resp = ask(&w, "a.example", TYPE_A).await;
+    assert_eq!(resp.rcode, RCODE_NAME_ERROR);
+}
+
+#[tokio::test]
+async fn bogus_nxdomain_spares_dns64_answers() {
+    let config = Config {
+        bogus_nxdomain: bogus(),
+        use_dns64: true,
+        ..Config::default()
+    };
+    let records = json!([{"host": "a.example", "a": ["192.0.2.1"]}]);
+    let w = world(config, &filtering("default", &[]), records, |_| {}).await;
+    let resp = ask(&w, "a.example", TYPE_AAAA).await;
+    assert_eq!(data(&resp), [v6("64:ff9b::c000:201")]);
+}
+
+/// Over an encrypted listener the ClientID comes from the connection.
+#[tokio::test]
+async fn connections_carry_the_client_id() {
+    let config = Config {
+        server_name: ServerName {
+            name: "dns.example".into(),
+            strict: true,
+        },
+        disallowed_clients: vec!["kid".into()],
+        ..Config::default()
+    };
+    let records = json!([{"host": "a.example", "a": ["192.0.2.1"]}]);
+    let w = world(config, &filtering("default", &[]), records, |_| {}).await;
+    let from = |sni: Option<&str>, host: &str, path: &str| {
+        Transport::from_connection(sni.map(str::to_owned), host.into(), path)
+    };
+    for (protocol, transport, want) in [
+        (Protocol::Tls, from(Some("dns.example"), "", ""), RCODE_OK),
+        (Protocol::Tls, from(Some("kid.dns.example"), "", ""), REFUSED),
+        (Protocol::Quic, from(Some("KID.dns.example"), "", ""), REFUSED),
+        (Protocol::Https, from(Some("dns.example"), "", "/dns-query/k%69d"), REFUSED),
+        (Protocol::Https, from(None, "dns.example", "/dns-query"), RCODE_OK),
+    ] {
+        let req = request(query("a.example", TYPE_A), protocol, LOCAL);
+        let resp = w
+            .server
+            .handle_connection(&w.proxy, req, transport)
+            .await
+            .unwrap();
+        assert_eq!(resp.rcode, want, "{protocol:?}");
+    }
+}
+
+#[test]
+fn doh_paths_give_the_client_id_of_their_route() {
+    let id = |path| Transport::from_connection(None, String::new(), path).path_client_id;
+    for path in ["/dns-query", "/dns-query/", "/dns-query/a/b", "/other/a"] {
+        assert_eq!(id(path), None, "{path}");
+    }
+    assert_eq!(id("/dns-query/cli"), Some("cli".into()));
+    assert_eq!(id("/dns-query/%63li"), Some("cli".into()));
+    assert_eq!(id("/dns-query/%zz"), Some("%zz".into()));
 }

@@ -331,12 +331,55 @@ impl Filtering for FakeFilter {
         }
     }
 
-    fn check_host(
+    fn check_host<'a>(
+        &'a self,
+        host: &'a [u8],
+        qtype: u16,
+        setts: &'a Settings,
+    ) -> CheckFuture<'a> {
+        Box::pin(async move {
+            // The real filter waits for the hash lookups.
+            tokio::task::yield_now().await;
+            self.check(host, qtype, setts)
+        })
+    }
+
+    fn check_host_rules(
         &self,
         host: &[u8],
         qtype: u16,
         setts: &Settings,
     ) -> Result<FilterResult, String> {
+        self.rules(host, qtype, setts)
+    }
+
+    fn blocking_mode(&self) -> BlockingMode {
+        self.mode.clone()
+    }
+
+    fn blocked_response_ttl(&self) -> u32 {
+        0
+    }
+
+    fn safe_browsing_block_host(&self) -> String {
+        self.safe_browsing_host.clone()
+    }
+
+    fn parental_block_host(&self) -> String {
+        self.parental_host.clone()
+    }
+
+    fn protection_status(&self) -> (bool, Option<SystemTime>) {
+        *self.protection.lock().expect("lock")
+    }
+
+    fn resume_protection(&self) {
+        *self.protection.lock().expect("lock") = (true, None);
+    }
+}
+
+impl FakeFilter {
+    fn check(&self, host: &[u8], qtype: u16, setts: &Settings) -> Result<FilterResult, String> {
         let name = String::from_utf8_lossy(host).to_lowercase();
         if name.is_empty() {
             return Ok(FilterResult::default());
@@ -360,7 +403,7 @@ impl Filtering for FakeFilter {
         {
             return Ok(res);
         }
-        let res = self.check_host_rules(name.as_bytes(), qtype, setts)?;
+        let res = self.rules(name.as_bytes(), qtype, setts)?;
         if res.reason != Reason::NotFilteredNotFound {
             return Ok(res);
         }
@@ -405,7 +448,7 @@ impl Filtering for FakeFilter {
         Ok(res)
     }
 
-    fn check_host_rules(
+    fn rules(
         &self,
         host: &[u8],
         qtype: u16,
@@ -476,30 +519,6 @@ impl Filtering for FakeFilter {
                 vec![rule(h.text, h.list_id, None)],
             )
         }))
-    }
-
-    fn blocking_mode(&self) -> BlockingMode {
-        self.mode.clone()
-    }
-
-    fn blocked_response_ttl(&self) -> u32 {
-        0
-    }
-
-    fn safe_browsing_block_host(&self) -> String {
-        self.safe_browsing_host.clone()
-    }
-
-    fn parental_block_host(&self) -> String {
-        self.parental_host.clone()
-    }
-
-    fn protection_status(&self) -> (bool, Option<SystemTime>) {
-        *self.protection.lock().expect("lock")
-    }
-
-    fn resume_protection(&self) {
-        *self.protection.lock().expect("lock") = (true, None);
     }
 }
 

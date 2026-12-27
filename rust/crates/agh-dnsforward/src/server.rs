@@ -56,6 +56,9 @@ pub struct Config {
     pub bogus_nxdomain: Vec<Prefix>,
     pub ecs: bool,
     pub ecs_override: Option<IpAddr>,
+    /// The addresses of the fallback upstreams of the proxy, as
+    /// `Upstream::address` gives them.
+    pub fallbacks: Vec<String>,
 }
 
 /// The parts of the application the server calls.
@@ -695,6 +698,7 @@ impl Server {
             .parts
             .filtering
             .check_host(host, ctx.qtype(), &ctx.setts)
+            .await
             .map_err(|err| format!("checking host \"{}\": {err}", String::from_utf8_lossy(host)))?;
         ctx.result = res.clone();
 
@@ -854,14 +858,20 @@ impl Server {
 
         if let Some(upstream) = &resolution.upstream {
             upstream.address().clone_into(&mut ctx.upstream);
+            // The proxy does not report the failed exchanges yet.
             ctx.upstream_stats.push(UpstreamStat {
                 address: ctx.upstream.clone(),
                 duration: elapsed,
                 cached: false,
+                failed: false,
             });
         }
         ctx.cached = resolution.cached;
-        if self.is_bogus(&ctx.req, &resolution.message) {
+        // Go checks neither the answers of fallbacks nor synthesized ones.
+        if !self.conf.fallbacks.contains(&ctx.upstream)
+            && !self.is_synthesized(&ctx.req, &resolution.message)
+            && self.is_bogus(&ctx.req, &resolution.message)
+        {
             resolution.message = self.msgs().nxdomain(&ctx.req);
             resolution.message.compress = true;
         }
@@ -871,6 +881,29 @@ impl Server {
         ctx.res = Some(resolution.message);
 
         Flow::Next
+    }
+
+    /// Whether DNS64 made the answer: the proxy drops the addresses of its
+    /// prefixes from the upstream ones.
+    fn is_synthesized(&self, req: &Msg, resp: &Msg) -> bool {
+        let Some(first) = self.dns64_prefix else {
+            return false;
+        };
+        let prefixes = if self.conf.dns64_prefixes.is_empty() {
+            std::slice::from_ref(&first)
+        } else {
+            &self.conf.dns64_prefixes
+        };
+
+        req.question.first().is_some_and(|q| q.qtype == TYPE_AAAA)
+            && resp
+                .answer
+                .iter()
+                .filter_map(|r| answer_ip(&r.data))
+                .any(|ip| {
+                    let ip = base_addr(ip);
+                    prefixes.iter().any(|p| p.contains(ip.clone()))
+                })
     }
 
     /// `proxy.isBogusNXDomain`.
@@ -1058,6 +1091,7 @@ impl Server {
                 && log.should_log(&host, qtype, qclass, ids)
         });
         let logged = query_log.is_some();
+        let (upstream, cached) = logged_upstream(&ctx.upstream_stats, &ctx.upstream, ctx.cached);
         if let Some(log) = query_log {
             log.add(QueryLogEntry {
                 question: &ctx.req,
@@ -1074,9 +1108,9 @@ impl Server {
                     Protocol::Dnscrypt => ClientProto::DnsCrypt,
                     Protocol::Udp | Protocol::Tcp => ClientProto::Plain,
                 },
-                upstream: &ctx.upstream,
+                upstream,
                 elapsed,
-                cached: ctx.cached,
+                cached,
                 authenticated_data: ctx.response_ad,
             });
         }
@@ -1165,6 +1199,19 @@ impl Server {
     }
 }
 
+/// The upstream and the cache mark of the query log, as `logQuery` picks them:
+/// a cached answer names the upstream of its only statistics entry.
+fn logged_upstream<'a>(
+    stats: &'a [UpstreamStat],
+    resolved: &'a str,
+    cached: bool,
+) -> (&'a str, bool) {
+    match stats {
+        [only] if only.cached => (&only.address, true),
+        _ => (resolved, cached),
+    }
+}
+
 /// `hostFromPTR`: the target with the longest TTL.
 fn host_from_ptr(resp: &Msg) -> Result<(String, Duration), String> {
     if resp.rcode != RCODE_SUCCESS && resp.rcode != RCODE_NAME_ERROR {
@@ -1189,30 +1236,58 @@ fn host_from_ptr(resp: &Msg) -> Result<(String, Duration), String> {
     Ok((host, Duration::from_secs(ttl.into())))
 }
 
+impl Server {
+    /// [`Handler::handle`] for a listener that knows the TLS or HTTP side of
+    /// the connection.
+    pub async fn handle_connection(
+        &self,
+        proxy: &Arc<Proxy>,
+        request: Request,
+        transport: Transport,
+    ) -> Option<Msg> {
+        // dnsproxy refuses ANY itself; its Rust port cannot use the server's
+        // message constructor, so it is done here.
+        let message = &request.message;
+        if self.conf.refuse_any && message.question.first().is_some_and(|q| q.qtype == TYPE_ANY) {
+            let mut resp = Msg::default();
+            resp.set_rcode(message, RCODE_NOT_IMPLEMENTED);
+            resp.recursion_available = true;
+            if message.edns0().is_some() {
+                resp.set_edns0(1452, false);
+            }
+
+            return Some(resp);
+        }
+        let query = self.query(&request, transport);
+
+        self.serve(proxy, query).await.response
+    }
+}
+
 impl Handler for Server {
     fn handle<'a>(&'a self, proxy: &'a Arc<Proxy>, request: Request) -> Handling<'a> {
-        Box::pin(async move {
-            // dnsproxy refuses ANY itself; its Rust port cannot use the
-            // server's message constructor, so it is done here.
-            let message = &request.message;
-            if self.conf.refuse_any
-                && message
-                    .question
-                    .first()
-                    .is_some_and(|q| q.qtype == TYPE_ANY)
-            {
-                let mut resp = Msg::default();
-                resp.set_rcode(message, RCODE_NOT_IMPLEMENTED);
-                resp.recursion_available = true;
-                if message.edns0().is_some() {
-                    resp.set_edns0(1452, false);
-                }
+        // The request of the proxy carries no connection information yet.
+        Box::pin(self.handle_connection(proxy, request, Transport::default()))
+    }
+}
 
-                return Some(resp);
-            }
-            let query = self.query(&request, Transport::default());
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-            self.serve(proxy, query).await.response
-        })
+    #[test]
+    fn cached_answers_log_the_cached_upstream() {
+        let stat = |cached| UpstreamStat {
+            address: "1.2.3.4:53".into(),
+            duration: Duration::ZERO,
+            cached,
+            failed: false,
+        };
+        assert_eq!(logged_upstream(&[stat(true)], "", true), ("1.2.3.4:53", true));
+        assert_eq!(logged_upstream(&[stat(false)], "a", false), ("a", false));
+        assert_eq!(
+            logged_upstream(&[stat(true), stat(false)], "b", false),
+            ("b", false)
+        );
     }
 }

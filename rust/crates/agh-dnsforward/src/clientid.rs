@@ -18,6 +18,52 @@ pub struct Transport {
     pub path_client_id: Option<String>,
 }
 
+impl Transport {
+    /// Builds the transport from what a listener knows: the server name of the
+    /// handshake, the authority or `Host` header, and the still
+    /// percent-encoded path of a DoH request.
+    pub fn from_connection(
+        tls_server_name: Option<String>,
+        http_host: String,
+        http_path: &str,
+    ) -> Self {
+        // The routes of AdGuard Home are `/dns-query` and
+        // `/dns-query/{ClientID}`.
+        let path_client_id = http_path
+            .strip_prefix("/dns-query/")
+            .filter(|id| !id.is_empty() && !id.contains('/'))
+            .map(unescape);
+
+        Self {
+            tls_server_name,
+            http_host,
+            path_client_id,
+        }
+    }
+}
+
+/// Decodes a path segment; broken escapes are left, and fail validation.
+fn unescape(segment: &str) -> String {
+    let mut out = Vec::with_capacity(segment.len());
+    let mut rest = segment.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let decoded = match (first, tail) {
+            (b'%', [a, b, ..]) => (*a as char)
+                .to_digit(16)
+                .zip((*b as char).to_digit(16))
+                .and_then(|(a, b)| u8::try_from(a * 16 + b).ok()),
+            _ => None,
+        };
+        rest = match decoded {
+            Some(_) => &tail[2..],
+            None => tail,
+        };
+        out.push(decoded.unwrap_or(*first));
+    }
+
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// TLS settings the ClientID depends on.
 #[derive(Debug, Clone, Default)]
 pub struct ServerName {

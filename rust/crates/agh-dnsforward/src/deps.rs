@@ -2,6 +2,8 @@
 //! follows the Go interface or the methods of the Go type it stands for; the
 //! owning crates implement them.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -109,15 +111,24 @@ pub enum BlockingMode {
     },
 }
 
+/// The answer of [`Filtering::check_host`].
+pub type CheckFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<FilterResult, String>> + Send + 'a>>;
+
 /// The methods of `filtering.DNSFilter` the DNS server calls.
 pub trait Filtering: Send + Sync {
     /// `Settings`.
     fn settings(&self) -> Settings;
     /// `ApplyAdditionalFiltering`.
     fn apply_additional_filtering(&self, client_ip: IpAddr, client_id: &str, setts: &mut Settings);
-    /// `CheckHost`; `host` has no trailing dot.
-    fn check_host(&self, host: &[u8], qtype: u16, setts: &Settings)
-    -> Result<FilterResult, String>;
+    /// `CheckHost`; `host` has no trailing dot.  It may wait for the safe
+    /// browsing and parental control lookups.
+    fn check_host<'a>(
+        &'a self,
+        host: &'a [u8],
+        qtype: u16,
+        setts: &'a Settings,
+    ) -> CheckFuture<'a>;
     /// `CheckHostRules`.
     fn check_host_rules(
         &self,
@@ -231,6 +242,8 @@ pub struct UpstreamStat {
     pub address: String,
     pub duration: Duration,
     pub cached: bool,
+    /// The lookup returned an error; the statistics skip it.
+    pub failed: bool,
 }
 
 /// `stats.Entry`.
