@@ -133,7 +133,12 @@ func TestDHCPServiceConfigValidationOracle(t *testing.T) {
 		{name: "nil", input: nil, want: "no value"},
 		{name: "disabled", input: &frameValidationConfig{Enabled: false}, want: ""},
 		{name: "valid", input: valid(), want: ""},
-		{name: "v6_only", input: func() *frameValidationConfig { c := valid(); c.Interfaces[0].V4.Enabled = false; c.Interfaces[0].V6 = validEnabledV6(); return c }(), want: ""},
+		{name: "v6_only", input: func() *frameValidationConfig {
+			c := valid()
+			c.Interfaces[0].V4.Enabled = false
+			c.Interfaces[0].V6 = validEnabledV6()
+			return c
+		}(), want: ""},
 		{name: "no_database", input: func() *frameValidationConfig { c := valid(); c.Missing = []string{"database"}; return c }(), want: "conf.Database: no value"},
 		{name: "no_address_checker", input: func() *frameValidationConfig { c := valid(); c.Missing = []string{"address_checker"}; return c }(), want: "conf.AddressChecker: no value"},
 		{name: "no_logger", input: func() *frameValidationConfig { c := valid(); c.Missing = []string{"logger"}; return c }(), want: "conf.Logger: no value"},

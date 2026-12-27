@@ -121,6 +121,7 @@ func TestDHCPv4FrameOracleLeaseTransitions(t *testing.T) {
 		require.Len(t, got.Responses, 1)
 		assert.Nil(t, got.Responses[0])
 		assert.Empty(t, got.Leases)
+		assert.NotContains(t, string(got.File), `"ip": "192.0.2.100"`)
 	})
 
 	t.Run("decline_blocks_address_without_reply", func(t *testing.T) {

@@ -1,6 +1,6 @@
 # Scope 6 · DHCP
 
-Startup aplikasi Go memasang `dhcpd.Create` dan memuat `data/leases.json` sebelum server mulai melayani paket. Lease statis tetap dipakai ketika DHCP dinonaktifkan. Implementasi `dhcpsvc.DHCPServer` menyediakan index lease dan pemrosesan frame melalui `NetworkDeviceManager` yang dapat diganti. Port harus menguji kontrak kedua paket dan perilaku aplikasi dengan fixture yang sama.
+Startup aplikasi Go memasang `dhcpd.Create` dan memuat `data/leases.json` sebelum server mulai melayani paket. Lease statis tetap dipakai ketika DHCP dinonaktifkan. Paket yang melayani DHCP di aplikasi adalah `internal/dhcpd` lama. `dhcpsvc.DHCPServer` belum dipakai aplikasi: `dhcpsvc.New` hanya dipanggil oleh tes. Port harus menyamai perilaku `dhcpd`; operasi `dhcpsvc` hanya acuan layanan yang akan datang.
 
 | Bagian | Sumber Go | Kasus |
 |---|---|---|
@@ -12,6 +12,10 @@ Startup aplikasi Go memasang `dhcpd.Create` dan memuat `data/leases.json` sebelu
 | Integrasi | `internal/dhcpd/http*.go`, `internal/dnsforward` | Route CRUD lease, status/config, pencarian DNS host dan PTR, serta sinyal perubahan lease untuk klien runtime. |
 
 ## Oracle tanpa socket
+
+Operasi `legacy` menjalankan handler v4/v6 `internal/dhcpd` lewat `go test -overlay` (harness `rust/oracle/dhcp/legacy/harness.go.overlay`) dengan koneksi perekam dan jam virtual `testing/synctest` mulai 2000-01-01T00:00:00Z. Keluarannya per langkah: `outcome`, setiap tulisan (tujuan dan byte; frame Ethernet untuk unicast MAC), error yang di-log, notifikasi lease, dan isi `leases.json`. Format langkah ada di [HANDOFF.md](../oracle/dhcp/HANDOFF.md). Probe konflik ICMP lama tidak diuji karena mengirim paket nyata.
+
+Operasi `icmp_check` menjalankan `dhcpsvc.ICMPAddressChecker` dengan koneksi palsu. File lease hasil `dhcpsvc` dinormalisasi: baris dengan hostname sama diurutkan menurut IP lalu MAC.
 
 `go run ./rust/oracle/dhcp` membaca JSONL. `file` berisi byte `leases.json` dalam base64. Operasi `legacy_db` memakai `dhcpd.Create` dengan server nonaktif. Operasi `service_db` memakai pembaca JSON `dhcpsvc`. Keduanya mengurutkan hasil berdasarkan IP karena aplikasi tidak menjamin urutan lease.
 

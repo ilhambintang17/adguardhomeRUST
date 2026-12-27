@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -74,6 +75,27 @@ type frameResult struct {
 	Leases        []*dhcpsvc.Lease `json:"leases"`
 	File          []byte           `json:"file"`
 	AddressChecks []netip.Addr     `json:"address_checks,omitempty"`
+	// Errors has the error records logged while handling each frame.
+	Errors  [][]string     `json:"errors"`
+	Actions []answer       `json:"actions,omitempty"`
+	Lookups []lookupResult `json:"lookups,omitempty"`
+}
+
+// frameAction is a lease change made between two frames.
+type frameAction struct {
+	step
+	BeforeFrame int `json:"before_frame"`
+}
+
+type lookupQuery struct {
+	IP   netip.Addr `json:"ip"`
+	Host string     `json:"host"`
+}
+
+type lookupResult struct {
+	Host string     `json:"host"`
+	IP   netip.Addr `json:"ip"`
+	MAC  string     `json:"mac"`
 }
 
 type frameAddressChecker struct {
@@ -220,6 +242,14 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 		return result, fmt.Errorf("unknown frame operation %q", req.Op)
 	}
 
+	if req.RangeStart.IsValid() {
+		if ifaceConf.IPv4.Enabled {
+			ifaceConf.IPv4.RangeStart, ifaceConf.IPv4.RangeEnd = req.RangeStart, req.RangeEnd
+		} else {
+			ifaceConf.IPv6.RangeStart, ifaceConf.IPv6.RangeEnd = req.RangeStart, req.RangeEnd
+		}
+	}
+
 	dir, err := os.MkdirTemp("", "agh-dhcp-frame-oracle-")
 	if err != nil {
 		return result, err
@@ -252,8 +282,9 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 			return result, fmt.Errorf("storing initial leases: %w", err)
 		}
 	}
+	sink := &errorSink{}
 	srv, err := dhcpsvc.New(ctx, &dhcpsvc.Config{
-		Logger:               logger,
+		Logger:               slog.New(sink),
 		Enabled:              true,
 		LocalDomainName:      "local",
 		AddressChecker:       addressChecker,
@@ -275,6 +306,16 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 
 	result.Responses = make([][]byte, 0, len(frames))
 	for i, frame := range frames {
+		for _, a := range req.Actions {
+			if a.BeforeFrame == i {
+				result.Actions = append(result.Actions, outcome(executeStep(ctx, srv, a.step)))
+			}
+		}
+		if i > 0 {
+			result.Errors = append(result.Errors, sink.take())
+		} else {
+			sink.take()
+		}
 		manager.dev.in <- frame
 		if i < len(req.NoResponse) && req.NoResponse[i] {
 			select {
@@ -297,6 +338,14 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 		return result, err
 	}
 
+	result.Errors = append(result.Errors, sink.take())
+	for _, q := range req.Lookups {
+		result.Lookups = append(result.Lookups, lookupResult{
+			Host: srv.HostByIP(ctx, q.IP),
+			IP:   srv.IPByHost(ctx, q.Host),
+			MAC:  srv.MACByIP(ctx, q.IP).String(),
+		})
+	}
 	result.Leases = ordered(srv.Leases(ctx))
 	if injectedChecker != nil {
 		result.AddressChecks = append([]netip.Addr(nil), injectedChecker.checks...)
@@ -305,6 +354,10 @@ func executeFrame(_ context.Context, req request) (result frameResult, err error
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	}
+	if err != nil {
+		return result, err
+	}
+	result.File, err = canonicalDB(result.File)
 
 	return result, err
 }

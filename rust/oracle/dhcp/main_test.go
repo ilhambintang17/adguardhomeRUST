@@ -215,6 +215,20 @@ func TestHTTPRouteCalls(t *testing.T) {
 	})
 	require.Contains(t, got.Calls[3].Body, "client-updated")
 	require.Contains(t, got.Calls[3].Body, "192.0.2.102")
+
+	// The file follows each change: add, update, remove, then reset removes it.
+	file := func(i int) string {
+		require.NotNil(t, got.Calls[i].File, "call %d", i)
+
+		return *got.Calls[i].File
+	}
+	require.Nil(t, got.Calls[0].File)
+	require.Contains(t, file(1), `"ip":"192.0.2.101","hostname":"client"`)
+	require.Contains(t, file(2), `"ip":"192.0.2.102","hostname":"client-updated"`)
+	require.NotContains(t, file(2), "192.0.2.101")
+	require.Equal(t, `{"version":1,"leases":[]}`, file(4))
+	require.Equal(t, `{"version":1,"leases":[]}`, file(5))
+	require.Nil(t, got.Calls[9].File)
 }
 
 func TestHTTPRouteValidationCalls(t *testing.T) {
@@ -264,6 +278,10 @@ func TestHTTPStaticLeaseRoutes(t *testing.T) {
 	var got httpResult
 	require.NoError(t, json.Unmarshal(res.OK, &got))
 	require.Len(t, got.Calls, 10)
+	require.NotNil(t, got.Calls[9].File)
+	for _, ip := range []string{"192.0.2.103", "192.0.2.102", "192.0.2.104", "2001:db8::102"} {
+		require.Contains(t, *got.Calls[9].File, `"ip":"`+ip+`"`)
+	}
 	wantStatus := []int{200, 400, 200, 400, 400, 400, 200, 200, 200, 200}
 	for i, want := range wantStatus {
 		require.Equal(t, want, got.Calls[i].Status, "call %d: %s", i, got.Calls[i].Body)

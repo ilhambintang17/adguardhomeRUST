@@ -105,6 +105,10 @@ func executeScript(ctx context.Context, db dhcpsvc.Database, path string, steps 
 	if os.IsNotExist(err) {
 		err = nil
 	}
+	if err != nil {
+		return result, err
+	}
+	result.File, err = canonicalDB(result.File)
 
 	return result, err
 }

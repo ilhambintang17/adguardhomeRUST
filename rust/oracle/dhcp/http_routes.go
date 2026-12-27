@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -29,6 +32,9 @@ type httpRoute struct {
 type httpReply struct {
 	Status int    `json:"status"`
 	Body   string `json:"body"`
+	// File is leases.json as written by the server after the call, nil if it
+	// does not exist.
+	File *string `json:"file"`
 }
 
 type httpResult struct {
@@ -85,10 +91,16 @@ func executeHTTP(ctx context.Context, req request, dir string) (result httpResul
 		r := httptest.NewRequest(call.Method, call.Path, strings.NewReader(call.Body))
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
-		result.Calls = append(result.Calls, httpReply{
-			Status: w.Code,
-			Body:   w.Body.String(),
-		})
+		reply := httpReply{Status: w.Code, Body: w.Body.String()}
+		data, readErr := os.ReadFile(filepath.Join(dir, fileName))
+		switch {
+		case readErr == nil:
+			file := string(data)
+			reply.File = &file
+		case !errors.Is(readErr, os.ErrNotExist):
+			return result, readErr
+		}
+		result.Calls = append(result.Calls, reply)
 	}
 
 	return result, nil

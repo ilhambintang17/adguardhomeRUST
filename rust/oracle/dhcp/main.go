@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -34,6 +35,11 @@ type request struct {
 	V6Options          []frameV6Option            `json:"v6_options"`
 	Validation         *frameValidationConfig     `json:"validation"`
 	ICMPValidation     *frameICMPValidationConfig `json:"icmp_validation"`
+	ICMP               *icmpScript                `json:"icmp"`
+	Actions            []frameAction              `json:"actions"`
+	Lookups            []lookupQuery              `json:"lookups"`
+	RangeStart         netip.Addr                 `json:"range_start"`
+	RangeEnd           netip.Addr                 `json:"range_end"`
 }
 
 type answer struct {
@@ -137,6 +143,8 @@ func execute(ctx context.Context, req request) (v any, err error) {
 		}()
 
 		return executeHTTP(ctx, req, dir)
+	case "icmp_check":
+		return executeICMP(ctx, req.ICMP)
 	case "v4_frame", "v6_frame":
 		return executeFrame(ctx, req)
 	default:
@@ -153,6 +161,8 @@ func run(ctx context.Context, in io.Reader, out io.Writer) (err error) {
 		var res answer
 		if err = json.Unmarshal(lines.Bytes(), &req); err != nil {
 			res.Err = err.Error()
+		} else if req.Op == "legacy" {
+			res = outcome(executeLegacy(ctx, lines.Bytes()))
 		} else {
 			res = outcome(execute(ctx, req))
 		}
@@ -165,7 +175,8 @@ func run(ctx context.Context, in io.Reader, out io.Writer) (err error) {
 }
 
 func main() {
-	if err := run(context.Background(), os.Stdin, os.Stdout); err != nil {
+	err := run(context.Background(), os.Stdin, os.Stdout)
+	if err = errors.Join(err, legacy.close()); err != nil {
 		fmt.Fprintln(os.Stderr, "dhcp oracle:", err)
 		os.Exit(1)
 	}
