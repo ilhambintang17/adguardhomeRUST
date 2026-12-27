@@ -27,7 +27,9 @@ pub mod safesearch;
 #[path = "../../agh-urlfilter/src/suffix.rs"]
 mod suffix;
 
-pub use blocked::{BlockedServices, Service, ServiceEntry, all_services, service_groups};
+pub use blocked::{
+    BlockedServices, Service, ServiceEntry, all_services, service_entry, service_groups,
+};
 pub use dnsfilter::{
     ApplyClientFiltering, BlockingMode, Config, DnsFilter, Settings, apply_service_list,
 };

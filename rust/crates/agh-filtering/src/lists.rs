@@ -821,3 +821,57 @@ impl DnsFilter {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    //! Ported from `path_unix_internal_test.go` and
+    //! `idgenerator_internal_test.go`.
+
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::dnsfilter::Config;
+    use crate::http::{HttpClient, HttpFuture, HttpResponse};
+
+    struct NoClient;
+
+    impl HttpClient for NoClient {
+        fn get<'a>(&'a self, _: &'a str) -> HttpFuture<'a, HttpResponse> {
+            Box::pin(async { Err(agh_base::Error::msg("no network")) })
+        }
+    }
+
+    #[test]
+    fn paths_match_patterns() {
+        const FILE: &str = "/path/to/file.txt";
+        const OTHER: &str = "/otherpath/to/file.txt";
+        for (globs, want) in [
+            (vec![], false),
+            (vec![FILE, OTHER], true),
+            (vec![OTHER], false),
+            (vec!["/path/to/*"], true),
+        ] {
+            let globs: Vec<String> = globs.into_iter().map(str::to_owned).collect();
+            assert_eq!(path_matches_any(&globs, FILE.as_bytes()), want, "{globs:?}");
+        }
+    }
+
+    #[test]
+    fn identifiers_are_fixed() {
+        let dir = std::env::temp_dir().join(format!("agh-filtering-ids-{}", std::process::id()));
+        let filter = DnsFilter::new(Config::new(&dir, Arc::new(NoClient))).unwrap();
+        for ids in [vec![], vec![0], vec![0, 0], vec![1, 2, 3], vec![1, 3, 1, 2]] {
+            let mut flts: Vec<FilterYaml> = ids
+                .iter()
+                .map(|&id| FilterYaml::new("", "", id, false))
+                .collect();
+            filter.fix_ids(&mut flts);
+
+            let unique: HashSet<u64> = flts.iter().map(|f| f.id).collect();
+            assert_eq!(unique.len(), ids.len(), "{ids:?}");
+            assert!(!unique.contains(&0));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
