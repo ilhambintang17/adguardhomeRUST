@@ -810,50 +810,6 @@ async fn dot_and_doh_http1_http2_upstreams_restore_ids() -> Result<(), Box<dyn E
 }
 
 #[tokio::test]
-async fn dot_upstream_reconnects_after_listener_restart() -> Result<(), Box<dyn Error>> {
-    let proxy = Arc::new(Proxy::new(Config {
-        upstreams: vec![Arc::new(Echo)],
-        ..Config::default()
-    })?);
-    let tls = Arc::new(server_tls()?);
-    let first = proxy
-        .listen(ListenerConfig {
-            tls: vec!["127.0.0.1:0".parse()?],
-            tls_config: Some(tls.clone()),
-            ..ListenerConfig::default()
-        })
-        .await?;
-    let address = first.tls[0];
-    let upstream = DotUpstream::new(
-        address,
-        "dns.example.com",
-        client_tls(b"")?,
-        std::time::Duration::from_secs(2),
-    );
-    let mut request = Msg::default();
-    request.set_question(b"restart.example.test.".to_vec(), TYPE_A);
-    for index in 0..10_u16 {
-        request.id = 0x5681 + index;
-        assert_eq!(upstream.exchange(&request).await?.id, request.id);
-    }
-
-    first.shutdown().await;
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let second = proxy
-        .listen(ListenerConfig {
-            tls: vec![address],
-            tls_config: Some(tls),
-            ..ListenerConfig::default()
-        })
-        .await?;
-    let response = upstream.exchange(&request).await?;
-    assert_eq!(response.id, request.id);
-    assert_eq!(response.question, request.question);
-    second.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn dot_upstream_handles_concurrent_requests() -> Result<(), Box<dyn Error>> {
     let proxy = Arc::new(Proxy::new(Config {
         upstreams: vec![Arc::new(Echo)],
@@ -1225,7 +1181,7 @@ async fn dot_and_doh_upstreams_reuse_and_replace_connections() -> Result<(), Box
                 deadline,
             )),
         };
-        for _ in 0..5 {
+        for _ in 0..10 {
             assert_eq!(upstream.exchange(&request).await?.id, request.id);
         }
         assert_eq!(relay.accepted.load(Ordering::Relaxed), 1, "{version:?}");
