@@ -145,3 +145,9 @@ Urutan pekerjaan berikutnya dan pembagian tiga subagen ada di [PROMPT-LANJUT.md]
 `taskset -c 6-11 python3 rust/bench/bench.py go=… goslice=… rust=… --lists both --rounds 5`, server dipin `taskset -c 0-5` lewat skrip pembungkus, di `e22feda9`. Hasil mentah: `rust/bench/results/m1-e22feda9.{md,json}`.
 Rust menang di QPS, p50, p99, CPU/query dan RSS kecuali `real dot block c=32` p50: rust 149 µs (per putaran 147–150), goslice 137 µs (137–141). Di skenario itu QPS 191k lawan 83k, p99 426 lawan 2.232 µs. M1 belum lulus.
 Temuan: `goslice` dan `agh-slice` tidak menjawab aturan gaya hosts; `agh-go` menjawabnya. Skenario "block" daftar nyata pada kedua irisan jadi meneruskan query.
+
+## 2026-12-27: M1 LULUS
+
+Perbaikan `39b9c25f`: `goslice` dan `agh-slice` menjawab aturan hosts dan blokir aturan jaringan seperti `agh-go` (SOA, salinan OPT, kompresi, HTTPS). Sesudah merge: gate 249 lulus, 1 ignored; fmt dan clippy bersih.
+Benchmark ulang penuh di `642c7b30`, perintah sama seperti putaran pertama, 5 putaran, median: `rust/bench/results/m1-642c7b30.{md,json}`. Rust lebih baik daripada `agh-go` dan `goslice` pada QPS, p50, p99, CPU/query di semua 24 skenario×daftar, dan pada RSS idle/sesudah blokir/sesudah beban: 0 kegagalan.
+Batasan: irisan tipis tanpa querylog, statistik, dan HTTP API, jadi angka ini bukan gate performa akhir. Belum ada di kedua irisan: refuse_any, filter balasan upstream, $dnsrewrite, /etc/hosts, DDR, canary, user_rules, mode blokir selain default.
