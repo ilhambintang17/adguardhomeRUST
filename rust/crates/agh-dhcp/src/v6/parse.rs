@@ -75,8 +75,7 @@ pub(crate) fn message(data: &[u8]) -> Result<Message<'_>> {
 /// `GetMacAddressFromEUI64`.
 fn eui64_mac(ip: &[u8]) -> Option<Vec<u8>> {
     let ip: &[u8; 16] = ip.try_into().ok()?;
-    let link_local = ip[0] == 0xfe && ip[1] & 0xc0 == 0x80;
-    if !link_local || ip[11] != 0xff || ip[12] != 0xfe {
+    if ip[11] != 0xff || ip[12] != 0xfe {
         return None;
     }
 

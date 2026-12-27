@@ -33,7 +33,7 @@ Case names refer to `legacy_test.go`; their full output is in
 | `TestIPRange_Offset` | Exception: internal offsets. Note the observable quirk: a static lease outside the range marks offset 0, so `RangeStart` is never offered (`v4_decline`, `v4_hostname_conflict`). |
 | `TestV6_AddRemove_static` | Partial: `v6_http_static_lifecycle` (add, update, remove, file contents). |
 | `TestV6_AddReplace` | Partial: HTTP replace path only. |
-| `TestV6GetLease` | Partial: Go-only `v6_solicit_request`, `v6_bound_transitions`; Rust wire parity covers initial SOLICIT, matching REQUEST, static/dynamic RENEW, and wrong-Server-ID silence in `legacy_v6_*` tests. The live Go oracle proves expired dynamic Confirm encodes `2^32 - 86400` remaining seconds and no-lease Confirm still sends an empty Reply; Rust full-wire regressions for both cases await the Cargo slot. The expired case is expected to expose Rust `saturating_sub` parity failure. Valid DUID-LLT extraction, no-IA_NA `ADGH` fallback, Rapid Commit echo, unsupported-DUID outer replies, and malformed option parse cases pass. Lease list/file assertions remain Go-only. |
+| `TestV6GetLease` | Partial: Go-only `v6_solicit_request`, `v6_bound_transitions`; Rust wire parity covers initial SOLICIT, matching REQUEST, static/dynamic RENEW, and wrong-Server-ID silence in `legacy_v6_*` tests. Passing Rust full-wire regressions cover expired dynamic Confirm (`legacy_v6_confirm_with_expired_dynamic_lease_matches_go_wire`) and no-lease Confirm (`legacy_v6_confirm_without_lease_returns_empty_reply_like_go`). Valid DUID-LLT extraction, no-IA_NA `ADGH` fallback, Rapid Commit echo, unsupported-DUID outer replies, malformed options, and relay peer EUI-64 MAC selection (`relay_peer_eui64_overrides_duid_mac_like_go`) pass. The full Go lease-table test matrix remains partial. |
 | `TestV6GetDynamicLease` | Partial: `v6_exhaustion_and_reclaim`; `legacy_v6_renewal_and_server_id_policy_match_go` and the `legacy_v6` unit test pass dynamic renewal wire/expiry checks. |
 | `TestIP6InRange` | Exception: private helper; no direct case. |
 | `TestV6_FindMACbyIP` | Partial: `lookup` step on one active v6 lease. |
@@ -49,8 +49,8 @@ Case names refer to `legacy_test.go`; their full output is in
 | `TestV4DynamicLease_Get` | Partial: dynamic DISCOVER/ACK wire behavior, including configured FQDN and relay-agent options, is compared with Go in passing tests. Lease-list/state parity remains open. |
 | `TestNormalizeHostname` | Partial: the original rows cover spaces/underscores, invalid punctuation, and all-invalid input; `legacy_v4_hostname_dots_and_hyphens_match_go_wire` now passes and fixes the discovered dot-preservation/hyphen-separator mismatch. The full Go table remains only partially ported. |
 | `TestV4Server_FindMACbyIP` | Partial: `lookup` step; static and expired variants are not queried. |
-| `TestV4Server_handleDecline` | Partial: Go-only `v4_decline` covers new lease/state/file behavior; Rust complete-wire comparisons cover known decline in `legacy_v4_decline_reallocates_and_acks_like_go` and unknown decline without a message type in `legacy_v4_unknown_decline_has_no_message_type_like_go`. Duplicate lease listing and file persistence remain Go-only. |
-| `TestV4Server_handleRelease` | Partial: Go `release_is_persisted` checks file state and `release_frees_dynamic_ip` checks that rediscovery gets the freed range start. Rust wire comparisons already cover static NAK, unknown ACK, and wrong-`ciaddr` preservation; `legacy_v4_release_frees_dynamic_ip_for_next_discover_like_go` is added but awaits the Cargo slot. Full release file/state parity remains open. |
+| `TestV4Server_handleDecline` | Partial: Go `v4_decline` covers lease/state/file behavior; Rust wire comparisons cover known and unknown declines. `duplicate_ip_decline_uses_go_slice_iteration` checks the legacy duplicate-IP ACK path, resulting lease list, and persisted file against Go. Mismatch, bad-subnet, and missing-requested-IP cases remain uncovered. |
+| `TestV4Server_handleRelease` | Partial: Go `release_is_persisted` checks file state and `release_frees_dynamic_ip` checks that rediscovery gets the freed range start. Rust wire tests for static NAK, unknown ACK, wrong-`ciaddr` preservation, and `legacy_v4_release_frees_dynamic_ip_for_next_discover_like_go` pass. Full release file/state parity remains open. |
 | `TestV4Server_validateStaticLease_emptyHostname` | Covered through `TestHTTPStaticLeaseRoutes`. |
 | `TestV4Server_HostByIP` | Partial: one active lease. |
 | `TestV4Server_IPByHost` | Partial: one active lease and one unbound offer. |
@@ -90,7 +90,7 @@ below describe future-service behavior only. Scope 6 parity is measured against
 | `TestDHCPServer_Reset` | Partial: HTTP `reset` and `reset_leases` are exercised; concurrent reset and every persisted state case are not. |
 | `TestServer_Leases` | Partial: frame output returns sorted active leases for v4 and v6. |
 | `TestServer_Leases_expired` | Covered: `TestDHCPFrameOracleExpiredLeases` seeds expired v4 and v6 leases under the fixed clock and checks that neither appears in active leases. |
-| `TestDHCPServer_ServeEther6_solicit` | Partial: rapid-commit and regular Advertise are covered; all existing/static/expired hostname subcases are not. |
+| `TestDHCPServer_ServeEther6_solicit` | Partial: rapid-commit and regular Advertise are covered; `relay_peer_eui64_overrides_duid_mac_like_go` compares lease identity when a relay peer address carries an EUI-64; all existing/static/expired hostname subcases are not. |
 | `TestDHCPServer_ServeEther6_solicitExhausted` | Covered: `v6_solicit_exhausted_two_addresses` (and `_rapid_commit`) use the Go range `2001:db8::fe`-`::ff`. |
 | `TestDHCPServer_ServeEther6_solicitRapidCommit` | Covered for successful raw-frame rapid commit by `TestDHCPv6FrameOracle`, which compares the full response option list including Server ID, Client ID, IA_NA, Preference, SOL_MAX_RT, and Rapid Commit; exhaustion and failed-store variants remain uncovered. |
 | `TestDHCPServer_ServeEther6_request` | Partial: full replies, leases and file are pinned by `v6_request_with_lease` and `v6_request_without_leases` (`testdata/service.golden.json`); static, expired, multi-address and identifier-mismatch rows are not. |
@@ -140,8 +140,10 @@ below describe future-service behavior only. Scope 6 parity is measured against
 ## Explicit protocol limits
 
 - DHCPv6 relay-forward/relay-reply is not implemented in the Go `dhcpsvc`
-  handler (the Go source has a TODO for relayed Information-Request); no
-  relay parity case can be claimed. DHCPv4 relay agent forwarding is covered.
+  handler (the Go source has a TODO for relayed Information-Request). The
+  legacy `dhcpd` oracle covers one relayed SOLICIT's client-MAC selection from
+  the peer EUI-64, not full relay reply encapsulation. DHCPv4 relay agent
+  forwarding is covered.
 - NAK is a DHCPv4 message. DHCPv6 rejection paths are status-code Replies;
   the NotOnLink case is included in the v6 request flow.
 - No DHCPv4/v6 socket bind, live interface probe, raw ICMP, or low-port test is

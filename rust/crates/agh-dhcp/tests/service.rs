@@ -572,8 +572,9 @@ fn check(cases: &[Case], seen: &mut Seen) -> Res {
         .collect();
     let answers = go(&requests)?;
     assert_eq!(answers.len(), cases.len(), "answers of the Go harness");
-    for ((config, file, steps), answer) in cases.iter().zip(&answers) {
-        compare(config, file.as_deref(), steps, answer, seen)?;
+    for (case_index, ((config, file, steps), answer)) in cases.iter().zip(&answers).enumerate() {
+        compare(config, file.as_deref(), steps, answer, seen)
+            .map_err(|err| format!("case {case_index}: {err}"))?;
     }
 
     Ok(())
@@ -934,20 +935,22 @@ fn random_case(seed: u64) -> Case {
     let r = &mut Random(seed);
     let mut config = Config::default();
     if r.chance(10) {
-        config.options = vec![r.pick(&[
-            "6 ips 192.0.2.53,192.0.2.54",
-            "51 dur 2h",
-            "15 text example",
-            "3 del",
-            "1 ip 255.255.0.0",
-            "43 hex 0102ff",
-            "19 bool true",
-            "26 u16 1400",
-            "28 ip 192.0.2.127",
-            "7 u8 3",
-            "nonsense",
-        ])
-        .to_owned()];
+        config.options = vec![
+            r.pick(&[
+                "6 ips 192.0.2.53,192.0.2.54",
+                "51 dur 2h",
+                "15 text example",
+                "3 del",
+                "1 ip 255.255.0.0",
+                "43 hex 0102ff",
+                "19 bool true",
+                "26 u16 1400",
+                "28 ip 192.0.2.127",
+                "7 u8 3",
+                "nonsense",
+            ])
+            .to_owned(),
+        ];
     }
     if r.chance(10) {
         config.lease_duration = 0;
@@ -1024,6 +1027,19 @@ fn static_lease_requests_match_go() -> Res {
 }
 
 #[test]
+fn relay_peer_eui64_overrides_duid_mac_like_go() -> Res {
+    let peer = Ipv6Addr::new(0xfec0, 0, 0, 0, 0, 0x00ff, 0xfe00, 1);
+    let mut relay = vec![12, 0];
+    relay.extend_from_slice(&SERVER_V6.octets());
+    relay.extend_from_slice(&peer.octets());
+    let inner = v6(1, 2, None, &[ia_na(None)]);
+    relay.extend(option6(9, &inner));
+    let steps = vec![Step::V6(relay), Step::Leases];
+
+    check(&[(Config::default(), None, steps)], &mut Seen::default())
+}
+
+#[test]
 fn client_exchanges_match_go() -> Res {
     let mut steps = Vec::new();
     for client in 1..=5 {
@@ -1074,24 +1090,88 @@ fn client_exchanges_match_go() -> Res {
 #[test]
 fn option_strings_match_go() -> Res {
     let values: [(&str, &[&str]); 10] = [
-        ("bool", &["true", "T", "1", "0", "FALSE", "False", "yes", "tRue", ""]),
+        (
+            "bool",
+            &["true", "T", "1", "0", "FALSE", "False", "yes", "tRue", ""],
+        ),
         ("del", &["", "anything at all"]),
-        ("dur", &[
-            "1s", "2h5s", "1.5h", "0", "-1s", "100000000h", "1", "1d", "90m0s", " 1s", "", "1ns",
-            "4294967297s",
-        ]),
-        ("hex", &["", "00", "0102FF", "0x01", "abc", "zz", "01 02", &"ab".repeat(300)]),
-        ("ip", &[
-            "192.0.2.9", "0.0.0.0", "::1", "::ffff:192.0.2.9", "192.0.2", "01.2.3.4", "x", "",
-            " 192.0.2.9",
-        ]),
-        ("ips", &[
-            "192.0.2.9", "192.0.2.9,192.0.2.10", "192.0.2.9,", ",192.0.2.9", "192.0.2.9, 192.0.2.10",
-            "192.0.2.9,::1", "", "a,b",
-        ]),
-        ("text", &["", "a", "two words  here", "ünï", "quo\"ted\\", &"x".repeat(600)]),
-        ("u8", &["0", "255", "256", "-1", "+1", "0x1", "01", "", " 1", "1_0"]),
-        ("u16", &["0", "1500", "65535", "65536", "-1", "+1", "0x1", ""]),
+        (
+            "dur",
+            &[
+                "1s",
+                "2h5s",
+                "1.5h",
+                "0",
+                "-1s",
+                "100000000h",
+                "1",
+                "1d",
+                "90m0s",
+                " 1s",
+                "",
+                "1ns",
+                "4294967297s",
+            ],
+        ),
+        (
+            "hex",
+            &[
+                "",
+                "00",
+                "0102FF",
+                "0x01",
+                "abc",
+                "zz",
+                "01 02",
+                &"ab".repeat(300),
+            ],
+        ),
+        (
+            "ip",
+            &[
+                "192.0.2.9",
+                "0.0.0.0",
+                "::1",
+                "::ffff:192.0.2.9",
+                "192.0.2",
+                "01.2.3.4",
+                "x",
+                "",
+                " 192.0.2.9",
+            ],
+        ),
+        (
+            "ips",
+            &[
+                "192.0.2.9",
+                "192.0.2.9,192.0.2.10",
+                "192.0.2.9,",
+                ",192.0.2.9",
+                "192.0.2.9, 192.0.2.10",
+                "192.0.2.9,::1",
+                "",
+                "a,b",
+            ],
+        ),
+        (
+            "text",
+            &[
+                "",
+                "a",
+                "two words  here",
+                "ünï",
+                "quo\"ted\\",
+                &"x".repeat(600),
+            ],
+        ),
+        (
+            "u8",
+            &["0", "255", "256", "-1", "+1", "0x1", "01", "", " 1", "1_0"],
+        ),
+        (
+            "u16",
+            &["0", "1500", "65535", "65536", "-1", "+1", "0x1", ""],
+        ),
         ("u32", &["1"]),
     ];
     let mut options = vec![
@@ -1111,7 +1191,9 @@ fn option_strings_match_go() -> Res {
         "255 hex 01".to_owned(),
         "1 DEL".to_owned(),
     ];
-    let codes = [1, 3, 6, 12, 15, 26, 28, 43, 51, 53, 54, 58, 61, 81, 82, 121, 252];
+    let codes = [
+        1, 3, 6, 12, 15, 26, 28, 43, 51, 53, 54, 58, 61, 81, 82, 121, 252,
+    ];
     let mut next = codes.iter().cycle();
     for (kind, values) in values {
         for value in values {
@@ -1122,7 +1204,11 @@ fn option_strings_match_go() -> Res {
     let requested: Vec<u8> = codes.iter().copied().chain([0, 255]).collect();
     let steps = vec![
         V4::new(1, 1).with(55, &requested).step(),
-        V4::new(3, 1).requested(100).server().with(55, &requested).step(),
+        V4::new(3, 1)
+            .requested(100)
+            .server()
+            .with(55, &requested)
+            .step(),
         V4::new(1, 2).step(),
     ];
     let mut cases: Vec<Case> = options
@@ -1156,7 +1242,20 @@ fn option_strings_match_go() -> Res {
 #[test]
 fn hostnames_match_go() -> Res {
     const ALPHABET: [&str; 14] = [
-        "a", "B", "1", "-", "_", ".", " ", "é", "İ", "!", "\u{0}", "xn--", "\u{212a}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "a",
+        "B",
+        "1",
+        "-",
+        "_",
+        ".",
+        " ",
+        "é",
+        "İ",
+        "!",
+        "\u{0}",
+        "xn--",
+        "\u{212a}",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     ];
     let r = &mut Random(7);
     let mut cases: Vec<Case> = Vec::new();
@@ -1306,7 +1405,9 @@ fn configuration_requests_match_go() -> Res {
             ..base.clone()
         },
         Config {
-            options: vec!["6 ips x", "300 hex 01", "1 dur 1h", ""],
+            options: ["6 ips x", "300 hex 01", "1 dur 1h", ""]
+                .map(str::to_owned)
+                .into(),
             ..base
         },
     ] {
@@ -1365,11 +1466,13 @@ fn random_sequences_match_go() -> Res {
     let mut seen = Seen::default();
     let (mut sequences, mut steps) = (0, 0);
     while sequences < 200 || Instant::now() < end {
+        let batch_start = seed;
         let cases: Vec<Case> = (seed..seed + 50).map(random_case).collect();
         seed += 50;
         sequences += cases.len();
         steps += cases.iter().map(|c| c.2.len()).sum::<usize>();
-        check(&cases, &mut seen)?;
+        check(&cases, &mut seen)
+            .map_err(|err| format!("seed batch {batch_start}..{}: {err}", seed - 1))?;
     }
     println!(
         "{sequences} sequences, {steps} steps, {} writes, {} Go panics, statuses {:?}",
@@ -1377,6 +1480,24 @@ fn random_sequences_match_go() -> Res {
     );
 
     Ok(())
+}
+
+// Go iterates the lease slice while removing earlier entries. With a dynamic
+// lease before a same-IP static lease, that can mutate the static lease's
+// hostname and then ACK a DHCPDECLINE. Check the resulting lease table too.
+#[test]
+fn duplicate_ip_decline_uses_go_slice_iteration() -> Res {
+    let mut decline = V4::new(4, 2).requested(101).server();
+    decline.flags = 0;
+    let steps = vec![
+        V4::new(1, 2).step(),
+        V4::new(1, 5).step(),
+        post(ADD, lease(MACS[1], "192.0.2.101", "192-0-2-101")),
+        V4::new(1, 6).step(),
+        decline.step(),
+        Step::Leases,
+    ];
+    check(&[(Config::default(), None, steps)], &mut Seen::default())
 }
 
 /// The routes that read the machine, which the Go harness cannot replace.

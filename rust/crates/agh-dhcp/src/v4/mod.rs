@@ -762,14 +762,19 @@ impl LegacyV4Server {
         let Some(old) = self
             .leases
             .iter()
-            .map(|l| l.lock())
-            .find(|l| l.mac == mac && l.ip == ip)
-            .map(|l| l.clone())
+            .find(|shared| {
+                let lease = shared.lock();
+                lease.mac == mac && lease.ip == ip
+            })
+            .cloned()
         else {
             return true;
         };
+        // Keep the shared lease, not a clone: Go can mutate the selected lease
+        // while removing an earlier duplicate-IP dynamic lease.
+        let old_data = old.lock().clone();
         if self
-            .remove_dynamic(&old.mac, old.ip, &old.hostname)
+            .remove_dynamic(&old_data.mac, old_data.ip, &old_data.hostname)
             .is_err()
         {
             return false;
@@ -778,9 +783,10 @@ impl LegacyV4Server {
             reply.options.insert(53, vec![ACK]);
             return true;
         };
+        let hostname = old.lock().hostname.clone();
         {
             let mut lease = new.lock();
-            lease.hostname.clone_from(&old.hostname);
+            lease.hostname = hostname;
             lease.expiry = expiry(now, self.lease_seconds());
         }
         // The lease is added a second time, as in Go.

@@ -1,57 +1,55 @@
-# DHCP Go oracle preparation handoff
+# DHCP oracle handoff (2026-12-27)
 
 ## Position
 
-Branch `prep-dhcp` is a local, unmerged preparation branch. It holds Go oracle
-evidence only; no Rust DHCP implementation or parity test exists.
-
-**The application serves DHCP with legacy `internal/dhcpd`.**
-`internal/home/home.go` calls `dhcpd.Create`; `dhcpsvc.New` has no non-test
-caller. A port must match the `legacy` operation. The `dhcpsvc` operations
-describe a service that is not wired in. The function-by-function inventory is
-in [`GO-TEST-MAP.md`](GO-TEST-MAP.md).
+Branch `prep-dhcp` is a local, unmerged branch based on `rust-rewrite`. The
+application uses legacy `internal/dhcpd` (`internal/home` calls `dhcpd.Create`);
+`dhcpsvc.New` has no non-test caller. Rust parity must follow the legacy
+implementation. See [`GO-TEST-MAP.md`](GO-TEST-MAP.md) for the Go test inventory
+and the remaining porting gaps.
 
 ## Oracle surface
 
-- `legacy`: `config`, optional `file` (initial `leases.json`) and `steps`
-  (`v4`, `v6` DHCP payloads with `peer`; `advance`; `http`; `restart`;
-  `leases`; `lookup`). Each result has `outcome` (`reply`, `silent`, `panic`,
-  `parse_error`, `no_listener`), every write (connection, destination, bytes;
-  `raw` writes are Ethernet frames), logged errors, change notifications and
-  `leases.json` as written. `legacy/harness.go.overlay` is compiled into
-  `internal/dhcpd` with `go test -overlay`; nothing under `internal/` changes.
-  Time is a `testing/synctest` clock starting 2000-01-01T00:00:00Z, time zone
-  UTC, DHCPv4 server 192.0.2.2, DHCPv6 server 2001:db8::1 with DUID-LLT time 0.
-- `v4_frame` / `v6_frame` (`dhcpsvc`): frames, `initial_leases`, `actions`
-  between frames, `lookups`, `range_start`/`range_end`, per-frame `errors`.
-- `icmp_check`: `dhcpsvc.ICMPAddressChecker` over a scripted connection.
-- `validate_*`, `http_routes`, `http` (now with `leases.json` after each call),
-  `legacy_db`, `service_db`, `script`, `validate_lease`.
-- `legacy_db`, `http` and `script` use the wall clock or a fixed `dhcpsvc`
-  clock; use `legacy` for anything that depends on expiry.
+- `legacy`: config, optional initial `leases.json`, and packet, clock, HTTP,
+  restart, lease-list, and lookup steps. Results include raw/UDP writes,
+  notifications, errors, and the database file after each step. The overlay is
+  compiled into `internal/dhcpd` with `go test -overlay`; no product Go file is
+  modified. The clock starts at 2000-01-01 UTC.
+- `v4_frame` / `v6_frame` (`dhcpsvc`): frame cases, starting leases, actions,
+  lookups, and ranges.
+- `icmp_check`, config validation, HTTP route, database, service, and script
+  oracles cover other isolated legacy behaviors.
 
-`dhcpsvc` writes leases with equal hostnames in random map order. The oracle
-sorts each equal-hostname run by IP, then MAC (`canonicalDB`), after checking
-that re-encoding reproduces the original bytes. Apply the same rule to a port.
-Legacy `dhcpd` needs no normalization.
+The `legacy` DHCPv6 oracle includes lease-state comparison for a relayed SOLICIT
+whose peer address contains an EUI-64. It does not claim complete relay-reply
+encapsulation parity.
 
-Golden files are in `testdata/`; regenerate with
-`go test ./rust/oracle/dhcp -update-golden` and review the difference.
+## Verified at this checkpoint
 
-## Shipped behavior a port must decide on
+- `go test ./rust/oracle/dhcp` passed before the current Rust-only fixes; the
+  overlay has no behavioral changes in this work.
+- `cargo test -p agh-dhcp`: unit tests 5/5 and database tests 42/42 pass; service
+  tests 8/9 pass. The only failure is namespace-dependent
+  `configuration_requests_match_go` (Go gets `netlinkrib: operation not
+  permitted`, Rust gets `no such network interface`). Native `unshare -Urnm`
+  and a temporary `rootlesskit unshare -nm` adapter both fail because user
+  namespaces are denied by the environment.
+- A post-parser-fix differential fuzz run with seed `2026122601` passed for
+  601.31 s: 11,500 sequences, 396,097 steps, 194,833 writes, 0 Go panics, and
+  statuses `{200, 400}`. The coordinator requested an independent rerun.
+- `cargo fmt --check`, `cargo clippy -D warnings`, and the
+  `aarch64-unknown-linux-gnu` check pass after the latest source changes.
+- The focused regressions for duplicate-IP DHCPv4 DECLINE state and relayed
+  DHCPv6 peer EUI-64 selection pass against the live Go oracle.
 
-- DECLINE ACKs a new lease, keeps it twice in memory and does not rewrite
-  `leases.json` (the store runs before the change).
-- A static lease outside the range marks offset 0 as used.
-- DISCOVER with a full pool is answered with NAK.
-- Release of a static lease is NAKed; release of an unknown lease is ACKed.
-- DHCPv6 rejections without a binding are Replies with no status option.
+## Remaining gaps
 
-## Remaining work
-
-- Legacy ICMP conflict probe, `Start`, sockets and Router Advertisement have no
-  oracle. `panic` outcomes are captured but no case triggers one.
-- Many legacy rows in `GO-TEST-MAP.md` are still `Partial` (hostname
-  normalization table, option table, lookup variants, DHCPv6 lease tables).
-- No Rust build, veth namespace test, live interface or low-port test was run.
-- The Go-vs-Rust differential fuzz step waits for a Rust implementation.
+- Database permission/read/write I/O error injection and exact error parity are
+  still open.
+- The test map marks remaining DHCPv4/v6 table rows partial; full lease-table,
+  option-log, lookup, and error-path parity is not complete.
+- The historical namespace/veth run (28 frames per side) predates the latest
+  changes and is not current evidence. This environment cannot currently run
+  its `unshare -Urnm` setup.
+- Workspace integration, application wiring, and other-crate changes belong to
+  the coordinator; this worktree has not been merged.

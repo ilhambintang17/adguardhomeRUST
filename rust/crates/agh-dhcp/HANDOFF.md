@@ -1,53 +1,54 @@
-# agh-dhcp handoff (2026-12-27, stopped on a usage limit)
+# agh-dhcp handoff (2026-12-27)
 
-The application runs `internal/dhcpd` (not `dhcpsvc`); the crate copies its behaviour.
-The last commit is WIP: `tests/service.rs` does not compile.
+The application runs legacy `internal/dhcpd`, not the unwired `dhcpsvc` package.
+This crate ports that legacy DHCPv4, DHCPv6, database, HTTP, and Linux service
+behavior. The branch `prep-dhcp` is local and unmerged.
 
-## Done
-- Crate rewritten after dhcpd: DHCPv4, DHCPv6, `leases.json`, config validation, service
-  facade, `/control/dhcp/*` routes, Linux sockets, RA, ICMP probe, other-server check.
-- `tests/service.rs`: whole service against the Go harness (packets, API, clock, restart).
-- `rust/oracle/dhcp/netns/run.sh`: Go and Rust over real sockets in `unshare -Urnm` with
-  veth. Last run: 28 frames per side, client check requests, check results and lease
-  file equal.
-- Differential fuzz 642 s, seed 2000000: 9250 sequences, 317808 steps, 0 differences.
-  An earlier run found an overflow in the DHCPv6 lifetime rounding (fixed, unit test).
+## Current fixes and regressions
 
-## Not done
-- Fix the compile error: `tests/service.rs` line 1309, the `options: vec![..]` literal
-  needs `String`s (`["6 ips x", "300 hex 01", "1 dur 1h", ""].map(str::to_owned).into()`).
-- Run the new tests `option_strings_match_go` and `hostnames_match_go` (never run).
-- `GO-TEST-MAP.md` rows not updated; `rust/oracle/dhcp/HANDOFF.md` still says no Rust exists.
-- No tests for database permission and I/O errors. Read error text is Rust's, not Go's
-  (`agh_os::errno` has the Go form).
-- Integration (other crates): `agh-home` must implement `SystemNet`, call `handle_http`,
-  and set `on_change` and `on_config_modified`.
+- DHCPv4 DECLINE preserves the Go shared-lease alias while removing an earlier
+  duplicate-IP dynamic lease. The later hostname read observes the same Go
+  slice mutation. `duplicate_ip_decline_uses_go_slice_iteration` compares the
+  ACK/raw+UDP outputs, lease list, and persisted file to Go. The test failed
+  against the prior clone-based implementation and passes with the fix.
+- DHCPv6 relay peer EUI-64 extraction follows Go: a peer address with the
+  `ff:fe` IID pattern is considered regardless of address scope, and takes
+  precedence over the inner DUID MAC. `relay_peer_eui64_overrides_duid_mac_like_go`
+  is a live-Go lease-list regression; it failed before the parser fix and
+  passes after it.
+- `tests/service.rs` option strings, hostname cases, and seeded random sequences
+  compare against the live Go oracle. `GO-TEST-MAP.md` records remaining gaps.
 
-## Unverified since the last code changes
-- Last full `cargo test -p agh-dhcp`, clippy, fmt: before the zone and rounding changes
-  or before the new tests. aarch64 check: not run since the rewrite.
-- Netns comparison: not rerun after `Lease.zone` and the `v4_writes` move.
-- Workspace tests and clippy: not run.
+## Verification at this checkpoint
 
-## Known differences
-- Lease rows with an empty address are dropped.
-- A `null` lease row: Go crashes, Rust returns a load error.
-- Go's `%+v` lease in "is different" errors: zone name exact only for UTC, no `m=+` suffix.
-- Equal-key sort order for more than 12 leases may differ.
-- Packets are handled one at a time, not one goroutine each.
+- Focused DECLINE regression: PASS 1/1 after fix; pre-fix run exited 101 with
+  Go raw unicast plus UDP broadcasts versus Rust UDP broadcasts only.
+- Focused relay EUI-64 regression: PASS 1/1; pre-fix run exited 101 because Go
+  leases MAC `02:00:00:00:00:01` while Rust leases DUID MAC
+  `02:00:00:00:00:02`.
+- Full `cargo test -p agh-dhcp`: unit 5/5, database 42/42, service 8/9. All
+  packet, DB, HTTP, option, hostname, random, and new regression tests pass.
+  Only `configuration_requests_match_go` fails at case 0 step 69 because this
+  environment denies user namespaces: Go reports `netlinkrib: operation not
+  permitted`, Rust reports `no such network interface`. Native `unshare -Urnm`
+  and the temporary `rootlesskit unshare -nm` adapter both return
+  `unshare: Operation not permitted`.
+- Differential fuzz after the parser/source fixes: seed `2026122601`, 601.31 s,
+  11,500 sequences, 396,097 steps, 194,833 writes, 0 Go panics, statuses
+  `{200, 400}`. The coordinator requested an independent rerun.
+- `cargo fmt -p agh-dhcp -- --check`: PASS.
+- `cargo clippy -p agh-dhcp --all-targets -- -D warnings`: PASS.
+- `cargo check --target aarch64-unknown-linux-gnu -p agh-dhcp`: PASS.
 
-## Next commands
-Run from `rust/`; set `TMPDIR` and `GOCACHE` under `rust/target`; `S=<absolute>/rust/tools/slot.sh`.
+All Cargo commands used `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2` through
+`rust/tools/slot.sh`.
 
-    sh $S cargo test -p agh-dhcp
-    sh $S cargo fmt -p agh-dhcp
-    sh $S cargo clippy -p agh-dhcp --all-targets -- -D warnings
-    sh $S cargo check --target aarch64-unknown-linux-gnu -p agh-dhcp
-    sh $S cargo build -p agh-dhcp --example netns_server
-    AGH_FUZZ_SECS=640 sh $S cargo test -p agh-dhcp --test service -- random_sequences --nocapture
+## Remaining gaps / next actions
 
-Netns comparison, from the repository root (overlay maps
-`internal/dhcpd/zz_oracle_serve_internal_test.go` to `rust/oracle/dhcp/netns/serve.go.overlay`):
-
-    go test -c -overlay <overlay.json> -o rust/target/dhcpd-serve.test ./internal/dhcpd
-    sh rust/oracle/dhcp/netns/run.sh rust/target/dhcpd-serve.test <netns_server> rust/target/netns-out
+- Repeat the full DHCP fuzz from seed `2026122601` under coordinator review.
+- Namespace/veth evidence is stale: the historical 28-frame-per-side run
+  predates the current code, and this environment cannot execute `unshare`.
+- Permission/read/write I/O failures and their exact Go error text are not
+  injected; `GO-TEST-MAP.md` lists the remaining DHCPv4/v6 test gaps.
+- Application wiring and workspace integration are coordinator work. This
+  branch has not been merged.
