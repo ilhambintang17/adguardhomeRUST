@@ -127,3 +127,11 @@ Urutan pekerjaan berikutnya dan pembagian tiga subagen ada di [PROMPT-LANJUT.md]
 - Sebelum merge: `go test -count=1 ./rust/oracle/config ./internal/configmigrate` dan `go vet` lulus (diverifikasi koordinator).
 - Sesudah merge: `sh rust/target/coord/gate.sh` → 236 lulus, 0 gagal, 1 ignored, 38 suite.
 - Tetap terbuka (tak terjangkau API ekspor): enumerasi interface, `HasStaticIP` Linux, `configFilePath`, glob `pathsToPatterns`, state map parsial setelah migrasi gagal. Belum ada parity Rust.
+
+## 2026-12-27: merge `prep-runtime` dan `prep-dhcp`
+
+- `prep-runtime` `2f4ffb5c` (golden per scope + `normalize.go`, urutan sembilan tahap dari log, rotasi statistik deterministik). Koordinator: tes oracle runtime/filtering/client/querylog/stats/dnsforward lulus, lalu merge; gate 236 lulus, 1 ignored.
+- `prep-dhcp` `a7ae778d`. Temuan penting: aplikasi Go hanya menjalankan `dhcpd` lama (`dhcpsvc.New` tak punya pemanggil non-tes), jadi port Rust harus meniru `dhcpd`. Oracle legacy memakai `go test -overlay`. Koordinator: tes oracle/dhcpd/dhcpsvc lulus, lalu merge; gate 236 lulus, 1 ignored.
+- Perilaku Go yang dipertahankan apa adanya di port: DECLINE membalas ACK lease baru dan `leases.json` basi; lease statis di luar rentang memblokir RangeStart; pool penuh NAK; RELEASE tak dikenal ACK.
+- Perbaikan runtime dan DHCP belum direview ulang oleh agen independen; review dilakukan bersama review port Rust scope terkait.
+- Terbuka: DoQ/TLS/QUIC asli di oracle dnsforward, mode allowlist, hint HTTPS/SVCB, jadwal sebagian hari, ipset, probe ICMP, sebagian baris legacy DHCP, belum ada parity Rust.
