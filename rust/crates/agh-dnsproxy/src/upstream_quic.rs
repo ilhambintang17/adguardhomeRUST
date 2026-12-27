@@ -9,7 +9,10 @@ use std::time::Duration;
 
 use agh_dnsmsg::{MAX_MSG_SIZE, Msg};
 use bytes::{Buf, Bytes};
-use http::{Method, Request as HttpRequest, Uri, header::ACCEPT};
+use http::{
+    HeaderValue, Method, Request as HttpRequest, Uri,
+    header::{ACCEPT, AUTHORIZATION},
+};
 use quinn::{
     ClientConfig as QuinnClientConfig, Endpoint,
     crypto::rustls::QuicClientConfig as QuicTlsClientConfig,
@@ -17,9 +20,9 @@ use quinn::{
 use rustls::ClientConfig;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
-use crate::upstream::validate_question;
+use crate::upstream_tls::{basic_authorization, doh_response, go_io_error, redacted_url};
 use crate::{Error, Exchange, Upstream};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -111,28 +114,31 @@ impl DoqUpstream {
         if let Some(connection) = current.as_ref() {
             return Ok((connection.clone(), true, None));
         }
+        let dialing = |error: &dyn std::fmt::Display| {
+            Error::new(format!(
+                "dialing quic connection to {}: {error}",
+                self.address
+            ))
+        };
         let connecting = self
             .endpoint
             .get()?
             .connect(self.target, &self.server_name)
-            .map_err(|error| Error::new(format!("connecting over quic: {error}")))?;
-        let (connection, early_data) = if allow_0rtt {
-            match connecting.into_0rtt() {
-                Ok((connection, accepted)) => (connection, Some(accepted)),
-                Err(connecting) => {
-                    let connection = timeout(self.deadline, connecting)
-                        .await
-                        .map_err(|_| Error::new("exchanging over quic: i/o timeout"))?
-                        .map_err(|error| Error::new(format!("connecting over quic: {error}")))?;
-                    (connection, None)
-                }
-            }
+            .map_err(|error| dialing(&error))?;
+        let connecting = if allow_0rtt {
+            connecting.into_0rtt()
         } else {
-            let connection = timeout(self.deadline, connecting)
-                .await
-                .map_err(|_| Error::new("exchanging over quic: i/o timeout"))?
-                .map_err(|error| Error::new(format!("connecting over quic: {error}")))?;
-            (connection, None)
+            Err(connecting)
+        };
+        let (connection, early_data) = match connecting {
+            Ok((connection, accepted)) => (connection, Some(accepted)),
+            Err(connecting) => {
+                let connection = timeout(self.deadline, connecting)
+                    .await
+                    .map_err(|_| dialing(&"context deadline exceeded"))?
+                    .map_err(|error| dialing(&error))?;
+                (connection, None)
+            }
         };
         *current = Some(connection.clone());
         Ok((connection, false, early_data))
@@ -154,34 +160,40 @@ impl DoqUpstream {
         request: &Msg,
         wire: &[u8],
     ) -> Result<Msg, Error> {
-        let exchange = async {
-            let (mut send, mut receive) = connection
-                .open_bi()
-                .await
-                .map_err(|error| Error::new(format!("opening quic stream: {error}")))?;
-            send.write_u16(wire.len() as u16)
-                .await
-                .map_err(|error| Error::new(format!("writing quic query length: {error}")))?;
-            send.write_all(wire)
-                .await
-                .map_err(|error| Error::new(format!("writing quic query: {error}")))?;
-            send.finish()
-                .map_err(|error| Error::new(format!("finishing quic query: {error}")))?;
-            let packet = read_quic_frame(&mut receive).await?;
-            let response = Msg::unpack(&packet)
-                .map_err(|error| Error::new(format!("unpacking quic response: {error}")))?;
-            if response.id != 0 {
-                return Err(Error::new("exchanging over quic: dns: id mismatch"));
-            }
-            if !response.response {
-                return Err(Error::new("dns: upstream returned a query"));
-            }
-            validate_question(request, &response)?;
-            Ok(response)
+        let until = Instant::now() + self.deadline;
+        let address = &self.address;
+        let opening = |error: &dyn std::fmt::Display| {
+            Error::new(format!(
+                "opening stream: failed to open a QUIC stream: {error}"
+            ))
         };
-        let mut response = timeout(self.deadline, exchange)
+        let (mut send, mut receive) = timeout_at(until, connection.open_bi())
             .await
-            .map_err(|_| Error::new("exchanging over quic: i/o timeout"))??;
+            .map_err(|_| opening(&"context deadline exceeded"))?
+            .map_err(|error| opening(&error))?;
+        let writing = |error: &dyn std::fmt::Display| {
+            Error::new(format!("failed to write to a QUIC stream: {error}"))
+        };
+        timeout_at(until, async {
+            send.write_u16(wire.len() as u16).await?;
+            send.write_all(wire).await?;
+            Ok::<_, std::io::Error>(())
+        })
+        .await
+        .map_err(|_| writing(&"deadline exceeded"))?
+        .map_err(|error| writing(&error))?;
+        // A failure shows up when reading.
+        let _ = send.finish();
+        let packet = timeout_at(until, read_quic_frame(&mut receive))
+            .await
+            .map_err(|_| Error::new(format!("from {address}: deadline exceeded")))?
+            .map_err(|error| Error::new(format!("from {address}: {error}")))?;
+        // Go checks neither the ID nor the question of a DoQ answer.
+        let mut response = Msg::unpack(&packet).map_err(|error| {
+            Error::new(format!(
+                "from {address}: from {address}: unpacking response: {error}"
+            ))
+        })?;
         response.id = request.id;
         Ok(response)
     }
@@ -195,7 +207,15 @@ async fn doq_request_with_retry<O: DoqRequestOps>(
 ) -> Result<Msg, Error> {
     let mut allow_0rtt = true;
     for attempt in 0..=2 {
-        let (connection, cached, early_data) = ops.get_connection(allow_0rtt).await?;
+        let step = if attempt == 0 {
+            "getting conn"
+        } else {
+            "getting new conn"
+        };
+        let (connection, cached, early_data) = ops
+            .get_connection(allow_0rtt)
+            .await
+            .map_err(|error| Error::new(format!("{step}: {error}")))?;
         let used_early_data = early_data.is_some();
         let result = ops.exchange_connection(&connection, request, wire).await;
         let early_rejected = if let Some(accepted) = early_data {
@@ -219,20 +239,19 @@ async fn doq_request_with_retry<O: DoqRequestOps>(
 }
 
 async fn read_quic_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>, Error> {
-    let size = usize::from(
-        reader
-            .read_u16()
-            .await
-            .map_err(|error| Error::new(format!("reading quic response length: {error}")))?,
-    );
-    if size == 0 || size > MAX_MSG_SIZE {
-        return Err(Error::new("invalid quic response length"));
+    let size = usize::from(reader.read_u16().await.map_err(|error| {
+        Error::new(format!("reading response length: {}", go_io_error(&error)))
+    })?);
+    if size == 0 {
+        return Err(Error::new("response length: not positive: 0"));
     }
     let mut packet = vec![0; size];
-    reader
-        .read_exact(&mut packet)
-        .await
-        .map_err(|error| Error::new(format!("reading quic response: {error}")))?;
+    reader.read_exact(&mut packet).await.map_err(|error| {
+        Error::new(match error.kind() {
+            std::io::ErrorKind::UnexpectedEof => "unexpected EOF".to_owned(),
+            _ => error.to_string(),
+        })
+    })?;
     Ok(packet)
 }
 
@@ -294,13 +313,16 @@ pub struct Doh3Upstream {
     address: String,
     deadline: Duration,
     client: Mutex<Option<H3Client>>,
+    authorization: Option<HeaderValue>,
     #[cfg(test)]
     early_data_accepted: AtomicBool,
 }
 
+type H3Sender = h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>;
+
 struct H3Client {
     connection: quinn::Connection,
-    sender: h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
+    sender: H3Sender,
     _driver: AbortOnDrop,
 }
 
@@ -341,9 +363,40 @@ impl Doh3Upstream {
             address,
             deadline: effective_timeout(deadline),
             client: Mutex::new(None),
+            authorization: None,
             #[cfg(test)]
             early_data_accepted: AtomicBool::new(false),
         })
+    }
+
+    /// Sends `userinfo` (`user[:password]`) as Basic authentication.
+    pub(crate) fn with_userinfo(mut self, userinfo: &str) -> Self {
+        self.authorization = basic_authorization(userinfo);
+        let host = self
+            .uri
+            .authority()
+            .map_or("", |authority| authority.as_str());
+        self.address = redacted_url(userinfo, host, self.uri.path());
+        self
+    }
+
+    /// Whether a QUIC connection can be set up, without keeping it.
+    pub(crate) async fn probe(&self) -> Result<(), Error> {
+        let connecting = self
+            .endpoint
+            .get()?
+            .connect(self.target, &self.server_name)
+            .map_err(|error| Error::new(error.to_string()))?;
+        let connection = timeout(self.deadline, connecting)
+            .await
+            .map_err(|_| Error::new("i/o timeout"))?
+            .map_err(|error| Error::new(error.to_string()))?;
+        connection.close(0u32.into(), b"");
+        Ok(())
+    }
+
+    fn requesting(&self, error: impl std::fmt::Display) -> Error {
+        Error::new(format!("exchanging: requesting {}: {error}", self.address))
     }
 
     async fn request(&self, request: &Msg) -> Result<Msg, Error> {
@@ -360,21 +413,27 @@ impl Doh3Upstream {
         for attempt in 0..=2 {
             let (connection, sender, cached, early_data) = self.client(allow_0rtt).await?;
             let used_early_data = early_data.is_some();
-            let result = timeout(self.deadline, exchange_h3(&sender, &uri, request))
-                .await
-                .map_err(|_| Error::new("exchanging over h3: i/o timeout"))?;
+            let attempted = timeout(self.deadline, self.exchange_h3(&sender, &uri, request)).await;
+            let timed_out = attempted.is_err();
+            let result = attempted.unwrap_or_else(|_| Err(self.requesting("i/o timeout")));
             let early_rejected = if let Some(accepted) = early_data {
-                let accepted = timeout(self.deadline, accepted)
-                    .await
-                    .map_err(|_| Error::new("exchanging over h3: i/o timeout"))?;
+                let accepted = timeout(self.deadline, accepted).await.unwrap_or(false);
                 #[cfg(test)]
                 self.early_data_accepted.store(accepted, Ordering::Relaxed);
                 !accepted
             } else {
                 false
             };
-            let should_retry = early_rejected || ((cached || used_early_data) && result.is_err());
+            // Go retries a cached client after a timeout or a lost connection.
+            let lost = timed_out || connection.close_reason().is_some();
+            let should_retry =
+                early_rejected || ((cached || used_early_data) && result.is_err() && lost);
             if !should_retry || attempt == 2 {
+                // And drops the client after any failure.
+                if result.is_err() {
+                    connection.close(0u32.into(), b"");
+                    self.clear_client(&connection).await;
+                }
                 return result;
             }
             connection.close(0u32.into(), b"retrying failed cached connection");
@@ -390,7 +449,7 @@ impl Doh3Upstream {
     ) -> Result<
         (
             quinn::Connection,
-            h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
+            H3Sender,
             bool,
             Option<quinn::ZeroRttAccepted>,
         ),
@@ -400,33 +459,37 @@ impl Doh3Upstream {
         if let Some(client) = current.as_ref() {
             return Ok((client.connection.clone(), client.sender.clone(), true, None));
         }
-        let connecting = self
-            .endpoint
-            .get()?
-            .connect(self.target, &self.server_name)
-            .map_err(|error| Error::new(format!("connecting over h3: {error}")))?;
-        let (connection, early_data) = if allow_0rtt {
-            match connecting.into_0rtt() {
+        let building = async {
+            let connecting = self
+                .endpoint
+                .get()?
+                .connect(self.target, &self.server_name)
+                .map_err(|error| Error::new(error.to_string()))?;
+            let connecting = if allow_0rtt {
+                connecting.into_0rtt()
+            } else {
+                Err(connecting)
+            };
+            let (connection, early_data) = match connecting {
                 Ok((connection, accepted)) => (connection, Some(accepted)),
                 Err(connecting) => {
-                    let connection = timeout(self.deadline, connecting)
+                    let connection = connecting
                         .await
-                        .map_err(|_| Error::new("exchanging over h3: i/o timeout"))?
-                        .map_err(|error| Error::new(format!("connecting over h3: {error}")))?;
+                        .map_err(|error| Error::new(error.to_string()))?;
                     (connection, None)
                 }
-            }
-        } else {
-            let connection = timeout(self.deadline, connecting)
+            };
+            let (driver, sender) = h3::client::builder()
+                .build(h3_quinn::Connection::new(connection.clone()))
                 .await
-                .map_err(|_| Error::new("exchanging over h3: i/o timeout"))?
-                .map_err(|error| Error::new(format!("connecting over h3: {error}")))?;
-            (connection, None)
+                .map_err(|error| Error::new(format!("starting h3 connection: {error}")))?;
+            Ok::<_, Error>((connection, early_data, driver, sender))
         };
-        let (mut driver, sender) = h3::client::builder()
-            .build(h3_quinn::Connection::new(connection.clone()))
+        // The lock is held, so this must not wait forever.
+        let (connection, early_data, mut driver, sender) = timeout(self.deadline, building)
             .await
-            .map_err(|error| Error::new(format!("starting h3 connection: {error}")))?;
+            .map_err(|_| self.requesting("i/o timeout"))?
+            .map_err(|error| self.requesting(error))?;
         let driver_task = tokio::spawn(async move { driver.wait_idle().await });
         *current = Some(H3Client {
             connection: connection.clone(),
@@ -434,6 +497,44 @@ impl Doh3Upstream {
             _driver: AbortOnDrop(driver_task.abort_handle()),
         });
         Ok((connection, sender, false, early_data))
+    }
+
+    async fn exchange_h3(&self, sender: &H3Sender, uri: &Uri, request: &Msg) -> Result<Msg, Error> {
+        let mut sender = sender.clone();
+        let mut builder = HttpRequest::builder()
+            .method(Method::GET)
+            .uri(uri.clone())
+            .header(ACCEPT, "application/dns-message");
+        if let Some(value) = &self.authorization {
+            builder = builder.header(AUTHORIZATION, value);
+        }
+        let http_request = builder
+            .body(())
+            .map_err(|error| Error::new(format!("building doh request: {error}")))?;
+        let mut stream = sender
+            .send_request(http_request)
+            .await
+            .map_err(|error| self.requesting(error))?;
+        stream
+            .finish()
+            .await
+            .map_err(|error| self.requesting(error))?;
+        let response = stream
+            .recv_response()
+            .await
+            .map_err(|error| self.requesting(error))?;
+        let reading = |error: &dyn std::fmt::Display| {
+            Error::new(format!("exchanging: reading {}: {error}", self.address))
+        };
+        let mut packet = Vec::new();
+        while let Some(mut chunk) = stream.recv_data().await.map_err(|error| reading(&error))? {
+            let size = chunk.remaining();
+            if size > MAX_MSG_SIZE.saturating_sub(packet.len()) {
+                return Err(reading(&"response overflows DNS message buffer"));
+            }
+            packet.extend_from_slice(&chunk.copy_to_bytes(size));
+        }
+        doh_response(request, &self.address, response.status(), &packet)
     }
 
     async fn clear_client(&self, failed: &quinn::Connection) {
@@ -445,61 +546,6 @@ impl Doh3Upstream {
             *current = None;
         }
     }
-}
-
-async fn exchange_h3(
-    sender: &h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
-    uri: &Uri,
-    request: &Msg,
-) -> Result<Msg, Error> {
-    let mut sender = sender.clone();
-    let http_request = HttpRequest::builder()
-        .method(Method::GET)
-        .uri(uri.clone())
-        .header(ACCEPT, "application/dns-message")
-        .body(())
-        .map_err(|error| Error::new(format!("building doh request: {error}")))?;
-    let mut stream = sender
-        .send_request(http_request)
-        .await
-        .map_err(|error| Error::new(format!("sending doh request: {error}")))?;
-    stream
-        .finish()
-        .await
-        .map_err(|error| Error::new(format!("finishing doh request: {error}")))?;
-    let response = stream
-        .recv_response()
-        .await
-        .map_err(|error| Error::new(format!("reading doh response: {error}")))?;
-    if response.status() != http::StatusCode::OK {
-        return Err(Error::new(format!(
-            "doh: status {}",
-            response.status().as_u16()
-        )));
-    }
-    let mut packet = Vec::new();
-    while let Some(mut chunk) = stream
-        .recv_data()
-        .await
-        .map_err(|error| Error::new(format!("reading doh response body: {error}")))?
-    {
-        let size = chunk.remaining();
-        if size > MAX_MSG_SIZE.saturating_sub(packet.len()) {
-            return Err(Error::new("doh: response overflows DNS message buffer"));
-        }
-        packet.extend_from_slice(&chunk.copy_to_bytes(size));
-    }
-    let mut response = Msg::unpack(&packet)
-        .map_err(|error| Error::new(format!("unpacking doh response: {error}")))?;
-    if response.id != 0 {
-        return Err(Error::new("exchanging over h3: dns: id mismatch"));
-    }
-    if !response.response {
-        return Err(Error::new("dns: upstream returned a query"));
-    }
-    validate_question(request, &response)?;
-    response.id = request.id;
-    Ok(response)
 }
 
 impl Upstream for Doh3Upstream {

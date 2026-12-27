@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use agh_dnsmsg::{MAX_MSG_SIZE, Msg};
+use agh_dnsmsg::{Edns0, MAX_MSG_SIZE, Msg, RData};
 use nix::libc::{in_addr, in_pktinfo, in6_addr, in6_pktinfo};
 use nix::sys::socket::{
     ControlMessage, ControlMessageOwned, MsgFlags, SockaddrStorage, recvmsg, sendmsg, setsockopt,
@@ -22,7 +22,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Interest};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
 
 use crate::https::serve_https;
@@ -31,6 +31,10 @@ use crate::upstream::read_frame;
 use crate::{ConnectionInfo, Protocol, Proxy, Request};
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a DoQ connection may go without a new stream.
+const DOQ_IDLE: Duration = Duration::from_secs(30);
+/// dnsproxy's `minDNSPacketSize`: a shorter DoQ stream is dropped.
+const MIN_DOQ_PACKET: usize = 17;
 pub(crate) const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Default)]
@@ -226,9 +230,14 @@ impl Proxy {
                 if https3 {
                     listeners.https3.push(bound);
                 }
-                listeners
-                    .tasks
-                    .spawn(serve_quic(self.clone(), endpoint, bound, doq, https3));
+                listeners.tasks.spawn(serve_quic(
+                    self.clone(),
+                    endpoint,
+                    bound,
+                    doq,
+                    https3,
+                    semaphore.clone(),
+                ));
             }
         }
         Ok(listeners)
@@ -241,6 +250,7 @@ async fn serve_quic(
     local: SocketAddr,
     doq: bool,
     https3: bool,
+    semaphore: Option<Arc<Semaphore>>,
 ) {
     let mut children = JoinSet::new();
     loop {
@@ -250,6 +260,11 @@ async fn serve_quic(
             incoming = endpoint.accept() => match incoming {
                 Some(incoming) => {
                     let proxy = proxy.clone();
+                    let semaphore = semaphore.clone();
+                    // Like Go, a DoQ connection takes a request slot.  On a
+                    // port shared with DoH3, which takes none, the protocol is
+                    // known only after the handshake.
+                    let early = if https3 { None } else { acquire(semaphore.as_ref()).await };
                     children.spawn(async move {
                         let Ok(connection) = incoming.await else { return };
                         let peer = connection.remote_address();
@@ -264,10 +279,18 @@ async fn serve_quic(
                                 serve_https3(proxy, connection, peer, local, server_name).await;
                             }
                             Some(b"doq") if doq => {
-                                serve_doq(proxy, connection, peer, local, server_name).await;
+                                let _permit = match early {
+                                    Some(permit) => Some(permit),
+                                    None => acquire(semaphore.as_ref()).await,
+                                };
+                                serve_doq(proxy, connection, peer, local, server_name, semaphore).await;
                             }
                             Some(b"doq-i02" | b"doq-i00" | b"dq") if doq => {
-                                serve_doq(proxy, connection, peer, local, server_name).await;
+                                let _permit = match early {
+                                    Some(permit) => Some(permit),
+                                    None => acquire(semaphore.as_ref()).await,
+                                };
+                                serve_doq(proxy, connection, peer, local, server_name, semaphore).await;
                             }
                             _ => connection.close(0u32.into(), b"unsupported ALPN"),
                         }
@@ -285,25 +308,42 @@ async fn serve_doq(
     peer: SocketAddr,
     local: SocketAddr,
     server_name: String,
+    semaphore: Option<Arc<Semaphore>>,
 ) {
     let mut streams = JoinSet::new();
     let info = ConnectionInfo {
         tls_server_name: Some(server_name),
         ..ConnectionInfo::default()
     };
+    let mut idle = Instant::now() + DOQ_IDLE;
     loop {
         tokio::select! {
             biased;
             _ = streams.join_next(), if !streams.is_empty() => {}
+            () = sleep_until(idle) => {
+                connection.close(0u32.into(), b"");
+                break;
+            }
             accepted = connection.accept_bi() => match accepted {
                 Ok((mut send, mut receive)) => {
+                    // Go bounds reading and writing from the moment the stream
+                    // is accepted, then waits for a slot.
+                    let until = Instant::now() + CONNECTION_TIMEOUT;
+                    let permit = acquire(semaphore.as_ref()).await;
+                    idle = Instant::now() + DOQ_IDLE;
                     let proxy = proxy.clone();
                     let connection = connection.clone();
                     let info = info.clone();
                     streams.spawn(async move {
-                        let Ok(mut bytes) = receive.read_to_end(MAX_MSG_SIZE + 2).await else {
+                        let _permit = permit;
+                        let Ok(Ok(mut bytes)) =
+                            timeout_at(until, receive.read_to_end(MAX_MSG_SIZE + 2)).await
+                        else {
                             return;
                         };
+                        if bytes.len() < MIN_DOQ_PACKET {
+                            return;
+                        }
                         let length_prefixed = bytes.len() >= 2
                             && usize::from(u16::from_be_bytes([bytes[0], bytes[1]]))
                                 == bytes.len() - 2;
@@ -313,7 +353,7 @@ async fn serve_doq(
                             bytes.truncate(size);
                             bytes
                         } else {
-                            if bytes.is_empty() || bytes.len() > MAX_MSG_SIZE {
+                            if bytes.len() > MAX_MSG_SIZE {
                                 return;
                             }
                             bytes
@@ -322,6 +362,10 @@ async fn serve_doq(
                             connection.close(2u32.into(), b"invalid DNS message");
                             return;
                         };
+                        if has_tcp_keepalive(&message) {
+                            connection.close(2u32.into(), b"");
+                            return;
+                        }
                         let Some(response) = proxy.handle(Request {
                             message,
                             protocol: Protocol::Quic,
@@ -341,12 +385,14 @@ async fn serve_doq(
                             connection.close(1u32.into(), b"DNS response is too large");
                             return;
                         };
-                        let prefix_written = if length_prefixed {
-                            send.write_all(&size.to_be_bytes()).await.is_ok()
-                        } else {
-                            true
-                        };
-                        if prefix_written && send.write_all(&packet).await.is_ok() {
+                        let written = timeout_at(until, async {
+                            if length_prefixed {
+                                send.write_all(&size.to_be_bytes()).await?;
+                            }
+                            send.write_all(&packet).await
+                        })
+                        .await;
+                        if matches!(written, Ok(Ok(()))) {
                             let _ = send.finish();
                         }
                     });
@@ -355,6 +401,14 @@ async fn serve_doq(
             }
         }
     }
+}
+
+/// RFC 9250 forbids the option, and Go closes the connection on it.
+fn has_tcp_keepalive(message: &Msg) -> bool {
+    message.edns0().is_some_and(|opt| {
+        matches!(&opt.data, RData::Opt(options)
+            if options.iter().any(|option| matches!(option, Edns0::TcpKeepalive(_))))
+    })
 }
 
 fn bind_udp(addr: SocketAddr, shared: bool) -> io::Result<UdpSocket> {

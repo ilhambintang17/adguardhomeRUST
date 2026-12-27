@@ -1746,3 +1746,339 @@ async fn encrypted_stamps_take_the_port_from_the_provider_name() -> Result<(), F
     listeners.shutdown().await;
     Ok(())
 }
+
+/// Runs `call` for every request and records its ID.
+struct Scripted {
+    ids: Arc<std::sync::Mutex<Vec<u16>>>,
+    stall_call: Option<usize>,
+    delay: std::time::Duration,
+    running: AtomicUsize,
+    most: Arc<AtomicUsize>,
+}
+
+impl Default for Scripted {
+    fn default() -> Self {
+        Self {
+            ids: Arc::default(),
+            stall_call: None,
+            delay: std::time::Duration::ZERO,
+            running: AtomicUsize::new(0),
+            most: Arc::default(),
+        }
+    }
+}
+
+impl Handler for Scripted {
+    fn handle<'a>(&'a self, _proxy: &'a Arc<Proxy>, request: Request) -> Handling<'a> {
+        Box::pin(async move {
+            let call = {
+                let mut ids = self.ids.lock().unwrap_or_else(|e| e.into_inner());
+                ids.push(request.message.id);
+                ids.len() - 1
+            };
+            if self.stall_call == Some(call) {
+                std::future::pending::<()>().await;
+            }
+            let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(running, Ordering::SeqCst);
+            tokio::time::sleep(self.delay).await;
+            self.running.fetch_sub(1, Ordering::SeqCst);
+            let mut response = Msg::default();
+            response.set_reply(&request.message);
+            Some(response)
+        })
+    }
+}
+
+async fn scripted_listeners(
+    handler: Scripted,
+    max_concurrent: usize,
+    https: SocketAddr,
+) -> Result<agh_dnsproxy::Listeners, Failure> {
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        handler: Some(Arc::new(handler)),
+        ..Config::default()
+    })?);
+    Ok(proxy
+        .listen(ListenerConfig {
+            tls: vec!["127.0.0.1:0".parse()?],
+            https: vec![https],
+            https3: vec![https],
+            doq: vec!["127.0.0.1:0".parse()?],
+            tls_config: Some(Arc::new(server_tls()?)),
+            max_concurrent,
+            ..ListenerConfig::default()
+        })
+        .await?)
+}
+
+async fn quic_client(
+    target: SocketAddr,
+    alpn: &[u8],
+    keep_alive: bool,
+) -> Result<(Endpoint, quinn::Connection), Failure> {
+    let crypto = QuicClientConfig::try_from(client_tls(alpn)?)?;
+    let mut config = quinn::ClientConfig::new(Arc::new(crypto));
+    if keep_alive {
+        let mut transport = quinn::TransportConfig::default();
+        transport.keep_alive_interval(Some(std::time::Duration::from_secs(1)));
+        config.transport_config(Arc::new(transport));
+    }
+    let mut endpoint = Endpoint::client("127.0.0.1:0".parse()?)?;
+    endpoint.set_default_client_config(config);
+    let connection = endpoint.connect(target, "dns.example.com")?.await?;
+    Ok((endpoint, connection))
+}
+
+fn framed(message: &Msg) -> Result<Vec<u8>, Failure> {
+    let wire = message.pack()?;
+    let mut framed = u16::try_from(wire.len())?.to_be_bytes().to_vec();
+    framed.extend(wire);
+    Ok(framed)
+}
+
+/// A HEADERS frame declaring 1 GiB.
+const HUGE_HEADERS: [u8; 9] = [0x01, 0xc0, 0, 0, 0, 0x40, 0, 0, 0];
+
+// h3 0.0.9 itself refuses such a frame at its header; this guards upgrades.
+#[tokio::test]
+async fn h3_listener_rejects_a_huge_frame_at_its_header() -> Result<(), Failure> {
+    let listeners = scripted_listeners(Scripted::default(), 0, "127.0.0.1:0".parse()?).await?;
+    let (_endpoint, connection) = quic_client(listeners.https3[0], b"h3", false).await?;
+    let (mut send, _receive) = connection.open_bi().await?;
+    send.write_all(&HUGE_HEADERS).await?;
+    let reason =
+        tokio::time::timeout(std::time::Duration::from_secs(2), connection.closed()).await?;
+    assert!(
+        matches!(&reason, quinn::ConnectionError::ApplicationClosed(close)
+            if close.error_code == 0x107_u32.into()),
+        "{reason:?}"
+    );
+    listeners.shutdown().await;
+    Ok(())
+}
+
+/// A QUIC server for one kind of client misbehaviour.
+fn raw_quic_server(alpn: &[u8], uni_streams: u32) -> Result<(Endpoint, SocketAddr), Failure> {
+    let mut tls = server_tls()?;
+    tls.alpn_protocols = vec![alpn.to_vec()];
+    let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls)?;
+    let mut config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
+    let mut transport = quinn::TransportConfig::default();
+    transport.max_concurrent_uni_streams(uni_streams.into());
+    config.transport_config(Arc::new(transport));
+    let endpoint = Endpoint::server(config, "127.0.0.1:0".parse()?)?;
+    let address = endpoint.local_addr()?;
+    Ok((endpoint, address))
+}
+
+fn doh3_upstream(target: SocketAddr, millis: u64) -> Result<Doh3Upstream, Failure> {
+    Ok(Doh3Upstream::new(
+        target,
+        "dns.example.com",
+        "/dns-query",
+        client_tls(b"")?,
+        std::time::Duration::from_millis(millis),
+    )?)
+}
+
+#[tokio::test]
+async fn h3_upstream_rejects_a_huge_frame_at_its_header() -> Result<(), Failure> {
+    let (endpoint, address) = raw_quic_server(b"h3", 8)?;
+    let server = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Some(incoming) = endpoint.accept().await {
+            let Ok(connection) = incoming.await else {
+                continue;
+            };
+            while let Ok((mut send, receive)) = connection.accept_bi().await {
+                let _ = send.write_all(&HUGE_HEADERS).await;
+                held.push((send, receive));
+            }
+        }
+    });
+    let upstream = doh3_upstream(address, 5_000)?;
+    let error = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        upstream.exchange(&a_query(b"huge.example.test.")),
+    )
+    .await?
+    .unwrap_err();
+    assert!(error.to_string().contains("H3_EXCESSIVE_LOAD"), "{error}");
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn h3_upstream_setup_has_a_deadline() -> Result<(), Failure> {
+    // Without unidirectional streams HTTP/3 never gets set up.
+    let (endpoint, address) = raw_quic_server(b"h3", 0)?;
+    let server = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Some(incoming) = endpoint.accept().await {
+            held.push(incoming.await);
+        }
+    });
+    let upstream = doh3_upstream(address, 500)?;
+    let error = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        upstream.exchange(&a_query(b"setup.example.test.")),
+    )
+    .await?
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("exchanging: requesting {}: i/o timeout", upstream.address())
+    );
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn h3_upstream_resets_a_cached_client_after_a_timeout() -> Result<(), Failure> {
+    let handler = Scripted {
+        stall_call: Some(1),
+        ..Scripted::default()
+    };
+    let listeners = scripted_listeners(handler, 0, "127.0.0.1:0".parse()?).await?;
+    let upstream = doh3_upstream(listeners.https3[0], 500)?;
+    let request = a_query(b"reset.example.test.");
+    upstream.exchange(&request).await?;
+    assert_eq!(
+        upstream.exchange(&request).await?.question,
+        request.question
+    );
+    listeners.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn doh_race_probes_once_and_asks_one_protocol() -> Result<(), Failure> {
+    let handler = Scripted {
+        delay: std::time::Duration::from_millis(100),
+        ..Scripted::default()
+    };
+    let ids = handler.ids.clone();
+    let address = reserve_tcp_udp_address()?;
+    let listeners = scripted_listeners(handler, 0, address).await?;
+    let upstream = DohRaceUpstream::new(
+        address,
+        "dns.example.com",
+        "/dns-query",
+        client_tls(b"")?,
+        std::time::Duration::from_secs(2),
+    )?;
+    let request = a_query(b"race.example.test.");
+    upstream.exchange(&request).await?;
+    upstream.exchange(&request).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(ids.lock().unwrap_or_else(|e| e.into_inner()).len(), 2);
+    listeners.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn dot_upstream_keeps_the_request_id() -> Result<(), Failure> {
+    let handler = Scripted::default();
+    let ids = handler.ids.clone();
+    let listeners = scripted_listeners(handler, 0, "127.0.0.1:0".parse()?).await?;
+    let upstream = DotUpstream::new(
+        listeners.tls[0],
+        "dns.example.com",
+        client_tls(b"")?,
+        std::time::Duration::from_secs(2),
+    );
+    for _ in 0..3 {
+        upstream.exchange(&a_query(b"id.example.test.")).await?;
+    }
+    assert_eq!(*ids.lock().unwrap_or_else(|e| e.into_inner()), [0x1357; 3]);
+    listeners.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn doq_streams_take_request_slots() -> Result<(), Failure> {
+    let handler = Scripted {
+        delay: std::time::Duration::from_millis(200),
+        ..Scripted::default()
+    };
+    let most = handler.most.clone();
+    // One slot for the connection, one for a stream at a time.
+    let listeners = scripted_listeners(handler, 2, "127.0.0.1:0".parse()?).await?;
+    let (_endpoint, connection) = quic_client(listeners.doq[0], b"doq", false).await?;
+    let mut replies = Vec::new();
+    for _ in 0..3 {
+        let (mut send, receive) = connection.open_bi().await?;
+        send.write_all(&framed(&a_query(b"slots.example.test."))?)
+            .await?;
+        send.finish()?;
+        replies.push(receive);
+    }
+    for mut receive in replies {
+        assert!(!receive.read_to_end(65_537).await?.is_empty());
+    }
+    assert_eq!(most.load(Ordering::SeqCst), 1);
+    listeners.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn doq_listener_closes_on_edns_tcp_keepalive() -> Result<(), Failure> {
+    let listeners = scripted_listeners(Scripted::default(), 0, "127.0.0.1:0".parse()?).await?;
+    let (_endpoint, connection) = quic_client(listeners.doq[0], b"doq", false).await?;
+    let (mut send, mut receive) = connection.open_bi().await?;
+    let mut request = a_query(b"keepalive.example.test.");
+    request.set_edns0(1232, false);
+    if let Some(opt) = request.edns0_mut()
+        && let RData::Opt(options) = &mut opt.data
+    {
+        options.push(agh_dnsmsg::Edns0::TcpKeepalive(0));
+    }
+    send.write_all(&framed(&request)?).await?;
+    send.finish()?;
+    assert!(receive.read_to_end(65_537).await.is_err());
+    let reason = connection.closed().await;
+    assert!(
+        matches!(&reason, quinn::ConnectionError::ApplicationClosed(close)
+            if close.error_code == 2_u32.into()),
+        "{reason:?}"
+    );
+    listeners.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn doq_listener_gives_up_on_a_stream_without_fin() -> Result<(), Failure> {
+    let listeners = scripted_listeners(Scripted::default(), 0, "127.0.0.1:0".parse()?).await?;
+    let (_endpoint, connection) = quic_client(listeners.doq[0], b"doq", true).await?;
+    let (mut send, mut receive) = connection.open_bi().await?;
+    send.write_all(&[0, 40, 1]).await?;
+    let started = tokio::time::Instant::now();
+    let reply = tokio::time::timeout(
+        std::time::Duration::from_secs(13),
+        receive.read_to_end(65_537),
+    )
+    .await??;
+    assert!(reply.is_empty());
+    assert!(started.elapsed() >= std::time::Duration::from_secs(9));
+    listeners.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn doq_listener_closes_a_connection_without_new_streams() -> Result<(), Failure> {
+    let listeners = scripted_listeners(Scripted::default(), 0, "127.0.0.1:0".parse()?).await?;
+    let (_endpoint, connection) = quic_client(listeners.doq[0], b"doq", true).await?;
+    let started = tokio::time::Instant::now();
+    let reason =
+        tokio::time::timeout(std::time::Duration::from_secs(33), connection.closed()).await?;
+    assert!(
+        matches!(&reason, quinn::ConnectionError::ApplicationClosed(close)
+            if close.error_code == 0_u32.into()),
+        "{reason:?}"
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_secs(29));
+    listeners.shutdown().await;
+    Ok(())
+}

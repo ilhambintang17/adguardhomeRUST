@@ -635,7 +635,7 @@ async fn run_script(
 /// Both caches count the remaining TTL in whole wall-clock seconds, and the
 /// two sides run one after the other.  A cached answer's TTL can therefore
 /// differ when a second starts during either run.  Such a mismatch says
-/// nothing, so the script runs again; all other mismatches are returned.
+/// nothing, so the script runs again if TTLs are all that differ.
 async fn compare_script(
     input: &mut std::process::ChildStdin,
     output: &mut impl std::io::BufRead,
@@ -651,10 +651,67 @@ async fn compare_script(
         output.read_line(&mut go).unwrap();
         go.truncate(go.trim_end().len());
         attempts += 1;
-        if go == rust || options.cache_size == 0 || second() == start || attempts == 5 {
+        if go == rust
+            || options.cache_size == 0
+            || second() == start
+            || attempts == 5
+            || !ttl_only_difference(&go, &rust)
+        {
             return (rust, go);
         }
     }
+}
+
+/// Whether two oracle results differ in the TTLs of their replies only.
+fn ttl_only_difference(left: &str, right: &str) -> bool {
+    let without_ttls = |text: &str| {
+        let bytes: Vec<u8> = (0..text.len() / 2)
+            .map(|i| u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok())
+            .collect::<Option<_>>()?;
+        let mut message = Msg::unpack(&bytes).ok()?;
+        for record in message
+            .answer
+            .iter_mut()
+            .chain(&mut message.ns)
+            .chain(&mut message.extra)
+        {
+            if record.rtype != agh_dnsmsg::TYPE_OPT {
+                record.ttl = 0;
+            }
+        }
+        message.pack().ok()
+    };
+    let (left, right): (Vec<_>, Vec<_>) = (left.split('"').collect(), right.split('"').collect());
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(&right)
+            .all(|(a, b)| a == b || without_ttls(a).is_some_and(|a| without_ttls(b) == Some(a)))
+}
+
+#[test]
+fn only_ttl_differences_are_retried() {
+    let reply = |ttl, octet| {
+        let mut message = question(7, b"example.test.", TYPE_A, 0);
+        message.response = true;
+        message.answer.push(Record::new(
+            b"example.test.".to_vec(),
+            TYPE_A,
+            ttl,
+            RData::A(Some(Ipv4Addr::new(192, 0, 2, octet))),
+        ));
+        format!(
+            "{{\"replies\":[\"{}\"],\"udp\":1}}",
+            hex(&message.pack().unwrap())
+        )
+    };
+    assert!(ttl_only_difference(&reply(120, 1), &reply(119, 1)));
+    assert!(!ttl_only_difference(&reply(120, 1), &reply(120, 2)));
+    assert!(!ttl_only_difference(&reply(120, 1), &reply(119, 2)));
+    assert!(!ttl_only_difference(
+        &reply(120, 1),
+        &reply(120, 1).replace("\"udp\":1", "\"udp\":2")
+    ));
 }
 
 struct Oracle(std::path::PathBuf);
@@ -1479,5 +1536,313 @@ fn doh_client_address_matches_go() {
             got.contains(&expected),
             "{remote} {args:?}: {ours} != {got}"
         );
+    }
+}
+
+/// The protocol of a misbehaving server and what it answers.
+#[derive(Clone, Copy, Debug)]
+enum BadServer {
+    /// HTTP/1.1 with this status; the body is a reply changed like this.
+    Doh(u16, Reply),
+    /// `None` closes after reading the query.
+    Dot(Option<Reply>),
+    Doq(Option<Reply>),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Reply {
+    Good,
+    OtherId,
+    OtherQuestion,
+    Empty,
+}
+
+fn bad_reply(query: &[u8], reply: Reply) -> Vec<u8> {
+    if matches!(reply, Reply::Empty) {
+        return Vec::new();
+    }
+    let mut message = Msg::unpack(query).unwrap();
+    message.response = true;
+    match reply {
+        Reply::OtherId => message.id = message.id.wrapping_add(7),
+        Reply::OtherQuestion => message.question[0].name = b"other.test.".to_vec(),
+        Reply::Good | Reply::Empty => {}
+    }
+    message.pack().unwrap()
+}
+
+fn stub_tls(alpn: &[u8]) -> rustls::ServerConfig {
+    use rustls::pki_types::pem::PemObject as _;
+    let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/testdata");
+    let certificates =
+        rustls::pki_types::CertificateDer::pem_file_iter(testdata.join("transport-leaf-cert.pem"))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+    let key =
+        rustls::pki_types::PrivateKeyDer::from_pem_file(testdata.join("transport-leaf-key.pem"))
+            .unwrap();
+    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(certificates, key)
+    .unwrap();
+    config.alpn_protocols = vec![alpn.to_vec()];
+    config
+}
+
+fn client_stub_tls() -> rustls::ClientConfig {
+    use rustls::pki_types::pem::PemObject as _;
+    let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app-inputs");
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(
+            rustls::pki_types::CertificateDer::pem_file_iter(inputs.join("cert.pem"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+    rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth()
+}
+
+/// Serves `server` on loopback and notes the `authorization` headers.
+async fn start_bad_server(
+    server: BadServer,
+    authorization: Arc<Mutex<Vec<String>>>,
+    tasks: &mut JoinSet<()>,
+) -> u16 {
+    if let BadServer::Doq(reply) = server {
+        let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(stub_tls(b"doq")).unwrap();
+        let endpoint =
+            quinn::Endpoint::server(quinn::ServerConfig::with_crypto(Arc::new(crypto)), LOOPBACK)
+                .unwrap();
+        let port = endpoint.local_addr().unwrap().port();
+        tasks.spawn(async move {
+            while let Some(incoming) = endpoint.accept().await {
+                tokio::spawn(async move {
+                    let Ok(connection) = incoming.await else {
+                        return;
+                    };
+                    while let Ok((mut send, mut receive)) = connection.accept_bi().await {
+                        let query = receive.read_to_end(65_537).await.unwrap();
+                        if let Some(reply) = reply {
+                            let packet = bad_reply(&query[2..], reply);
+                            let size = u16::try_from(packet.len()).unwrap();
+                            send.write_all(&size.to_be_bytes()).await.unwrap();
+                            send.write_all(&packet).await.unwrap();
+                        }
+                        send.finish().unwrap();
+                    }
+                });
+            }
+        });
+        return port;
+    }
+    let alpn: &[u8] = if matches!(server, BadServer::Dot(_)) {
+        b"dot"
+    } else {
+        b"http/1.1"
+    };
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(stub_tls(alpn)));
+    let listener = TcpListener::bind(LOOPBACK).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tasks.spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let acceptor = acceptor.clone();
+            let authorization = authorization.clone();
+            tokio::spawn(async move {
+                let Ok(mut stream) = acceptor.accept(stream).await else {
+                    return;
+                };
+                match server {
+                    BadServer::Dot(reply) => {
+                        let Ok(length) = stream.read_u16().await else {
+                            return;
+                        };
+                        let mut query = vec![0; usize::from(length)];
+                        stream.read_exact(&mut query).await.unwrap();
+                        if let Some(reply) = reply {
+                            let packet = bad_reply(&query, reply);
+                            let size = u16::try_from(packet.len()).unwrap();
+                            stream.write_u16(size).await.unwrap();
+                            stream.write_all(&packet).await.unwrap();
+                        }
+                        let _ = stream.shutdown().await;
+                    }
+                    BadServer::Doh(status, reply) => {
+                        let mut head = Vec::new();
+                        while !head.ends_with(b"\r\n\r\n") {
+                            let Ok(byte) = stream.read_u8().await else {
+                                return;
+                            };
+                            head.push(byte);
+                        }
+                        let head = String::from_utf8(head).unwrap();
+                        for line in head.lines() {
+                            if let Some((name, value)) = line.split_once(": ")
+                                && name.eq_ignore_ascii_case("authorization")
+                            {
+                                authorization.lock().unwrap().push(value.to_owned());
+                            }
+                        }
+                        let encoded = head.split("dns=").nth(1).unwrap();
+                        let encoded = encoded.split([' ', '&']).next().unwrap();
+                        let body = bad_reply(&base64url(encoded), reply);
+                        let header = format!(
+                            "HTTP/1.1 {status} X\r\nContent-Type: application/dns-message\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        stream.write_all(header.as_bytes()).await.unwrap();
+                        stream.write_all(&body).await.unwrap();
+                        let _ = stream.shutdown().await;
+                    }
+                    BadServer::Doq(_) => unreachable!(),
+                }
+            });
+        }
+    });
+    port
+}
+
+fn base64url(text: &str) -> Vec<u8> {
+    let (mut value, mut bits, mut output) = (0_u32, 0, Vec::new());
+    for byte in text.bytes() {
+        let digit = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'-' => 62,
+            _ => 63,
+        };
+        value = value << 6 | u32::from(digit);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            output.push((value >> bits) as u8);
+        }
+    }
+    output
+}
+
+/// The value of the first string that follows `key` in an oracle line.
+fn json_string(line: &str, key: &str) -> Option<String> {
+    let mut chars = line.split_once(key)?.1.chars();
+    let mut value = String::new();
+    while let Some(character) = chars.next() {
+        match character {
+            '"' => return Some(value),
+            '\\' => match chars.next()? {
+                'n' => value.push('\n'),
+                escaped => value.push(escaped),
+            },
+            character => value.push(character),
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn encrypted_upstream_results_match_go() {
+    use std::io::BufRead as _;
+    let oracle = Oracle::build();
+    let mut oracle = OracleChild(oracle.spawn());
+    let mut input = oracle.0.stdin.take().unwrap();
+    let mut output = std::io::BufReader::new(oracle.0.stdout.take().unwrap());
+    let cases = [
+        (BadServer::Doh(500, Reply::Good), ""),
+        (BadServer::Doh(500, Reply::Good), "user:p%40ss@"),
+        (BadServer::Doh(200, Reply::Good), "user@"),
+        (BadServer::Doh(200, Reply::OtherId), ""),
+        (BadServer::Doh(200, Reply::OtherQuestion), ""),
+        (BadServer::Dot(None), ""),
+        (BadServer::Dot(Some(Reply::Good)), ""),
+        (BadServer::Dot(Some(Reply::OtherId)), ""),
+        (BadServer::Dot(Some(Reply::OtherQuestion)), ""),
+        (BadServer::Doq(None), ""),
+        (BadServer::Doq(Some(Reply::Empty)), ""),
+        (BadServer::Doq(Some(Reply::Good)), ""),
+        (BadServer::Doq(Some(Reply::OtherId)), ""),
+        (BadServer::Doq(Some(Reply::OtherQuestion)), ""),
+    ];
+    let mut differences = Vec::new();
+    for (server, userinfo) in cases {
+        let mut tasks = JoinSet::new();
+        let authorization = Arc::new(Mutex::new(Vec::new()));
+        let port = start_bad_server(server, authorization.clone(), &mut tasks).await;
+        let (scheme, path) = match server {
+            BadServer::Doh(..) => ("https", "/dns-query"),
+            BadServer::Dot(_) => ("tls", ""),
+            BadServer::Doq(_) => ("quic", ""),
+        };
+        let address = format!("{scheme}://{userinfo}dns.example.com:{port}{path}");
+        let request = question(0x4242, b"example.test.", TYPE_A, 0);
+
+        let upstream = agh_dnsproxy::upstream_from_address_with_bootstrap(
+            &address,
+            client_stub_tls(),
+            agh_dnsproxy::DohVersion::Auto,
+            agh_dnscrypt::Transport::Udp,
+            512,
+            Duration::from_secs(2),
+            &LocalResolver,
+        )
+        .await
+        .unwrap();
+        let rust = match upstream.exchange(&request).await {
+            Ok(response) => format!("ok {}", hex(&response.pack().unwrap())),
+            Err(error) => format!("err {error}"),
+        };
+        let rust_authorization = std::mem::take(&mut *authorization.lock().unwrap());
+
+        writeln!(
+            input,
+            "{{\"mode\":\"exchange\",\"address\":\"{address}\",\"wire\":\"{}\"}}",
+            hex(&request.pack().unwrap())
+        )
+        .unwrap();
+        // The stubs run on this thread while Go waits for them.
+        let (line, returned) = tokio::task::spawn_blocking(move || {
+            let mut line = String::new();
+            output.read_line(&mut line).unwrap();
+            (line, output)
+        })
+        .await
+        .unwrap();
+        output = returned;
+        let go = match json_string(&line, "\"err\":\"") {
+            Some(error) => format!("err {error}"),
+            None => format!("ok {}", json_string(&line, "\"replies\":[\"").unwrap()),
+        };
+        let go_authorization = std::mem::take(&mut *authorization.lock().unwrap());
+        // dnsproxy retries differently often; the credentials must agree.
+        if go != rust || go_authorization.first() != rust_authorization.first() {
+            differences.push(format!(
+                "{server:?} {userinfo}\n  go   {go} {go_authorization:?}\n  rust {rust} {rust_authorization:?}"
+            ));
+        }
+    }
+    drop(input);
+    assert!(oracle.0.wait().unwrap().success());
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+struct LocalResolver;
+
+impl agh_dnsproxy::BootstrapResolver for LocalResolver {
+    fn resolve<'a>(&'a self, _host: &'a str) -> agh_dnsproxy::BootstrapFuture<'a> {
+        Box::pin(async { Ok(vec![Ipv4Addr::LOCALHOST.into()]) })
     }
 }

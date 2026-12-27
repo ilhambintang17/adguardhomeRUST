@@ -453,12 +453,53 @@ func exchange(ctx context.Context, addr string, q query) (reply string, err erro
 	return hex.EncodeToString(response[:n]), nil
 }
 
+// exchangeUpstream sends one query through an encrypted upstream to a stub on
+// loopback, so that the error texts can be compared.
+func exchangeUpstream(s script) (res result, err error) {
+	opts := &upstream.Options{
+		Logger:             slog.New(slog.DiscardHandler),
+		Bootstrap:          upstream.StaticResolver{netip.MustParseAddr("127.0.0.1")},
+		InsecureSkipVerify: true,
+		Timeout:            2 * time.Second,
+	}
+	if strings.HasPrefix(s.Address, "https://") {
+		opts.HTTPVersions = []upstream.HTTPVersion{upstream.HTTPVersion2, upstream.HTTPVersion11}
+	}
+	u, err := upstream.AddressToUpstream(s.Address, opts)
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = u.Close() }()
+
+	wire, err := hex.DecodeString(s.Wire)
+	if err != nil {
+		return res, err
+	}
+	request := new(dns.Msg)
+	if err = request.Unpack(wire); err != nil {
+		return res, err
+	}
+	response, err := u.Exchange(context.Background(), request)
+	if err != nil {
+		return res, err
+	}
+	packed, err := response.Pack()
+	if err != nil {
+		return res, err
+	}
+
+	return result{Replies: []string{hex.EncodeToString(packed)}}, nil
+}
+
 func runScript(s script) (res result, err error) {
 	if s.Mode == "realip" {
 		return realIP(s)
 	}
 	if s.Mode == "bootstrap_timeout" {
 		return bootstrapTimeout(s.TimeoutMillis)
+	}
+	if s.Mode == "exchange" {
+		return exchangeUpstream(s)
 	}
 	if s.Mode == "address" {
 		log := slog.New(slog.DiscardHandler)

@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agh_dnscrypt::{Stamp, StampProtocol, Transport as DnsCryptTransport};
@@ -11,6 +11,7 @@ use rustls::ClientConfig;
 use tokio::net::lookup_host;
 
 use crate::upstream::PlainUpstream;
+use crate::upstream_tls::redacted_userinfo;
 use crate::{
     DnsCryptUpstream, Doh3Upstream, DohUpstream, DohVersion, DoqUpstream, DotUpstream, Error,
     Upstream,
@@ -79,15 +80,20 @@ impl Upstream for AddressedUpstream {
     }
 }
 
-/// A DNS-over-HTTPS upstream that races HTTP/3 against HTTP/2 and HTTP/1.1.
+/// A DNS-over-HTTPS upstream that picks HTTP/3 or HTTP/2 and HTTP/1.1.
+///
+/// As Go, it probes both once and keeps the one that connected first until an
+/// exchange fails.
 pub struct DohRaceUpstream {
     address: String,
     http: DohUpstream,
     http3: Doh3Upstream,
+    /// Whether HTTP/3 won the last probe.
+    use_http3: Mutex<Option<bool>>,
 }
 
 impl DohRaceUpstream {
-    /// Creates an HTTP version race for one resolved service address.
+    /// Creates the upstream for one resolved service address.
     pub fn new(
         target: SocketAddr,
         server_name: impl Into<String>,
@@ -110,7 +116,59 @@ impl DohRaceUpstream {
             address,
             http,
             http3,
+            use_http3: Mutex::default(),
         })
+    }
+
+    pub(crate) fn with_userinfo(mut self, userinfo: &str) -> Self {
+        self.http = self.http.with_userinfo(userinfo);
+        self.http3 = self.http3.with_userinfo(userinfo);
+        self.address = self.http.address().to_owned();
+        self
+    }
+
+    fn choice(&self) -> std::sync::MutexGuard<'_, Option<bool>> {
+        self.use_http3
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn probe(&self) -> bool {
+        tokio::select! {
+            quic = self.http3.probe() => quic.is_ok(),
+            tls = self.http.probe() => tls.is_err(),
+        }
+    }
+
+    async fn request(&self, request: &agh_dnsmsg::Msg) -> Result<agh_dnsmsg::Msg, Error> {
+        let cached = *self.choice();
+        let mut retry = cached.is_some();
+        let mut choice = cached;
+        loop {
+            let use_http3 = match choice {
+                Some(use_http3) => use_http3,
+                None => {
+                    let use_http3 = self.probe().await;
+                    *self.choice() = Some(use_http3);
+                    use_http3
+                }
+            };
+            let result = if use_http3 {
+                self.http3.exchange(request).await
+            } else {
+                self.http.exchange(request).await
+            };
+            let Err(error) = result else {
+                return result;
+            };
+            *self.choice() = None;
+            let text = error.to_string();
+            if !retry || !(text.starts_with("exchanging: requesting ")) {
+                return Err(error);
+            }
+            retry = false;
+            choice = None;
+        }
     }
 }
 
@@ -120,34 +178,7 @@ impl Upstream for DohRaceUpstream {
     }
 
     fn exchange<'a>(&'a self, request: &'a agh_dnsmsg::Msg) -> crate::Exchange<'a> {
-        Box::pin(async move {
-            let http = self.http.exchange(request);
-            let http3 = self.http3.exchange(request);
-            race_http_exchanges(http, http3).await
-        })
-    }
-}
-
-async fn race_http_exchanges(
-    http: crate::Exchange<'_>,
-    http3: crate::Exchange<'_>,
-) -> Result<agh_dnsmsg::Msg, Error> {
-    tokio::pin!(http, http3);
-    tokio::select! {
-        result = &mut http3 => match result {
-            Ok(response) => Ok(response),
-            Err(http3_error) => match http.await {
-                Ok(response) => Ok(response),
-                Err(http_error) => Err(Error::new(format!("DoH HTTP/3 failed: {http3_error}; HTTP fallback failed: {http_error}"))),
-            },
-        },
-        result = &mut http => match result {
-            Ok(response) => Ok(response),
-            Err(http_error) => match http3.await {
-                Ok(response) => Ok(response),
-                Err(http3_error) => Err(Error::new(format!("DoH HTTP fallback failed: {http_error}; HTTP/3 failed: {http3_error}"))),
-            },
-        },
+        Box::pin(self.request(request))
     }
 }
 
@@ -388,28 +419,41 @@ async fn upstream_from_address_inner(
                 tls.clone(),
                 deadline,
             )),
-            "https" if doh_version == DohVersion::RaceHttp3 => Box::new(DohRaceUpstream::new(
-                target,
-                &parsed.host,
-                &parsed.path,
-                tls.clone(),
-                deadline,
-            )?),
-            "https" => Box::new(DohUpstream::new(
-                target,
-                &parsed.host,
-                &parsed.path,
-                tls.clone(),
-                doh_version,
-                deadline,
-            )),
-            "h3" => Box::new(Doh3Upstream::new(
-                target,
-                &parsed.host,
-                &parsed.path,
-                tls.clone(),
-                deadline,
-            )?),
+            "https" if doh_version == DohVersion::RaceHttp3 => {
+                let mut upstream = DohRaceUpstream::new(
+                    target,
+                    &parsed.host,
+                    &parsed.path,
+                    tls.clone(),
+                    deadline,
+                )?;
+                if let Some(info) = &parsed.userinfo {
+                    upstream = upstream.with_userinfo(info);
+                }
+                Box::new(upstream)
+            }
+            "https" => {
+                let mut upstream = DohUpstream::new(
+                    target,
+                    &parsed.host,
+                    &parsed.path,
+                    tls.clone(),
+                    doh_version,
+                    deadline,
+                );
+                if let Some(info) = &parsed.userinfo {
+                    upstream = upstream.with_userinfo(info);
+                }
+                Box::new(upstream)
+            }
+            "h3" => {
+                let mut upstream =
+                    Doh3Upstream::new(target, &parsed.host, &parsed.path, tls.clone(), deadline)?;
+                if let Some(info) = &parsed.userinfo {
+                    upstream = upstream.with_userinfo(info);
+                }
+                Box::new(upstream)
+            }
             "quic" => Box::new(DoqUpstream::new(
                 target,
                 &parsed.host,
@@ -439,6 +483,7 @@ struct ParsedUpstreamAddress {
     port: u16,
     path: String,
     normalized: String,
+    userinfo: Option<String>,
 }
 
 fn parse_upstream_address(address: &str) -> Result<ParsedUpstreamAddress, Error> {
@@ -446,7 +491,10 @@ fn parse_upstream_address(address: &str) -> Result<ParsedUpstreamAddress, Error>
         .split_once("://")
         .map_or(("udp", address), |(scheme, address)| (scheme, address));
     let path_start = address.find(['/', '?', '#']).unwrap_or(address.len());
-    let authority_text = &address[..path_start];
+    let (userinfo, authority_text) = match address[..path_start].rsplit_once('@') {
+        Some((userinfo, host)) => (Some(userinfo), host),
+        None => (None, &address[..path_start]),
+    };
     let path_tail = &address[path_start..];
     if path_tail.starts_with('#') {
         return Err(Error::new("upstream address fragments are unsupported"));
@@ -474,6 +522,14 @@ fn parse_upstream_address(address: &str) -> Result<ParsedUpstreamAddress, Error>
         _ => host.to_owned(),
     };
     let display_authority = format!("{display_host}:{port}");
+    // Go's address keeps the userinfo, redacted for DoH; plain UDP has none.
+    let display_authority = match userinfo {
+        Some(info) if matches!(scheme, "https" | "h3") => {
+            format!("{}@{display_authority}", redacted_userinfo(info))
+        }
+        Some(info) if scheme != "udp" => format!("{info}@{display_authority}"),
+        _ => display_authority,
+    };
     let normalized = match scheme {
         "udp" => display_authority,
         "tcp" => format!("tcp://{display_authority}"),
@@ -488,6 +544,7 @@ fn parse_upstream_address(address: &str) -> Result<ParsedUpstreamAddress, Error>
         port,
         path,
         normalized,
+        userinfo: userinfo.map(str::to_owned),
     })
 }
 
@@ -621,39 +678,4 @@ fn parse_port(port: &str) -> Result<u16, Error> {
         return Err(parse_error("value out of range"));
     }
     Ok(value as u16)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::future::pending;
-
-    use agh_dnsmsg::Msg;
-
-    use super::race_http_exchanges;
-    use crate::{Error, Exchange};
-
-    fn response_after(id: u16, wait: bool) -> Exchange<'static> {
-        Box::pin(async move {
-            if wait {
-                pending::<()>().await;
-            }
-            let response = Msg {
-                id,
-                ..Msg::default()
-            };
-            Ok(response)
-        })
-    }
-
-    #[tokio::test]
-    async fn doh_race_returns_the_lower_latency_protocol_response() -> Result<(), Error> {
-        let response =
-            race_http_exchanges(response_after(2, true), response_after(3, false)).await?;
-        assert_eq!(response.id, 3, "HTTP/3 completed first");
-
-        let response =
-            race_http_exchanges(response_after(2, false), response_after(3, true)).await?;
-        assert_eq!(response.id, 2, "HTTP/2 completed first");
-        Ok(())
-    }
 }

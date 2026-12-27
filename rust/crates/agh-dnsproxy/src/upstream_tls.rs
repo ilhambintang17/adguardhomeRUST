@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use agh_dnsmsg::{MAX_MSG_SIZE, Msg};
 use bytes::Bytes;
-use http::header::{ACCEPT, HOST};
+use http::header::{ACCEPT, AUTHORIZATION, HOST, HeaderValue};
 use http::{Method, Request as HttpRequest, Response as HttpResponse, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
@@ -73,19 +73,25 @@ struct TlsDotConnection {
 impl DotConnection for TlsDotConnection {
     fn exchange<'a>(&'a mut self, request: &'a Msg) -> Exchange<'a> {
         Box::pin(async move {
-            let mut wire = request
+            let wire = request
                 .pack()
                 .map_err(|error| Error::new(error.to_string()))?;
-            let random_id = random_id()?;
-            wire[..2].copy_from_slice(&random_id.to_be_bytes());
             write_frame(&mut self.stream, &wire)
                 .await
-                .map_err(|error| Error::new(format!("writing TLS query: {error}")))?;
+                .map_err(|error| Error::new(format!("sending request: {}", go_io_error(&error))))?;
             let mut packet = Vec::new();
             read_frame(&mut self.stream, &mut packet)
                 .await
-                .map_err(|error| Error::new(format!("reading TLS response: {error}")))?;
-            validate_response(request, random_id, &packet, "tls")
+                .map_err(|error| {
+                    Error::new(format!("reading response: {}", go_io_error(&error)))
+                })?;
+            let response = Msg::unpack(&packet)
+                .map_err(|error| Error::new(format!("reading response: {error}")))?;
+            // Go checks the ID only.
+            if response.id != request.id {
+                return Err(Error::new("dns: id mismatch"));
+            }
+            Ok(response)
         })
     }
 }
@@ -187,33 +193,55 @@ impl DotUpstream {
             .await
             .map_err(|error| Error::new(format!("getting conn to {}: {error}", self.address)))?;
         let pooled = lock(&self.idle).pop();
-        let had_pooled = pooled.is_some();
-        if let Some(mut stream) = pooled {
-            let attempt = stream.exchange(request);
-            if let Ok(Ok(response)) = timeout(self.deadline, attempt).await {
-                lock(&self.idle).push(stream);
-                return Ok(response);
-            }
-            // The server may have closed it; dnsproxy dials a new one.
+        let mut connection = match pooled {
+            Some(connection) => connection,
+            None => self.connect_to(&targets, "getting conn to").await?,
+        };
+        if let Ok(response) = self.exchange_on(&mut *connection, request).await {
+            lock(&self.idle).push(connection);
+            return Ok(response);
         }
-        let mut connection = self.dial(&targets).await.map_err(|error| {
-            if had_pooled {
-                Error::new(format!(
-                    "dialing {}: connecting to {}: {error}",
-                    self.address, self.server_name
-                ))
-            } else {
-                Error::new(format!(
-                    "getting conn to {}: connecting to {}: {error}",
-                    self.address, self.server_name
-                ))
-            }
-        })?;
-        let response = timeout(self.deadline, connection.exchange(request))
-            .await
-            .map_err(|_| Error::new("exchanging over tls: i/o timeout"))??;
+        // As Go, one more try on a new connection, pooled or not.
+        let mut connection = self.connect_to(&targets, "dialing").await?;
+        let response = self.exchange_on(&mut *connection, request).await?;
         lock(&self.idle).push(connection);
         Ok(response)
+    }
+
+    async fn connect_to(
+        &self,
+        targets: &[SocketAddr],
+        action: &str,
+    ) -> Result<Box<dyn DotConnection>, Error> {
+        self.dial(targets).await.map_err(|error| {
+            Error::new(format!(
+                "{action} {}: connecting to {}: {error}",
+                self.address, self.server_name
+            ))
+        })
+    }
+
+    async fn exchange_on(
+        &self,
+        connection: &mut dyn DotConnection,
+        request: &Msg,
+    ) -> Result<Msg, Error> {
+        match timeout(self.deadline, connection.exchange(request)).await {
+            Ok(result) => result.map_err(|error| {
+                let text = error.to_string();
+                if let Some(cause) = text.strip_prefix("sending request: ") {
+                    Error::new(format!("sending request to {}: {cause}", self.address))
+                } else if let Some(cause) = text.strip_prefix("reading response: ") {
+                    Error::new(format!("reading response from {}: {cause}", self.address))
+                } else {
+                    error
+                }
+            }),
+            Err(_) => Err(Error::new(format!(
+                "reading response from {}: i/o timeout",
+                self.address
+            ))),
+        }
     }
 
     async fn resolve_targets(&self) -> Result<Vec<SocketAddr>, Error> {
@@ -653,6 +681,8 @@ pub struct DohUpstream {
     deadline: Duration,
     /// Either one shared HTTP/2 connection or idle HTTP/1.1 ones.
     idle: Mutex<Vec<Client>>,
+    /// Basic authentication from the address's userinfo.
+    authorization: Option<HeaderValue>,
 }
 
 impl DohUpstream {
@@ -695,7 +725,26 @@ impl DohUpstream {
             version,
             deadline: effective_timeout(deadline),
             idle: Mutex::default(),
+            authorization: None,
         }
+    }
+
+    /// Sends `userinfo` (`user[:password]`) as Basic authentication.
+    pub(crate) fn with_userinfo(mut self, userinfo: &str) -> Self {
+        self.authorization = basic_authorization(userinfo);
+        self.address = redacted_url(userinfo, &self.host, &self.path);
+        self
+    }
+
+    /// Whether a TLS connection can be set up, without keeping it.
+    pub(crate) async fn probe(&self) -> Result<(), Error> {
+        timeout(
+            self.deadline,
+            connect(self.target, &self.server_name, &self.tls, "doh"),
+        )
+        .await
+        .map_err(|_| Error::new("i/o timeout"))?
+        .map(drop)
     }
 
     async fn request(&self, request: &Msg) -> Result<Msg, Error> {
@@ -710,7 +759,7 @@ impl DohUpstream {
             let attempt = self.send(&mut client, &target);
             if let Ok(Ok(answer)) = timeout(self.deadline, attempt).await {
                 self.keep_client(client);
-                return answer.into_message(request);
+                return answer.into_message(request, &self.address);
             }
             // As dnsproxy resets its HTTP client and tries once more.
             lock(&self.idle).clear();
@@ -722,8 +771,10 @@ impl DohUpstream {
             Ok::<_, Error>(answer)
         })
         .await
-        .map_err(|_| Error::new("exchanging over doh: i/o timeout"))??;
-        answer.into_message(request)
+        .map_err(|_| Error::new("i/o timeout"))
+        .and_then(|result| result)
+        .map_err(|error| Error::new(format!("exchanging: requesting {}: {error}", self.address)))?;
+        answer.into_message(request, &self.address)
     }
 
     /// An HTTP/2 connection stays shared; an HTTP/1.1 one is taken out.
@@ -782,6 +833,10 @@ impl DohUpstream {
             Client::Http1(_) => builder.uri(target).header(HOST, &self.host),
             Client::Http2(_) => builder.uri(format!("https://{}{target}", self.host)),
         };
+        let builder = match &self.authorization {
+            Some(value) => builder.header(AUTHORIZATION, value),
+            None => builder,
+        };
         let request = builder
             .body(Full::new(Bytes::new()))
             .map_err(|error| Error::new(format!("building doh request: {error}")))?;
@@ -798,15 +853,11 @@ impl DohUpstream {
         let response =
             response.map_err(|error| Error::new(format!("sending doh request: {error}")))?;
         let status = response.status();
-        let packet = if status == StatusCode::OK {
-            Limited::new(response.into_body(), MAX_MSG_SIZE)
-                .collect()
-                .await
-                .map_err(|error| Error::new(format!("reading doh response body: {error}")))?
-                .to_bytes()
-        } else {
-            Bytes::new()
-        };
+        let packet = Limited::new(response.into_body(), MAX_MSG_SIZE)
+            .collect()
+            .await
+            .map_err(|error| Error::new(format!("reading doh response body: {error}")))?
+            .to_bytes();
         Ok(Answer { status, packet })
     }
 }
@@ -817,11 +868,102 @@ struct Answer {
 }
 
 impl Answer {
-    fn into_message(self, request: &Msg) -> Result<Msg, Error> {
-        if self.status != StatusCode::OK {
-            return Err(Error::new(format!("doh: status {}", self.status.as_u16())));
+    fn into_message(self, request: &Msg, address: &str) -> Result<Msg, Error> {
+        doh_response(request, address, self.status, &self.packet)
+    }
+}
+
+/// Checks a DoH answer and words the failures as Go does.
+pub(crate) fn doh_response(
+    request: &Msg,
+    address: &str,
+    status: StatusCode,
+    packet: &[u8],
+) -> Result<Msg, Error> {
+    if status != StatusCode::OK {
+        return Err(Error::new(format!(
+            "exchanging: expected status 200, got {} from {address}",
+            status.as_u16()
+        )));
+    }
+    let mut response = Msg::unpack(packet).map_err(|error| {
+        Error::new(format!(
+            "exchanging: unpacking response from {address}: body is {}: {error}",
+            String::from_utf8_lossy(packet)
+        ))
+    })?;
+    if response.id != 0 {
+        return Err(Error::new(format!(
+            "unexpected non-zero id in response: {}",
+            response.id
+        )));
+    }
+    response.id = request.id;
+    validate_question(request, &response)
+        .map_err(|error| Error::new(format!("validating response: {error}")))?;
+    Ok(response)
+}
+
+/// `user:password` as URL userinfo, percent-decoded, in a Basic header.
+pub(crate) fn basic_authorization(userinfo: &str) -> Option<HeaderValue> {
+    let (user, password) = userinfo.split_once(':').unwrap_or((userinfo, ""));
+    let mut plain = percent_decode(user);
+    plain.push(b':');
+    plain.extend(percent_decode(password));
+    let mut encoded: String = encode_base64url(&plain)
+        .chars()
+        .map(|c| match c {
+            '-' => '+',
+            '_' => '/',
+            other => other,
+        })
+        .collect();
+    while !encoded.len().is_multiple_of(4) {
+        encoded.push('=');
+    }
+    HeaderValue::from_str(&format!("Basic {encoded}")).ok()
+}
+
+fn percent_decode(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%')
+            .then(|| text.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match hex {
+            Some(byte) => {
+                output.push(byte);
+                i += 3;
+            }
+            None => {
+                output.push(bytes[i]);
+                i += 1;
+            }
         }
-        validate_response(request, 0, &self.packet, "doh")
+    }
+    output
+}
+
+/// Go's `url.URL.Redacted`: the password is replaced.
+pub(crate) fn redacted_userinfo(userinfo: &str) -> String {
+    match userinfo.split_once(':') {
+        Some((user, _)) => format!("{user}:xxxxx"),
+        None => userinfo.to_owned(),
+    }
+}
+
+pub(crate) fn redacted_url(userinfo: &str, host: &str, path: &str) -> String {
+    format!("https://{}@{host}{path}", redacted_userinfo(userinfo))
+}
+
+pub(crate) fn go_io_error(error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::UnexpectedEof {
+        "EOF".to_owned()
+    } else {
+        error.to_string()
     }
 }
 
@@ -835,39 +977,12 @@ impl Upstream for DohUpstream {
     }
 }
 
-fn validate_response(
-    request: &Msg,
-    random_id: u16,
-    packet: &[u8],
-    protocol: &str,
-) -> Result<Msg, Error> {
-    let mut response = Msg::unpack(packet)
-        .map_err(|error| Error::new(format!("unpacking {protocol} response: {error}")))?;
-    if response.id != random_id {
-        return Err(Error::new(format!(
-            "exchanging over {protocol}: dns: id mismatch"
-        )));
-    }
-    if !response.response {
-        return Err(Error::new("dns: upstream returned a query"));
-    }
-    validate_question(request, &response)?;
-    response.id = request.id;
-    Ok(response)
-}
-
 pub(crate) fn authority(server_name: &str, port: u16) -> String {
     if server_name.starts_with('[') || !server_name.contains(':') {
         format!("{server_name}:{port}")
     } else {
         format!("[{server_name}]:{port}")
     }
-}
-
-fn random_id() -> Result<u16, Error> {
-    getrandom::u32()
-        .map(|value| value as u16)
-        .map_err(|error| Error::new(format!("generating upstream DNS ID: {error}")))
 }
 
 fn effective_timeout(deadline: Duration) -> Duration {
