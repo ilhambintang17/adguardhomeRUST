@@ -981,6 +981,37 @@ async fn invalid_sdns_addresses_match_go() {
     );
 }
 
+#[tokio::test]
+async fn quic_upstream_construction_matches_go_without_socket_access() {
+    let oracle = Oracle::build();
+    let mut oracle = OracleChild(oracle.spawn());
+    let mut oracle_input = oracle.0.stdin.take().expect("Go oracle stdin missing");
+    let mut oracle_output =
+        std::io::BufReader::new(oracle.0.stdout.take().expect("Go oracle stdout missing"));
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("supported TLS versions")
+    .with_root_certificates(rustls::RootCertStore::empty())
+    .with_no_client_auth();
+
+    for address in ["h3://127.0.0.1:53053/dns-query", "quic://127.0.0.1:53053"] {
+        let go_address = go_address_result(&mut oracle_input, &mut oracle_output, address);
+        let rust_upstream = upstream_from_address(
+            address,
+            tls.clone(),
+            DohVersion::Auto,
+            DnsCryptTransport::Udp,
+            512,
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("Rust constructor failed for {address}: {error}"));
+        assert_eq!(rust_upstream.address(), go_address, "address {address}");
+    }
+}
+
 struct FixedBootstrap(Vec<IpAddr>);
 
 impl BootstrapResolver for FixedBootstrap {
