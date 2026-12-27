@@ -12,16 +12,18 @@ Go source: `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`,
 | `hosts_test.go` | `tests/filtering.rs::hosts_files` |
 | `dnsrewrite_test.go` | `tests/filtering.rs::dns_rewrite_rules` |
 | `rewrites_internal_test.go` | `tests/filtering.rs::rewrites_table`, `rewrite_levels`, `rewrite_exceptions`, `rewrite_trailing_dot` |
-| `filter_internal_test.go::TestDNSFilter_Update`, `TestFilterYAML_EnsureName` | `tests/updates.rs::add_refresh_and_remove`, `names_from_titles`, `set_url` |
-| `http_internal_test.go::TestDNSFilter_handleFilteringSetURL` (`success`, `non-existing`, `existing`) | `tests/updates.rs::set_url` |
-| `http_internal_test.go::TestDNSFilter_handleFilteringSetURL/bad_rules` | `src/lists.rs::tests::set_url_bad_rules_rolls_back_properties_and_resets_checksum` checks the HTML error, visible-field rollback, and Go's checksum reset. |
-| `rulelist/filter_test.go::TestFilter_Refresh` | `tests/rulelist.rs::filter_refresh` |
+| `filter_internal_test.go::TestDNSFilter_Update` (`download`, `refresh_idle`, `refresh_actually`) and `TestFilterYAML_EnsureName` | `tests/updates.rs::add_refresh_and_remove`, `names_from_titles`, `set_url`; the `load_unload` subtest has no direct Rust unload assertion, though disk loading and engine construction are exercised by `lists_are_loaded_from_disk` and rule-list tests. |
+| `http_internal_test.go::TestDNSFilter_handleFilteringSetURL` (`success`, `non-existing`, `existing`) | `tests/updates.rs::set_url` covers the filtering API state changes. HTTP status/body and `ConfModifier.Apply` behavior belong to scope 12 and are not tested by `agh-filtering`. |
+| `http_internal_test.go::TestDNSFilter_handleFilteringSetURL/bad_rules` | `src/lists.rs::tests::set_url_bad_rules_rolls_back_properties_and_resets_checksum` checks the HTML error, visible-field rollback, and Go's checksum reset. HTTP status/body and `ConfModifier.Apply` behavior remain scope 12. |
+| `rulelist/filter_test.go::TestFilter_Refresh` | `tests/rulelist.rs::filter_refresh`, `filter_construction_errors` (nil URL and bad scheme cases) |
 | `rulelist/engine_test.go::TestEngine_Refresh` | `tests/rulelist.rs::engine_refresh` |
 | `rulelist/storage_test.go::TestStorage_Refresh` | `tests/rulelist.rs::storage_refresh_and_close` |
 | `idgenerator_internal_test.go`, `path_unix_internal_test.go` | unit tests in `src/lists.rs` (Go's panics on invalid input are not ported) |
 | `path_windows_internal_test.go` | not applicable (Linux only) |
 | `hashprefix/*_test.go` | unit tests in `src/hashprefix.rs` (cache hit counters are not checked) |
-| `rewrite/storage_internal_test.go`, `item_internal_test.go` | `tests/rewrite.rs` |
+| `rewrite/storage_internal_test.go::TestNewDefaultStorage`, `TestDefaultStorage_CRUD`, `TestDefaultStorage_MatchRequest`, `TestDefaultStorage_MatchRequest_Levels`, `TestDefaultStorage_MatchRequest_ExceptionCNAME`, `TestDefaultStorage_MatchRequest_ExceptionIP` | `tests/rewrite.rs::{add_list_and_remove,match_request,levels_and_exceptions}` |
+| `rewrite/item_internal_test.go::TestItem_equal` | — | Nil-pointer subcases (`nil_left`, `nil_right`, `nils`) have no Rust case: Rust `Item` is a non-null value type. |
+| `rewrite/item_internal_test.go::TestItem_toRule` | `tests/rewrite.rs::match_request` (indirect) | Address, CNAME, wildcard, and exception behavior is exercised through matching, but exact generated-rule text and the nil-item subcase have no direct Rust assertion. |
 | `rulelist/*_test.go` | `tests/rulelist.rs`; `FuzzParser_Parse` by the differential fuzz in `src/download.rs` |
 | `rulelist/rulelist_test.go`: `TestIDs` | constants in `src/result.rs::list_id` |
 | `safesearch_internal_test.go::TestSafeSearch`, `safesearch_test.go::TestDefault_CheckHost_google`, `TestDefault_CheckHost_duckduckgoAAAA` | `tests/filtering.rs::safe_search_cnames` |
