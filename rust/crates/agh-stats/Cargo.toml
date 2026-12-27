@@ -1,0 +1,17 @@
+[package]
+name = "agh-stats"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agh-base.workspace = true
+agh-bbolt = { path = "../agh-bbolt" }
+agh-json.workspace = true
+agh-net = { path = "../agh-net" }
+parking_lot.workspace = true
+
+[lints]
+workspace = true

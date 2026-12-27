@@ -1,0 +1,5 @@
+debug_pprof: false
+http:
+  address: 0.0.0.0:3000
+  session_ttl: 720h
+schema_version: 24

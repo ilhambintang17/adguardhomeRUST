@@ -72,6 +72,7 @@ struct Storage {
 #[derive(Clone)]
 struct Entry {
     packet: Arc<[u8]>,
+    upstream: Arc<str>,
     expires: u64,
     cost: usize,
 }
@@ -92,7 +93,8 @@ impl Cache {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Storage::default();
     }
 
-    pub(crate) fn load(&self, req: &Msg, key: &[u8]) -> Option<(Msg, bool)> {
+    /// The reply, whether it has expired, and the upstream that gave it.
+    pub(crate) fn load(&self, req: &Msg, key: &[u8]) -> Option<(Msg, bool, Arc<str>)> {
         let now = epoch_seconds();
         let entry = {
             let mut storage = self
@@ -130,7 +132,7 @@ impl Cache {
             (entry.expires - now) as u32
         };
         filter(&mut response, ClientFlags::new(req), ttl);
-        Some((response, expired))
+        Some((response, expired, entry.upstream))
     }
 
     pub(crate) fn store(&self, key: Vec<u8>, msg: &Msg, address: &str) {
@@ -147,6 +149,7 @@ impl Cache {
         }
         let entry = Entry {
             packet: packet.into(),
+            upstream: address.into(),
             expires: epoch_seconds() + u64::from(ttl),
             cost,
         };

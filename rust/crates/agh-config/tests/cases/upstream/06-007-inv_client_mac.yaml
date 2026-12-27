@@ -1,0 +1,4 @@
+clients:
+  - ip: 127.0.0.1
+    mac: 1
+schema_version: 5

@@ -7,7 +7,8 @@ C=$ROOT/rust/target/coord
 mkdir -p "$C/bin" "$C/tmp"
 printf '#!/bin/sh\n[ "$1" = unshare ] && [ "$2" = -nm ] || exit 125\nshift 2\nexec unshare -Urnm "$@"\n' > "$C/bin/rootlesskit"
 chmod +x "$C/bin/rootlesskit"
-cd "$ROOT/rust" && RUSTUP_TOOLCHAIN=1.97 TMPDIR="$C/tmp" PATH="$C/bin:$PATH" cargo test --workspace > "$C/test.log" 2>&1
+# Folder build khusus gate: folder slot dipakai semua worktree dan bisa memberi artefak basi.
+cd "$ROOT/rust" && CARGO_TARGET_DIR="$ROOT/rust/target/gate" RUSTUP_TOOLCHAIN=1.97 TMPDIR="$C/tmp" PATH="$C/bin:$PATH" cargo test --workspace > "$C/test.log" 2>&1
 e=$?
 echo "exit=$e"
 grep -E '^test result' "$C/test.log" | awk '{p+=$4; f+=$6; i+=$8} END {print "passed="p, "failed="f, "ignored="i, "suites="NR}'

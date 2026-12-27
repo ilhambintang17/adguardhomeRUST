@@ -1,0 +1,7 @@
+querylog:
+  ignored:
+    - .
+schema_version: 26
+statistics:
+  ignored:
+    - .

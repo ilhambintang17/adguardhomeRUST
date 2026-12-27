@@ -50,6 +50,13 @@ type response = answer[result]
 var legacyFiles = [...]string{"dnsfilter.txt", "Corefile"}
 
 func migrate(ctx context.Context, workDir string, req request) (res response) {
+	// A panic of the production code is a result too.
+	defer func() {
+		if r := recover(); r != nil {
+			res = response{Err: fmt.Sprintf("panic: %v", r)}
+		}
+	}()
+
 	if req.LegacyFiles {
 		for _, name := range legacyFiles {
 			err := os.WriteFile(filepath.Join(workDir, name), []byte("legacy test file\n"), 0o600)
