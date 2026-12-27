@@ -67,6 +67,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "agh-filtering"
+version = "0.108.0"
+dependencies = [
+ "agh-base",
+ "agh-json",
+ "agh-urlfilter",
+]
+
+[[package]]
 name = "agh-json"
 version = "0.108.0"
 dependencies = [
