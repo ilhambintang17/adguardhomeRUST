@@ -48,13 +48,14 @@ project completion criteria.
 
 ## Verification
 
-- Post-`41c53749` option parity checkpoint: the Go oracle's
+- Go oracle behavior checkpoint: the Go oracle's
   `TestLegacyOracleBehaviors` now checks every byte of all 21 requested
   implicit DHCPv4 options, plus IP-list, text, hex, bool, u8, u16, duration,
   IP, and deletion outputs. With worktree-local `GOCACHE` and `TMPDIR`,
-  `rtk go test -count=1 ./rust/oracle/dhcp -run '^TestLegacyOracleBehaviors$'`
-  — PASS, 14 subtests, including repeated option priority, hostname
-  dot/hyphen normalization, and configured dynamic-lease options.
+  `rtk proxy go test -count=1 -v ./rust/oracle/dhcp -run
+  '^TestLegacyOracleBehaviors$'` passes, including repeated option priority,
+  hostname dot/hyphen normalization, configured dynamic-lease options, and the
+  two new DHCPv6 Confirm cases below.
 - Rust live-Go wire regressions
   `legacy_v4_all_implicit_options_match_go_wire` and
   `legacy_v4_explicit_options_match_go_wire` — PASS, one test each, using
@@ -86,12 +87,13 @@ project completion criteria.
   worktree-local-cache invocation of
   `rtk proxy go test -count=1 -v ./rust/oracle/dhcp -run
   '^TestLegacyOracleBehaviors/v6_confirm_with_expired_dynamic_lease$'` passed.
-  The Rust full-wire regression
-  `legacy_v6_confirm_with_expired_dynamic_lease_matches_go_wire`,
-  and its packet builder are added but have not run because Scope 9 owns the
-  Cargo slot. Static source review predicts the current Rust `saturating_sub`
-  emits zero instead; verify the regression red before changing production
-  code when the slot is allocated.
+  A separate oracle case shows Confirm without a matching lease still writes
+  an empty Reply (Client ID and Server ID, no IA_NA); that Go subtest also
+  passes. Rust full-wire regressions for both cases are added
+  but have not run because Scope 9 owns the Cargo slot. Static source review
+  predicts the current Rust `saturating_sub` emits zero for the expired case;
+  verify the regression red before changing production code when the slot is
+  allocated.
 - Test-first commit `a562319` adds `legacy_database_envelope_edges_match_go`
   for legacy DB comparisons covering a missing file, `{}`, JSON `null`, unknown
   integer version, invalid rows, array root, and string `version`; the loader

@@ -793,4 +793,15 @@ func TestLegacyOracleBehaviors(t *testing.T) {
 		// preserving this wraparound as observable wire behavior.
 		assert.Equal(t, "1193022h28m16s", addr.ValidLifetime.String())
 	})
+
+	t.Run("v6_confirm_without_lease_sends_empty_reply", func(t *testing.T) {
+		res := runLegacy(t, cases["v6_without_leases"])
+		require.Len(t, res, 7)
+		assert.Equal(t, "reply", res[1].Outcome)
+		require.Len(t, res[1].Writes, 1)
+		msg, err := dhcpv6.MessageFromBytes(res[1].Writes[0].Payload)
+		require.NoError(t, err)
+		assert.Equal(t, dhcpv6.MessageTypeReply, msg.MessageType)
+		assert.Nil(t, msg.Options.OneIANA())
+	})
 }
