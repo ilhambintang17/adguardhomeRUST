@@ -8,6 +8,12 @@ use std::{
 
 use agh_base::Error;
 
+#[cfg(target_os = "linux")]
+#[path = "ipset_linux.rs"]
+mod ipset_linux;
+#[cfg(target_os = "linux")]
+pub use ipset_linux::LinuxIpSetBackend;
+
 /// Address family of a Linux IP set.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IpSetFamily {
@@ -216,6 +222,64 @@ impl<B: IpSetBackend> IpSetManager<B> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.backend.close()
+    }
+}
+
+/// Creates an IP set manager with the native Linux netfilter backend.
+///
+/// Empty configuration returns `None` without opening sockets, matching the Go
+/// manager.  On non-Linux platforms, nonempty configuration reports the same
+/// unsupported-operation boundary as `ipset_others.go`.
+#[cfg(target_os = "linux")]
+pub fn new_system_ipset_manager(
+    lines: &[String],
+) -> Result<Option<IpSetManager<LinuxIpSetBackend>>, Error> {
+    IpSetManager::new(lines, LinuxIpSetBackend::connect)
+}
+
+/// Backend placeholder used to keep the system-manager type available on
+/// platforms without Linux IPSET netfilter support.
+#[cfg(not(target_os = "linux"))]
+pub struct UnsupportedIpSetBackend;
+
+#[cfg(not(target_os = "linux"))]
+fn unsupported_ipset_error() -> Error {
+    let goos = match std::env::consts::OS {
+        "macos" => "darwin",
+        "wasi" => "wasip1",
+        other => other,
+    };
+    Error::from(agh_base::error::ERR_UNSUPPORTED).context(format!("ipset: not supported on {goos}"))
+}
+
+#[cfg(not(target_os = "linux"))]
+impl IpSetBackend for UnsupportedIpSetBackend {
+    fn list_all(&self) -> Result<Vec<IpSetProperties>, Error> {
+        Err(unsupported_ipset_error())
+    }
+
+    fn header(&self, _name: &str) -> Result<Option<IpSetProperties>, Error> {
+        Err(unsupported_ipset_error())
+    }
+
+    fn add(&self, _set: &IpSetProperties, _ips: &[IpAddr]) -> Result<(), Error> {
+        Err(unsupported_ipset_error())
+    }
+
+    fn close(&self) -> Result<(), Error> {
+        Err(unsupported_ipset_error())
+    }
+}
+
+/// Creates a manager on platforms that support Linux IPSET.
+#[cfg(not(target_os = "linux"))]
+pub fn new_system_ipset_manager(
+    lines: &[String],
+) -> Result<Option<IpSetManager<UnsupportedIpSetBackend>>, Error> {
+    if lines.is_empty() {
+        Ok(None)
+    } else {
+        Err(unsupported_ipset_error())
     }
 }
 

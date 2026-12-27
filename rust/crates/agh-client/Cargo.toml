@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 agh-base.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { workspace = true, features = ["socket"] }
+
 [dev-dependencies]
 serde_json.workspace = true
 

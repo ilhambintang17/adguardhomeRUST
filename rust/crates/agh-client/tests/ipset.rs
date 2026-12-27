@@ -19,6 +19,7 @@ struct AddCall {
 
 struct FakeBackend {
     sets: Vec<IpSetProperties>,
+    header_result: Option<IpSetProperties>,
     calls: Arc<Mutex<Vec<AddCall>>>,
     close_count: Arc<AtomicUsize>,
 }
@@ -29,7 +30,7 @@ impl IpSetBackend for FakeBackend {
     }
 
     fn header(&self, _name: &str) -> Result<Option<IpSetProperties>, Error> {
-        Ok(None)
+        Ok(self.header_result.clone())
     }
 
     fn add(&self, set: &IpSetProperties, ips: &[IpAddr]) -> Result<(), Error> {
@@ -72,6 +73,7 @@ fn manager_add_routes_ipv4_and_ipv6_like_go_test_manager_add() -> Result<(), Err
                 properties("ipv4set", IpSetFamily::Ipv4, false),
                 properties("ipv6set", IpSetFamily::Ipv6, false),
             ],
+            header_result: None,
             calls: Arc::clone(&calls),
             close_count: Arc::clone(&close_count),
         })
@@ -121,6 +123,7 @@ fn manager_matches_subdomain_then_catchall_and_deduplicates_persistent_sets() ->
                 properties("specific", IpSetFamily::Ipv4, true),
                 properties("catchall", IpSetFamily::Ipv4, true),
             ],
+            header_result: None,
             calls: Arc::clone(&calls),
             close_count: Arc::new(AtomicUsize::new(0)),
         })
@@ -155,6 +158,54 @@ fn manager_matches_subdomain_then_catchall_and_deduplicates_persistent_sets() ->
         ]
     );
 
+    Ok(())
+}
+
+#[test]
+fn manager_uses_header_family_when_list_omits_it_like_go() -> Result<(), Error> {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let lines = vec!["example.org/fallback".to_owned()];
+    let manager = IpSetManager::new(&lines, || {
+        Ok(FakeBackend {
+            sets: vec![IpSetProperties {
+                name: "fallback".to_owned(),
+                type_name: "hash:ip".to_owned(),
+                family: None,
+                is_persistent: true,
+            }],
+            header_result: Some(IpSetProperties {
+                name: "fallback".to_owned(),
+                type_name: "hash:net".to_owned(),
+                family: Some(IpSetFamily::Ipv6),
+                is_persistent: false,
+            }),
+            calls: Arc::clone(&calls),
+            close_count: Arc::new(AtomicUsize::new(0)),
+        })
+    })?
+    .ok_or_else(|| Error::msg("configured manager was empty"))?;
+
+    let ip6 = "2001:db8::1"
+        .parse()
+        .map_err(|err| Error::msg(format!("IPv6: {err}")))?;
+    let (first, first_result) = manager.add("example.org", &[], &[ip6]);
+    first_result?;
+    let (second, second_result) = manager.add("example.org", &[], &[ip6]);
+    second_result?;
+    assert_eq!((first, second), (1, 1));
+    assert_eq!(
+        *calls.lock().map_err(|_| Error::msg("poisoned test lock"))?,
+        [
+            AddCall {
+                set_name: "fallback".to_owned(),
+                ips: vec![ip6],
+            },
+            AddCall {
+                set_name: "fallback".to_owned(),
+                ips: vec![ip6],
+            },
+        ]
+    );
     Ok(())
 }
 

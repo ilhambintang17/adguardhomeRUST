@@ -20,8 +20,11 @@ rows remain open.
   and update adapters, and close behavior.
 - IP set manager core: Go-compatible configuration parsing, most-specific
   domain matching with catch-all fallback, address-family routing, persistent
-  set deduplication, partial add counts, and a backend trait. A real Linux
-  netfilter backend is not implemented yet.
+  set deduplication, partial add counts, and a backend trait. A Linux IPSET
+  netfilter backend is now authored in `src/ipset_linux.rs`: it uses safe
+  `nix` netlink socket APIs, encodes list/header/add requests, decodes set
+  properties, routes additions to IPv4/IPv6 sockets, and attempts both closes.
+  This is unverified because the coordinator has reserved the Cargo slot.
 - Address processor close now returns after closing the input queue, matching
   Go's asynchronous worker shutdown. A local test verifies close returns while
   an updater is blocked and the worker drains queued work asynchronously.
@@ -56,8 +59,23 @@ rows remain open.
 
 - Add oracle-first cases for every still-partial row in
   `rust/oracle/client/GO-TEST-MAP.md`.
-- Implement and verify a Linux netfilter backend for the IP set manager, plus
-  the non-Linux unsupported boundary and Go oracle coverage.
+- Run the kernel-free IPSET wire, list/header decoding, family-routing,
+  absent-family fallback, and joined-close tests. The real backend has not
+  been exercised against a kernel or in a privileged namespace; no such test
+  has run in this checkpoint.
+- Verify the non-Linux unsupported boundary and Go oracle coverage.
+
+Pending adapter validation (not run while the coordinator holds Cargo):
+
+- `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh rust/tools/slot.sh cargo
+  test --manifest-path rust/Cargo.toml -p agh-client --lib
+  ipset::ipset_linux::tests`
+- `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh rust/tools/slot.sh cargo
+  test --manifest-path rust/Cargo.toml -p agh-client --test ipset
+  manager_uses_header_family_when_list_omits_it_like_go`
+- After both focused tests pass: package tests, fmt, clippy `-D warnings`,
+  and aarch64 check. Keep namespace/kernel validation explicitly blocked until
+  an authorized environment is available.
 - Complete the Go-facing differential path for the Rust client behavior,
   including runtime/address processing and persistent storage.
 - Finish the complete upstream Go test map, 600-second differential fuzz,
