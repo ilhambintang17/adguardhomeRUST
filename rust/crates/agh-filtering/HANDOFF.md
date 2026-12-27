@@ -79,6 +79,20 @@ Parser differential fuzz PASS using `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601`
 oracle's stdin/stdout pipe. Test command:
 `cargo test --offline -p agh-filtering --lib download::tests::differential_parser_fuzz -- --exact --nocapture`.
 
+Coordinator rerun on the committed worktree (`41967d56`): the same six
+unaffected targets passed 57/57 with
+`cargo test --offline --manifest-path rust/Cargo.toml -p agh-filtering --lib
+--test filtering --test oracle --test rewrite --test rulelist --test updates`.
+`cargo fmt --manifest-path rust/Cargo.toml -p agh-filtering -- --check` and
+`cargo clippy --offline --manifest-path rust/Cargo.toml -p agh-filtering
+--all-targets -- -D warnings` passed. The focused ops rerun failed before
+parity comparison because `listen tcp4 127.0.0.1:0: socket: operation not
+permitted` (seed `1798385792744066839`). Coordinator parser fuzz passed for
+600.01 seconds, seed `2026122601`, 4,484,454 cases, 0 mismatches or crashes.
+Coordinator's aarch64 check reproduced the missing `aarch64-linux-gnu-gcc`
+tool error in `aws-lc-sys`; the clang retry and missing-target/sysroot details
+above remain the documented alternative blocker.
+
 Still pending: rerun full package and workspace tests when loopback binding is
 available; rerun aarch64 with the Rust target and an aarch64 libc/toolchain;
 run the generation and refresh-lock regression tests against the pre-fix
