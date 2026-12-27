@@ -44,72 +44,35 @@ Lihat `rust/KNOWN_BUGS.md`, bagian "Perilaku Go yang tidak ditiru". Selain itu:
 - Pesan konflik rute menyebut `internal/configmgr/http.go:105` tanpa direktori
   sumber.
 
-## Status verifikasi 2026-12-26
+## Status verifikasi 2026-12-28
 
-Scope ini belum selesai dan belum boleh dilaporkan PASS. Parser, reader, migrasi,
-dan fixture ada pada commit lokal `5073197c` (`wip: agh-config YAML reader
-parity`) di branch `s2-urlfilter`; follow-up lint fix dan bukti di bawah sedang
-disiapkan untuk commit berikutnya.
+- Kasus terbuka lama (`fuzz-600s-port3-0`) kini di `tests/cases/fixed/`. Sebab:
+  Go menerapkan merge key sebelum melihat tipe tujuan, jadi mapping yang
+  didekode ke skalar/sequence bisa gagal dengan error merge. Diperbaiki di
+  `Target::mapping` bawaan (`yaml/construct.rs`); tiga fixture tambahan.
+- `cargo test -p agh-config`: 4 load, 9 oracle, 0 gagal. fmt, clippy workspace
+  `-D warnings`, `cargo check` aarch64: lulus.
+- Fuzz 600 s seed `2026122601`: 486.487 dokumen, 0 beda.
+- Fuzz 600 s seed `7319045521`: 465.076 dokumen, 0 beda.
+- Oracle test yang menerima urutan acak Go tidak bisa menutupi beda: keluaran
+  Rust harus sama byte demi byte dengan salah satu keluaran Go (256 run). Diuji
+  oleh `only_an_order_of_go_is_accepted`. Batasnya: urutan yang jarang diberikan
+  Go tetap diterima, dan itu memang perilaku Go.
+- urlfilter diukur ulang (3 run Rust, 100 ribu aturan sintetis): 157,45-158,11
+  B/rule, klaim 158,02 cocok. Go 1 run: 6828,69 B/rule sesudah hit pass (hampir
+  semuanya regexp terkompilasi; index saja sekitar 420 B/rule).
+- Belum diuji: fuzz satu jam (gate akhir); `cargo test --workspace` tidak
+  dijalankan ulang di putaran ini.
 
-- Run fuzz pertama setelah perubahan tanpa suppression berhenti lebih awal pada
-  220,54 s: 64.914 dokumen, seed `2026122601`, 12 perbedaan. Semua input
-  disimpan di `tests/cases/fixed/fuzz-600s-seed-2026122601-000.yaml` sampai
-  `-011.yaml`; run itu gagal dan bukan bukti durasi fuzz terpenuhi.
-- Setelah perbaikan reader/refill dan parser UID, empat operasi pada fixture
-  `fuzz-600s-seed-2026122601-05.yaml` masih beda: `Yaml`, `Migrate { target: 35,
-  legacy: false }`, `Migrate { target: 35, legacy: true }`, dan `Load {
-  legacy: false }`. Go memberi `yaml: line 43: did not find expected key` pada
-  semuanya (migrasi/load membungkus pesan). Pemodelan refill lookahead empat
-  karakter di `check_token_start`, sebelum buffer diperluas, membuat keempatnya
-  lulus; BOM fixture itu berada pada byte 1020, sebelum batas refill 1024.
-- `fixed_cases` terakhir lulus 1/1, 0 beda, 0,98 s dengan
-  `cargo test --manifest-path rust/Cargo.toml -p agh-config --test oracle
-  fixed_cases -- --nocapture`.
-- Smoke 10 detik lulus: seed `2026122601`, 3.085 dokumen, 0 beda, 10,19 s.
-- Fuzz diferensial 600 detik tanpa suppression lulus: seed `2026122601`,
-  177.021 dokumen, 0 beda, 600,19 s. Ini memenuhi run fuzz 600 detik crate ini;
-  fuzz satu jam per parser pada gate akhir masih wajib.
-- Perintah untuk smoke dan fuzz menggunakan `rust/tools/slot.sh cargo test
-  --manifest-path rust/Cargo.toml -p agh-config --test oracle random_documents
-  -- --nocapture` dengan `RUSTUP_TOOLCHAIN=1.97`, `CARGO_BUILD_JOBS=2`,
-  `AGH_FUZZ_SEED=2026122601`, dan `AGH_FUZZ_SECS=10` atau `600`.
-- `cargo test -p agh-config --test oracle -- --nocapture` pernah lulus 5/5,
-  termasuk 2.835 dokumen seed 1 tanpa perbedaan dan `upstream_fixtures`; run
-  tersebut mendahului fixture dan refill BOM terakhir.
-- Tidak ada suppression perbedaan. Fixture baru menangkap beda nomor baris
-  parser pada input dua BOM, flow sequence, dan CRLF; guard EOF dipersempit agar
-  cocok dengan fixture itu sekaligus mempertahankan fixture BOM lama.
-- `cargo fmt --manifest-path rust/Cargo.toml --all -- --check` lulus sesudah
-  perbaikan lint terakhir.
-- `cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D
-  warnings` lulus sesudah satu `collapsible_if` diperbaiki di `scanner.rs`.
-- `cargo test --manifest-path rust/Cargo.toml -p agh-config` lulus: 4 unit,
-  5 oracle, 0 gagal; test oracle selesai dalam 58,60 s.
-- `cargo check --manifest-path rust/Cargo.toml --target
-  aarch64-unknown-linux-gnu -p agh-config` lulus dalam 4,88 s.
-- `cargo test --manifest-path rust/Cargo.toml --workspace` tetap BLOCKED di
-  sandbox: dengan `GOCACHE` lokal Go oracle terbentuk dan agh-config lulus 5/5,
-  tetapi tujuh tes `agh-dnscrypt` gagal pada bind/connect loopback dengan
-  `Operation not permitted`. `rootlesskit unshare -nm` juga gagal dimulai karena
-  sandbox menolak fork (`operation not permitted`). Tidak ada tes dilewati atau
-  diubah. Gate workspace penuh perlu dijalankan di runner yang mengizinkan
-  namespace jaringan.
+## Perbaikan review (2026-12-27)
 
-### Perbaikan review (2026-12-27)
-
-Diperbaiki: stack overflow pada dokumen dalam (`yaml::with_stack`), waktu
-kuadratik pada rune terpotong di akhir berkas, dan key NaN serta `-0.0` pada map
-ber-key bukan string. Status di atas tentang fuzz 600 detik tidak berlaku lagi:
-
-- `reader.rs` kini port `updateBuffer` apa adanya (decode saat diminta) dan
-  `scanner.rs` memanggilnya di tempat yang sama dengan Go; model heuristik BOM
-  dan error reader dibuang. Saat versi yaml di `go.mod` naik, titik panggil
+- `yaml::with_stack` untuk dokumen dalam, scan rune terpotong linear, key NaN
+  dan `-0.0` diperbaiki.
+- `reader.rs` port `updateBuffer` apa adanya; `scanner.rs` memanggilnya di
+  tempat yang sama dengan Go. Saat versi yaml di `go.mod` naik, titik panggil
   `cache(n)` harus diperiksa ulang.
-- 8 masukan yang dulu di `tests/cases/open/` sekarang di `tests/cases/fixed/`
-  dan lulus.
-- Key waktu meniru pointer lokasi Go (`Timestamp::go_key`); lokasi lokal dari
-  `agh_json::location::Location::local`. Urutan key waktu yang berbeda acak di
-  Go, jadi fixture hanya memakai nilai yang tidak bergantung urutan.
+- Key waktu meniru pointer lokasi Go (`Timestamp::go_key`). Urutan key waktu
+  acak di Go, jadi fixture hanya memakai nilai yang tidak bergantung urutan.
 
 ### Usulan teks ADR untuk koordinator (mengganti ADR-016)
 
@@ -127,8 +90,9 @@ naik; fixture dan fuzz tanpa suppression wajib tetap 0 beda.
 
 ### Catatan untuk `KNOWN_BUGS.md` (diisi koordinator)
 
-- Pesan key ganda dibatasi sekitar 1000 laporan; Go tidak membatasi (60 baris
-  sama: Go 93301 byte, Rust 54558 byte). Batas dipertahankan.
+- Pesan key ganda dibatasi: sesudah 1000 laporan, tiap key berikutnya hanya
+  dilaporkan sekali; Go melaporkan semua pasangan (kuadratik; 60 baris sama: Go
+  93301 byte, Rust 54558 byte). Batas dipertahankan supaya memori linear.
 - Urutan key waktu dan NaN terhadap angka acak di Go.
 - Ditiru dari Go: key NaN tidak pernah sama, dan nilainya ditulis `null`.
 - Dokumen yang butuh stack di atas 1 GiB ditolak dengan `exceeded max depth`;
@@ -141,29 +105,3 @@ naik; fixture dan fuzz tanpa suppression wajib tetap 0 beda.
   `to_yaml()` lalu `agh_os::renameio::write_file`.
 - Validasi yang butuh sistem (port sudah terpakai, sertifikat TLS, antarmuka
   DHCP) ada pada pemiliknya masing-masing.
-
-## Titik henti 2026-12-27 (WIP, dihentikan karena batas pemakaian)
-
-Selesai: port `updateBuffer` dan titik panggil scanner; key waktu; `%#v` waktu,
-float, dan urutan key seperti `fmt`; key merge bukan string di map string
-(termasuk error key koleksi); oracle test menerima salah satu urutan acak Go.
-`fixed_cases` lulus (termasuk semua temuan fuzz sebelumnya), clippy workspace
-dan fmt lulus.
-
-Belum: `tests/cases/open/fuzz-600s-port3-0.yaml` adalah satu beda yang muncul di
-run fuzz yang dihentikan (belum diperiksa; pastikan memang dari crate ini).
-
-Belum diverifikasi dengan kode akhir: `cargo test -p agh-config` penuh,
-`cargo check` aarch64, fuzz 600 detik kedua seed (dihentikan di tengah).
-
-Perintah lanjut (dari `rust/` worktree, `export RUSTUP_TOOLCHAIN=1.97`,
-`S=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh`):
-
-    cp crates/agh-config/tests/cases/open/*.yaml crates/agh-config/tests/cases/fixed/
-    sh $S cargo test -p agh-config --test oracle fixed_cases
-    sh $S cargo test -p agh-config
-    AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 sh $S cargo test -p agh-config --test oracle random_documents -- --nocapture
-    AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=7319045521 sh $S cargo test -p agh-config --test oracle random_documents -- --nocapture
-    sh $S cargo clippy --workspace --all-targets -- -D warnings
-    sh $S cargo fmt --all -- --check
-    sh $S cargo check --target aarch64-unknown-linux-gnu -p agh-config
