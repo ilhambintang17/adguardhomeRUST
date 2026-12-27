@@ -1,15 +1,31 @@
 # Serah terima
 
+## Serah terima 2026-12-27 (agen dihentikan karena limit)
+
+Prompt lanjutan dan keadaan tiap scope: `../../PROMPT-LANJUT.md`. Itu lebih baru daripada bagian di bawah.
+
+## Ambil alih dari Codex, 2026-12-27 17:00
+
+Codex berhenti karena limit (reset 18.22) tanpa serah terima akhir. Claude mengambil alih sebagai koordinator dengan 5 subagent. **Kalau goal Codex dilanjutkan bersamaan, dua koordinator akan menulis worktree yang sama: matikan goal-nya dulu.**
+
+Saat diambil alih: tidak ada cargo/go yang berjalan, stash kosong. Yang belum ter-commit sudah disimpan: `prep-dhcp` `4d25732e` (DHCPv6 Confirm, belum diverifikasi), `Cargo.lock` di `prep-runtime` `6da54e66`, `s1-json` `96fa4da9`, `s3-dnsproxy` `1022289a`. Disk 99% penuh; cache build (`rust/target` dan `.worktrees/*/rust/target`) dihapus.
+
+Subagent Codex yang sudah selesai: transport DNS, review net/user (menemukan P1 name constraint berawalan titik), peta DHCP, review runtime dan config, W1-W4, gelombang 1 (dnsproxy, bbolt, urlfilter). Rincian per scope ada di bawah dan di `REPORT.md`; klaim PASS Codex belum diverifikasi ulang.
+
+Gelombang pertama 5 agen: review `agh-config`; review `agh-net`/`agh-user`; penulis DHCP; penulis filtering; penulis dnsforward. Antre: transport (scope 5), querylog/stats, client, ukur urlfilter, `agh-home`.
+
 Diperbarui 2026-12-27 setelah resume. Posisi, pembagian scope, dan syarat penuh: `../../PROMPT-LANJUT.md`. Status per scope: `MAP.md`. Bukti dan kekurangannya: `REPORT.md`.
 
-## Posisi
-- Branch utama `rust-rewrite` di `1a6aeec6`, tanpa push. Gate historis terakhir di branch gabungan: 249 lulus, 1 ignored; ulangi tes gabungan sesudah merge berikutnya.
-- Tiga subagent aktif (runtime maksimum 4 total termasuk koordinator): A1 `agh-config` di `.worktrees/s2-urlfilter`; A2 lanjut Scope 6 DHCP di worktree lama `.worktrees/prep-dhcp`; A3 Scope 5 transport DNS di `.worktrees/s3-dnsproxy`. `PROMPT-LANJUT.md` tetap meminta 10, tetapi runtime hanya mengizinkan 3 anak bersamaan; isi slot kosong dengan rotasi.
-- A1 WIP commit `cc47c3b` di `.worktrees/s2-urlfilter`; fixture `!!binary` mengikuti perilaku Go YAML v4 dan tes targeted malformed UTF-8 lulus. `fmt` dan workspace clippy lulus. Workspace oracle masih gagal di `fixed_cases` (40 perbedaan operasi) dan `random_documents` (12); ia lanjut menyamakan precedence parser. Belum ada fuzz 600 detik.
-- A2 WIP commit `835dee7` di `.worktrees/prep-dhcp` setelah merge `rust-rewrite` `379b7d45`, mempertahankan empat WIP DHCP lama. Lease DB, validasi DHCPv4 dasar, DHCPv4 DISCOVER, padding payload 300-byte dan tes lease lulus (7 Rust tests); kini menghubungkan state ke runtime protokol publik. Go suite 706 lulus. Namespace preflight `rootlesskit unshare -nm true` terblokir `Operation not permitted` saat start child; tanpa sudo atau perubahan jaringan host.
-- A3 commit WIP `ab35c546` di `.worktrees/s3-dnsproxy`: DoH3/DoQ/0-RTT; crate tests 31/31, fmt, clippy, dan fuzz 600 detik seed `2026122606` (15.288 skrip, 0 beda, 601,67s) lulus. Workspace test berhenti pada tes loopback `agh-sys` akibat sandbox, dan aarch64 terblokir karena `aarch64-linux-gnu-gcc` tidak ada. Follow-up aktif untuk race winner DoH, custom bootstrap resolver, dan parity error alamat.
-- Scope 7 di `.worktrees/prep-runtime`, WIP commit `2562188d`, belum merge; hanya perubahan coordinator `rust/Cargo.lock` tersisa di worktree. `agh-filtering` punya 16 unit + 3 integration test; smoke 10 detik 4.762/0 dan fuzz 600 detik seed `2026122601` 260.364/0 (600,01s). fmt, clippy `-D warnings`, crate test, dan aarch64 crate check lulus. Hashprefix/cache, katalog service, update/caching Safe Search, rule storage, full Go-test map, workspace gate, dan review terbaru masih terbuka.
-- Scope 4 `agh-net`/`agh-user` tetap WIP unmerged di `.worktrees/s5-dnscrypt` (head `76466e2e`, working tree bersih). Reviewer mengonfirmasi satu temuan sebelumnya false positive; gate akhir, review independen menyeluruh, dan merge belum terbukti.
+## Posisi live
+- Checkout utama `rust-rewrite` berada di `9519e198` dan bersih. Tidak ada koordinator lain aktif; tiga subagent saat ini adalah Scope 6 DHCP, Scope 5 transport, dan Scope 7 filtering. Semua Cargo lewat `rust/tools/slot.sh`; A2 memegang antrean untuk memperbaiki temuan fuzz DHCP. Jangan menganggap worktree sudah tergabung ke main.
+- Scope 4 config: `.worktrees/s2-urlfilter` sudah disinkronkan dengan `rust-rewrite` pada merge commit `bdd7410` (konflik Cargo.lock disatukan, KNOWN_BUGS menggabungkan kedua sisi, oracle `inspect.go` mempertahankan `load`/`yaml`/`bcrypt` dan panic capture). Koordinator menjalankan ulang `cargo test -p agh-config`: 4 load + 8 oracle PASS. Fixture open `fuzz-600s-port3-0.yaml` masih tracked dan belum ditutup; fuzz dua seed, clippy/aarch64 terkini, review independen, dan merge ke main belum dilakukan.
+- Scope 6 DHCP: `.worktrees/prep-dhcp` HEAD `96361fbf`, ada perubahan tak dikomit di `tests/service.rs`. Tes baru compile setelah perbaikan tipe vector; Go oracle 11,75s, opsi/hostname tests dilaporkan PASS; satu tes config request beda hanya karena route lookup host (`netlinkrib permission denied` vs interface tidak ditemukan) dan namespace/Docker tidak tersedia. Fuzz 600s berhenti pada 53,14s dengan beda nyata: Go menulis raw Ethernet DHCPDISCOVER untuk MAC `02:00:00:00:00:02`, Rust menghilangkan write/payload. A2 sedang menambah tes dan memperbaiki; tidak ada hasil fuzz PASS terbaru.
+- Scope 5 transport: `.worktrees/s3-dnsproxy` HEAD `8ee71dd1`, bersih. Live code sudah memakai `LazyEndpoint` (binding pada koneksi pertama), tes constructor socketless ada, dan DoQ ALPN/malformed stamp fixes sudah masuk. A3 sedang menyelidiki flakiness `plain_proxy_go`; peta Go masih kurang bootstrap timeout, DoT race/pool reconnect/deadline/bootstrap/invalid bootstrap, dan QUIC truncated request. Full fuzz/review/gates tetap perlu diverifikasi.
+- Scope 7 filtering: `.worktrees/prep-runtime` merge `rust-rewrite` pada `14582d68`, bersih. A4 mengonfirmasi RSS likely memerlukan perubahan API/storage di `agh-urlfilter` (di luar crate yang ditugaskan), dan menemukan cancellation/race pada `set_url` plus stale engine overwrite antara build generasi. Fokus Scope 7 menutup state races, memetakan dependency lintas crate dan mengukur; jangan edit agh-urlfilter atau agh-dnsforward dari worktree ini. Belum ada Cargo/benchmark terbaru; target RSS tidak boleh lebih besar dari Go.
+- Scope 9 `.worktrees/s1-json` HEAD `96fa4da9`, parsial dan saat ini tanpa penulis aktif. Handoff menyebut focused test historis 14 querylog + 10 stats; Rust test `older_than` between-row belum dikompilasi, HTTP model dan Go-test map belum lengkap, review/fuzz/workspace/aarch64 belum ada. `Cargo.lock` di branch itu dirty harus direkonsiliasi koordinator.
+- Scope 8, branch `s1-base`, WIP source commit `884b3370` dan evidence/map commit `5b5810cc`; lock entry dikomit di `2b7c7652`. fmt, focused tests (15 unit + 6 identity + 3 IP set + 7 storage), clippy `-D warnings`, aarch64, dan Go client oracle (2.172s) PASS untuk source terkini. Review findings close blocking dan dial first address sudah diperbaiki. IpSet core belum punya adapter Linux netfilter; fuzz/differential, full Go map, adapter, dan review ulang masih terbuka. Workspace gate terblokir oleh loopback/UID map.
+- Scope 10 tetap tanpa implementasi Rust. Worktree `.worktrees/s1-os` berisi 11 fixed Go oracle cases dan scaffold test-first (checkpoint `c2f4d14b`); oracle PASS, focused Cargo merah belum dibuktikan. Lanjutkan setelah Scope 9 checkpoint.
+- Scope 8, 10, 12, dan 13 serta pekerjaan merge/review/integrasi masih terbuka; verifikasi semua status langsung dari worktree sebelum merge. Scope 8 di `.worktrees/s1-base` sudah memiliki WIP `agh-client`, tetapi Linux netfilter adapter, map Go lengkap, fuzz/diff dan review ulang masih terbuka.
 
 ## Lingkungan
 - RAM 12 GB, 12 thread. Semua cargo lewat `rust/tools/slot.sh`.
@@ -34,3 +50,13 @@ python3 rust/oracle/installdiff.py bin/agh-go <binary>
 rust-anything app replay . --build ./<binary>
 python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --lists both --rounds 5
 ```
+
+## Stop checkpoint 2026-12-27 (pengguna meminta handoff karena limit)
+
+- Main worktree `rust-rewrite` berada di `515161c5`; cek live git sebelum melanjutkan karena bagian Posisi live di atas memuat snapshot lama.
+- Semua tiga subagent lama sudah di-interrupt. Pemeriksaan proses terakhir tidak menunjukkan Cargo/Rust/Go oracle yang berjalan.
+- `s3-dnsproxy` commit `dbee7b5` mencatat dua rerun koordinator (DoQ fake recovery 1/1 dan DoH3 decoder boundary 1/1); scope transport masih partial.
+- `s-bbolt` commit `e0923ea` mencatat percobaan `cargo test --workspace` yang dihentikan sebelum exit code final tercatat. Output parsial tidak boleh disebut workspace PASS.
+- `s1-os` commit `07ac684` menyimpan WIP 28-case filtering route Go oracle yang belum dijalankan atau direview.
+- Daftar worktree/HEAD, bukti terakhir, blocker, dan instruksi tiga slot agen ada di `rust/PROMPT-HANDOFF-NEXT.md`.
+- `rust/REPORT.md` belum menunjukkan semua syarat PROMPT.md §9; tidak ada klaim proyek selesai.

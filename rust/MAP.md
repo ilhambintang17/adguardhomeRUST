@@ -7,17 +7,17 @@ Tujuan: core AdGuard Home dalam Rust dengan perilaku sama, DNS lebih cepat, RAM 
 | 0 | Pembanding | `oracle/` | di `rust-rewrite` | R1 (sisa skenario) |
 | 1 | Dasar | `agh-base`, `agh-json`, `agh-os` | di `rust-rewrite` | - |
 | 1b | Codec DNS | `agh-dnsmsg` | di `rust-rewrite` | - |
-| 2 | Mesin filter | `agh-urlfilter` | di `rust-rewrite` | - |
+| 2 | Mesin filter | `agh-urlfilter` | di `rust-rewrite`; worktree `s2-urlfilter` commit `014f965c` melaporkan test 5.866/0, fmt/clippy/aarch64 dan 5 putaran ukur memori PASS; belum diverifikasi koordinator/review/merge | A1 (berikutnya Scope 5) |
 | 3 | Proxy DNS dasar | `agh-dnsproxy` | di `rust-rewrite` | - |
 | 3b | bbolt | `agh-bbolt` | di `rust-rewrite` | - |
 | M1 | Irisan dan benchmark | `agh-slice` | LULUS | - |
-| 4 | Config | `agh-config` | WIP `cc47c3b` belum di-merge/review; branch `s2-urlfilter`; fixture `!!binary` dikoreksi sesuai Go, fixed corpus 40 beda dan random 12 beda; fmt/clippy lulus, fuzz 600 detik belum lulus | A1 |
+| 4 | Config | `agh-config` | Worktree `s2-urlfilter` merge sinkronisasi `bdd7410`; koordinator menjalankan `cargo test -p agh-config`: 4 load + 8 oracle PASS. Fixture open `fuzz-600s-port3-0.yaml` nyata; dua fuzz seed, clippy/aarch64 terbaru, review, merge ke main masih terbuka | antrean config/review |
 | 4 | Net, user | `agh-net`, `agh-user` | WIP belum di-merge/review; branch `s5-dnscrypt`, head `76466e2e`, working tree bersih; full gate/review belum terbukti | - |
-| 5 | DNS terenkripsi | `agh-dnsproxy`, `agh-dnscrypt` | WIP `ab35c546` di `s3-dnsproxy`; crate 31/31, fmt/clippy, fuzz 600s 15,288/0 lulus. DoH race winner/bootstrap/error parity masih dikerjakan; workspace loopback diblokir sandbox, aarch64 compiler belum ada | A3 |
-| 6 | DHCP | `agh-dhcp` | WIP `835dee7` di `prep-dhcp`: lease DB, config dasar, DHCPv4 DISCOVER/padding, 7 crate tests; Go suite 706 lulus. REQUEST/ACK/NAK, release/decline, v6, HTTP, veth/namespace, fuzz masih terbuka | A2 |
-| 7 | Filtering | `agh-filtering` | WIP `2562188d` di `prep-runtime`: 16 unit + 3 integration, smoke 10s 4,762/0, fuzz 600s 260,364/0; fmt/clippy/crate test/aarch64 lulus. Hashprefix/cache, service catalog, dynamic updates, full Go map/workspace/review masih terbuka | Koordinator |
+| 5 | DNS terenkripsi | `agh-dnsproxy`, `agh-dnscrypt` | Worktree `s3-dnsproxy` HEAD `8ee71dd1`; live `LazyEndpoint` dan socketless constructor test ada. `plain_proxy_go` pernah gagal 1× lalu 3× lulus, belum ada penyebab; Go-test map/fuzz 600s/review/workspace masih terbuka | A3 |
+| 6 | DHCP | `agh-dhcp` | Worktree `prep-dhcp` HEAD `96361fbf`; compile issue test diperbaiki dan options/hostname tests dilaporkan PASS. Fuzz stop 53,14s pada raw Ethernet DHCPDISCOVER mismatch; fix/regression berjalan. Namespace/Docker belum tersedia | A2 |
+| 7 | Filtering | `agh-filtering` | Worktree `prep-runtime` merge main `14582d68`; review fixes berjalan. RSS mungkin butuh agh-urlfilter API/storage change di luar scope; set_url cancellation/race dan stale build overwrite sedang dipetakan. Belum ada Cargo/benchmark baru | A4 |
 | 8 | Klien | `agh-client` | oracle siap, port belum | A6 |
-| 9 | Log dan statistik | `agh-querylog`, `agh-stats` | oracle siap, port belum | A7 |
+| 9 | Log dan statistik | `agh-querylog`, `agh-stats` | Worktree `s1-json` HEAD `96fa4da9`, partial: 14 querylog + 10 stats focused tests historis; between-row `older_than`, HTTP model/Go map, fuzz/review/workspace/aarch64 masih open. Cargo.lock dirty untuk koordinator | antrean setelah tiga agen |
 | 10 | Pipeline DNS | `agh-dnsforward` | oracle siap, port belum | A8 |
 | 11 | Sistem | `agh-sys` | di `rust-rewrite` | - |
 | 12 | Web dan API | `agh-home` | terbuka | A9 |
