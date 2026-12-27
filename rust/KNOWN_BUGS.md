@@ -40,3 +40,13 @@
 | `ossvc.manager.reload` | Berkas PID rusak tidak ditolak: kernel memakai 32 bit bawah, jadi `4294967295` menjadi `-1` (`SIGHUP` ke semua proses) dan `4294967296` menjadi `0` (grup proses sendiri). Angka negatif selain `-1` mengirim ke grup proses | `agh_sys::ossvc::Manager::reload` |
 | `permcheck` `Migrate` | `chmod` mengikuti symlink, sehingga link di direktori data mengubah izin berkas tujuannya | `agh_sys::permcheck` |
 | `kardianos/service` `run` | stderr di-pipe tetapi tidak dibaca: perintah yang menulis lebih dari isi buffer pipe ke stderr macet selamanya | `agh_sys::ossvc::HostRunner` |
+| `internal/configmigrate` `migrateTo20` dan migrasi lain | Nilai `null` pada objek (misalnya `statistics:`) membuat program panik `assignment to entry in nil map` saat upgrade skema | `agh_config::migrate` mengembalikan error `panic: assignment to entry in nil map`; berkas tidak diubah |
+| `internal/configmigrate` `migrateTo5` | Kata sandi lama lebih dari 72 byte menggagalkan upgrade | `agh_config::migrate` |
+| go.yaml.in/yaml/v4, `<<` sebagai nilai | Kunci merge yang dipakai sebagai nilai diterima sebagai teks untuk string, dan diabaikan tanpa error untuk tipe lain | `agh_config::yaml` |
+
+## Perilaku Go yang tidak ditiru
+
+| Tempat di Go | Perilaku | Perilaku Rust |
+|---|---|---|
+| go.yaml.in/yaml/v4 `isBOM` | Fungsi memeriksa awal buffer, bukan posisi yang diminta. U+FEFF di tengah dokumen yang kebetulan jatuh di awal buffer membuat satu karakter di awal baris-baris berikutnya hilang | U+FEFF di tengah dokumen adalah karakter biasa (BOM kedua di awal berkas tetap ditiru) |
+| go.yaml.in/yaml/v4, `!!binary` | String Go menyimpan byte apa pun | Nilai string yang bukan UTF-8 ditolak: `string is not valid UTF-8` |

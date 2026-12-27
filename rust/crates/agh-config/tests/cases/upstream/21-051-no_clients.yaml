@@ -1,0 +1,4 @@
+dns:
+  blocked_services:
+    - ok
+schema_version: 20

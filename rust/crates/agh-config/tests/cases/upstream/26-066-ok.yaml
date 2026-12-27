@@ -1,0 +1,30 @@
+dns:
+  blocked_response_ttl: 10
+  blocked_services:
+    ids: []
+    schedule:
+      time_zone: Local
+  blocking_ipv4: 1.2.3.4
+  blocking_ipv6: 1:2:3::4
+  blocking_mode: custom_ip
+  filtering_enabled: true
+  filters_update_interval: 24
+  parental_block_host: p.dns.adguard.com
+  parental_cache_size: 1048576
+  parental_enabled: false
+  protection_disabled_until: null
+  protection_enabled: true
+  rewrites: []
+  safe_search:
+    bing: true
+    duckduckgo: true
+    enabled: false
+    google: true
+    pixabay: true
+    yandex: true
+    youtube: true
+  safebrowsing_block_host: s.dns.adguard.com
+  safebrowsing_cache_size: 1048576
+  safebrowsing_enabled: false
+  safesearch_cache_size: 1048576
+schema_version: 25

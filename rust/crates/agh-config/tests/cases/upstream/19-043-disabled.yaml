@@ -1,0 +1,5 @@
+clients:
+  persistent:
+    - name: localhost
+      safesearch_enabled: false
+schema_version: 18

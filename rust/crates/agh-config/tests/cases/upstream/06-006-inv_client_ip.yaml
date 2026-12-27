@@ -1,0 +1,4 @@
+clients:
+  - ip: 1
+    mac: mac
+schema_version: 5

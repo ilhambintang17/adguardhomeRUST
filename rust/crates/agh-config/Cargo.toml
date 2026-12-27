@@ -1,0 +1,21 @@
+[package]
+name = "agh-config"
+description = "Configuration file model and schema migrations of AdGuard Home"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agh-base.workspace = true
+agh-json.workspace = true
+agh-os.workspace = true
+bcrypt.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+base64 = "=0.22.1"
+serde_json = "=1.0.157"

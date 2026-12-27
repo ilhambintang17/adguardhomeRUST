@@ -1,0 +1,4 @@
+dns:
+  upstream_dns:
+    - quic://8.8.8.8
+schema_version: 9

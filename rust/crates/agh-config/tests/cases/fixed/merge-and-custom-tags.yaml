@@ -1,0 +1,8 @@
+schema_version: 35
+http_proxy: <<
+language: !custom ""
+dns:
+  bootstrap_dns: <<
+  upstream_dns:
+  - !custom v
+  - <<
