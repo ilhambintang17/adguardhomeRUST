@@ -1,7 +1,7 @@
 //! QUIC-based DNS upstream transports.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -26,7 +26,7 @@ const DOQ_ALPN_COMPATIBILITY: &[&[u8]] = &[b"doq", b"doq-i00", b"dq", b"doq-i02"
 
 /// A DNS-over-QUIC upstream with a reconnectable shared QUIC connection.
 pub struct DoqUpstream {
-    endpoint: Endpoint,
+    endpoint: LazyEndpoint,
     target: SocketAddr,
     server_name: String,
     address: String,
@@ -46,7 +46,7 @@ impl DoqUpstream {
     ) -> Result<Self, Error> {
         let server_name = server_name.into();
         tls.alpn_protocols = doq_alpn_protocols();
-        let endpoint = client_endpoint(target, tls)?;
+        let endpoint = LazyEndpoint::new(target, tls)?;
         Ok(Self {
             endpoint,
             target,
@@ -103,6 +103,7 @@ impl DoqUpstream {
         }
         let connecting = self
             .endpoint
+            .get()?
             .connect(self.target, &self.server_name)
             .map_err(|error| Error::new(format!("connecting over quic: {error}")))?;
         let (connection, early_data) = if allow_0rtt {
@@ -206,7 +207,7 @@ impl Upstream for DoqUpstream {
 
 /// A DNS-over-HTTP/3 upstream.
 pub struct Doh3Upstream {
-    endpoint: Endpoint,
+    endpoint: LazyEndpoint,
     target: SocketAddr,
     server_name: String,
     uri: Uri,
@@ -251,7 +252,7 @@ impl Doh3Upstream {
             path
         );
         tls.alpn_protocols = vec![b"h3".to_vec()];
-        let endpoint = client_endpoint(target, tls)?;
+        let endpoint = LazyEndpoint::new(target, tls)?;
         Ok(Self {
             endpoint,
             target,
@@ -321,6 +322,7 @@ impl Doh3Upstream {
         }
         let connecting = self
             .endpoint
+            .get()?
             .connect(self.target, &self.server_name)
             .map_err(|error| Error::new(format!("connecting over h3: {error}")))?;
         let (connection, early_data) = if allow_0rtt {
@@ -430,19 +432,42 @@ impl Upstream for Doh3Upstream {
     }
 }
 
-fn client_endpoint(target: SocketAddr, mut tls: ClientConfig) -> Result<Endpoint, Error> {
-    // DNS questions are idempotent, so QUIC early data can be replayed safely.
-    tls.enable_early_data = true;
-    let local_ip = match target.ip() {
-        IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-        IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-    };
-    let crypto = QuicTlsClientConfig::try_from(tls)
-        .map_err(|error| Error::new(format!("configuring quic TLS: {error}")))?;
-    let mut endpoint = Endpoint::client(SocketAddr::new(local_ip, 0))
-        .map_err(|error| Error::new(format!("binding quic client: {error}")))?;
-    endpoint.set_default_client_config(QuinnClientConfig::new(Arc::new(crypto)));
-    Ok(endpoint)
+/// A client endpoint whose socket is bound on the first connection, as Go
+/// dials no earlier than the first exchange.
+struct LazyEndpoint {
+    local: SocketAddr,
+    config: QuinnClientConfig,
+    endpoint: OnceLock<Endpoint>,
+}
+
+impl LazyEndpoint {
+    fn new(target: SocketAddr, mut tls: ClientConfig) -> Result<Self, Error> {
+        // DNS questions are idempotent, so QUIC early data can be replayed
+        // safely.
+        tls.enable_early_data = true;
+        let local_ip = match target.ip() {
+            IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+        };
+        let crypto = QuicTlsClientConfig::try_from(tls)
+            .map_err(|error| Error::new(format!("configuring quic TLS: {error}")))?;
+        Ok(Self {
+            local: SocketAddr::new(local_ip, 0),
+            config: QuinnClientConfig::new(Arc::new(crypto)),
+            endpoint: OnceLock::new(),
+        })
+    }
+
+    /// Must run inside a tokio runtime.
+    fn get(&self) -> Result<&Endpoint, Error> {
+        if let Some(endpoint) = self.endpoint.get() {
+            return Ok(endpoint);
+        }
+        let mut endpoint = Endpoint::client(self.local)
+            .map_err(|error| Error::new(format!("binding quic client: {error}")))?;
+        endpoint.set_default_client_config(self.config.clone());
+        Ok(self.endpoint.get_or_init(|| endpoint))
+    }
 }
 
 struct AbortOnDrop(tokio::task::AbortHandle);
@@ -554,6 +579,21 @@ mod tests {
             .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)
             .with_no_client_auth())
+    }
+
+    // No runtime here, so binding a socket in a constructor would fail.
+    #[test]
+    fn quic_constructors_do_not_bind() -> Result<(), Box<dyn std::error::Error>> {
+        let target = "127.0.0.1:53053".parse()?;
+        DoqUpstream::new(target, "dns.example.com", client_tls()?, Duration::ZERO)?;
+        Doh3Upstream::new(
+            target,
+            "dns.example.com",
+            "/dns-query",
+            client_tls()?,
+            Duration::ZERO,
+        )?;
+        Ok(())
     }
 
     #[tokio::test]
