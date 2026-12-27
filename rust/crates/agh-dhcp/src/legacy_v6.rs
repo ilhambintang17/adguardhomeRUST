@@ -252,6 +252,15 @@ impl<'a> V6Request<'a> {
                     "dhcpv6: truncated option value".to_owned(),
                 ));
             };
+            match code {
+                DHCPV6_IA_NA => validate_ia_na(value)?,
+                DHCPV6_ORO if !value.len().is_multiple_of(2) => {
+                    return Err(Error::InvalidPacket(
+                        "dhcpv6: odd option request length".to_owned(),
+                    ));
+                }
+                _ => {}
+            }
             options.push((code, value));
             cursor += length;
         }
@@ -268,6 +277,39 @@ impl<'a> V6Request<'a> {
             .iter()
             .find_map(|(found, value)| (*found == code).then_some(*value))
     }
+}
+
+fn validate_ia_na(data: &[u8]) -> Result<()> {
+    if data.len() < 12 {
+        return Err(Error::InvalidPacket(
+            "dhcpv6: truncated IA_NA fixed fields".to_owned(),
+        ));
+    }
+
+    let mut cursor = 12;
+    while cursor < data.len() {
+        let Some(header) = data.get(cursor..cursor + 4) else {
+            return Err(Error::InvalidPacket(
+                "dhcpv6: truncated IA_NA option header".to_owned(),
+            ));
+        };
+        let code = u16::from_be_bytes([header[0], header[1]]);
+        let length = usize::from(u16::from_be_bytes([header[2], header[3]]));
+        cursor += 4;
+        let Some(value) = data.get(cursor..cursor + length) else {
+            return Err(Error::InvalidPacket(
+                "dhcpv6: truncated IA_NA option value".to_owned(),
+            ));
+        };
+        if code == DHCPV6_IA_ADDRESS && value.len() < 24 {
+            return Err(Error::InvalidPacket(
+                "dhcpv6: truncated IA Address fixed fields".to_owned(),
+            ));
+        }
+        cursor += length;
+    }
+
+    Ok(())
 }
 
 fn push_v6_option(out: &mut Vec<u8>, code: u16, data: &[u8]) -> Result<()> {
