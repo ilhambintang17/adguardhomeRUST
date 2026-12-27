@@ -100,7 +100,9 @@ impl Packet {
     pub fn reply(&self) -> Reply {
         let mut options = BTreeMap::new();
         for code in [61, 82] {
-            if let Some(value) = self.options.get(&code) {
+            // Go's option parser accumulates with append(nil, data...). An
+            // empty option therefore remains nil and WithOptionCopied omits it.
+            if let Some(value) = self.options.get(&code).filter(|value| !value.is_empty()) {
                 options.insert(code, value.clone());
             }
         }

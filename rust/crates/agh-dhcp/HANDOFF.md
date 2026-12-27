@@ -27,6 +27,13 @@ behavior. The branch `prep-dhcp` is local and unmerged.
   reach that input through the 4096-byte receive path. Rust now checks frame
   length arithmetic and rejects unrepresentable serialized lengths without a
   panic (`oversized_unicast_reply_rejects_unrepresentable_frame_length`).
+- DHCPv4 empty relay-agent option 82 is omitted from replies, matching Go's
+  `append(nil, data...)` behavior and `WithOptionCopied` nil check. The exact
+  fuzz request is preserved in `empty_relay_agent_option_is_not_copied_like_go`;
+  RED was confirmed, then GREEN against the complete normalized Go/Rust output.
+- `duplicate_v6_option_request_lists_are_merged_like_go` now contains the exact
+  81-byte DHCPv6 request from seed `2026160953`, step 18. It was added after a
+  second fuzz mismatch and has not yet been run; do not claim it RED or GREEN.
 - `tests/service.rs` option strings, hostname cases, and seeded random sequences
   compare against the live Go oracle. `GO-TEST-MAP.md` records remaining gaps.
 
@@ -44,7 +51,11 @@ The first full Rust package attempt used the host read-only Go cache and failed
 to launch Go tests; this was an environment setup failure. Retried unchanged
 with a writable `GOCACHE` under `unshare -Urnm` and elevated sandbox:
 `unshare -Urnm sh rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml
--p agh-dhcp` passed, unit 7/7, database 42/42, service 11/11, doc tests 0.
+-p agh-dhcp` passed before the empty-option regression, unit 7/7, database
+42/42, service 11/11, doc tests 0. After the empty-option fix the direct host
+run had one namespace-dependent config test difference; the unchanged suite
+then passed in the rootless namespace, unit 7/7, database 42/42, service 12/12,
+doc tests 0. These suite results predate the unrun DHCPv6 regression above.
 The prior restricted run's
 `configuration_requests_match_go` error was environmental (Go netlink
 permission denied; Rust could not find the test interface).
@@ -54,11 +65,15 @@ permission denied; Rust could not find the test interface).
 - `cargo check --manifest-path rust/Cargo.toml -p agh-dhcp --target aarch64-unknown-linux-gnu`: PASS.
   Each command ran through `rust/tools/slot.sh`.
 
-- `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601` with
-  `cargo test --manifest-path rust/Cargo.toml -p agh-dhcp --test service
-  random_sequences_match_go -- --exact` through `rust/tools/slot.sh`: PASS,
-  1/1, 601.36 s, no mismatch, panic, or oracle error. The harness does not
-  print sequence/step/write counters on success.
+- The prior agent-reported 601.36 s fuzz PASS is invalidated by a coordinator
+  rerun of the same seed `2026122601`, which found a DHCPv4 empty-option-82
+  mismatch after 89.91 s (batch `2026142601..2026142650`, case 49, step 7).
+  The captured request/output is `/tmp/adguardrust-dhcp-fuzz-repro.log`.
+- After fixing empty option 82, the full seed `2026122601` fuzz found another
+  DHCPv6 mismatch after 170.75 s (batch `2026160951..2026161000`, case 2,
+  step 18). The exact captured request/output is
+  `/tmp/adguardrust-dhcp-fuzz-v6-repro.log`. The added v6 regression is unrun.
+  There is no valid post-final-change 600 s fuzz PASS yet.
 - The current-source veth/netns test for DHCPv4, DHCPv6 and Router Advertisement
   remains open. The old 28-frame-per-side result and old lint/target checks
   predate these fixes and do not satisfy those gates.

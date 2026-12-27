@@ -1076,6 +1076,21 @@ fn relay_peer_eui64_overrides_duid_mac_like_go() -> Res {
 }
 
 #[test]
+fn duplicate_v6_option_request_lists_are_merged_like_go() -> Res {
+    // Exact DHCPv6 message from seed 2026160953, step 18. Go merges repeated
+    // ORO options; the second list requests DNS option 23.
+    let packet = vec![
+        1, 0, 0, 1, 0, 1, 0, 10, 0, 3, 0, 1, 2, 0, 0, 0, 0, 1, 0, 6, 0, 10, 0, 3, 0, 1, 90, 0,
+        0, 0, 0, 9, 0, 3, 0, 40, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 24, 32, 1, 13,
+        184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 2, 0, 23,
+    ];
+    check(
+        &[(Config::default(), None, vec![Step::V6(packet)])],
+        &mut Seen::default(),
+    )
+}
+
+#[test]
 fn client_exchanges_match_go() -> Res {
     let mut steps = Vec::new();
     for client in 1..=5 {
@@ -1667,6 +1682,26 @@ fn random_sequences_match_go() -> Res {
     );
 
     Ok(())
+}
+
+#[test]
+fn empty_relay_agent_option_is_not_copied_like_go() -> Res {
+    // This packet is byte-for-byte the seed 2026142649, step 7 DHCPDECLINE
+    // captured in /tmp/adguardrust-dhcp-fuzz-repro.log. Keep the post-END
+    // mutated pad byte too so this remains the exact differential input.
+    let mut packet = vec![0; 299];
+    packet[..12].copy_from_slice(&[1, 1, 6, 0, 0, 0, 0, 1, 0, 0, 128, 0]);
+    packet[12..16].copy_from_slice(&[192, 0, 2, 50]);
+    packet[28..34].copy_from_slice(&[2, 0, 0, 0, 0, 5]);
+    packet[236..258].copy_from_slice(&[
+        99, 130, 83, 99, 53, 1, 4, 50, 4, 192, 0, 2, 50, 12, 0, 82, 0, 1, 2, 97, 98, 255,
+    ]);
+    packet[272] = 204;
+
+    check(
+        &[(Config::default(), None, vec![Step::V4(packet)])],
+        &mut Seen::default(),
+    )
 }
 
 // Go iterates the lease slice while removing earlier entries. With a dynamic
