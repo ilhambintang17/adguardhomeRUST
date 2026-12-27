@@ -11,5 +11,6 @@ workspace = true
 
 [dependencies]
 agh-base.workspace = true
+agh-json.workspace = true
 agh-urlfilter = { path = "../agh-urlfilter" }
 

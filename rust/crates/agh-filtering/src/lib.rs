@@ -115,8 +115,8 @@ pub struct BlockedService {
     pub name: String,
     /// The service's rule-list text.
     pub rules: Vec<u8>,
-    /// Whether the current time falls inside a configured pause schedule.
-    pub paused: bool,
+    /// The weekly schedule during which the service is paused.
+    pub schedule: Option<agh_json::schedule::Weekly>,
 }
 
 /// An IP and hostname from the operating system hosts files.
@@ -182,7 +182,7 @@ pub struct FilterEngine {
     safe_browsing: Option<Arc<dyn Checker>>,
     parental: Option<Arc<dyn Checker>>,
     safe_search: Option<Arc<dyn SafeSearch>>,
-    blocked_services: Vec<(String, DnsEngine, bool)>,
+    blocked_services: Vec<(String, DnsEngine, Option<agh_json::schedule::Weekly>)>,
     etc_hosts: Vec<HostsEntry>,
 }
 
@@ -240,7 +240,7 @@ impl FilterEngine {
         for service in services {
             let engine = DnsEngine::new([RuleList::new(u64::MAX - 1, service.rules)])?;
             self.blocked_services
-                .push((service.name, engine, service.paused));
+                .push((service.name, engine, service.schedule));
         }
         Ok(self)
     }
@@ -324,8 +324,11 @@ impl FilterEngine {
         }
 
         if settings.protection_enabled {
-            for (name, engine, paused) in &self.blocked_services {
-                if *paused {
+            for (name, engine, schedule) in &self.blocked_services {
+                if schedule
+                    .as_ref()
+                    .is_some_and(|schedule| schedule.contains(std::time::SystemTime::now()))
+                {
                     continue;
                 }
                 let matched = engine.match_request(&request);
@@ -845,7 +848,7 @@ mod tests {
         let service = BlockedService {
             name: "youtube".into(),
             rules: b"||youtube.com^\n".to_vec(),
-            paused: false,
+            schedule: None,
         };
         let engine = FilterEngine::new(Vec::new(), Vec::new())
             .unwrap()
@@ -874,7 +877,7 @@ mod tests {
             .with_blocked_services(vec![BlockedService {
                 name: "youtube".into(),
                 rules: b"||youtube.com^\n".to_vec(),
-                paused: true,
+                schedule: Some(agh_json::schedule::Weekly::full()),
             }])
             .unwrap();
         assert_eq!(

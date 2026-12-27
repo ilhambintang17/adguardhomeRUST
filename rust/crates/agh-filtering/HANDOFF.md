@@ -9,7 +9,7 @@ Status: WIP. This crate currently ports the first runtime `CheckHost` slice.
 - Legacy exact and wildcard address/CNAME rewrites.
 - `$dnsrewrite` results for the URL filter rewrite variants.
 - `/etc/hosts` style exact host results.
-- Blocked-service rule matching with a supplied current pause state.
+- Blocked-service rule matching with `agh-json::schedule::Weekly` pause checks.
 - Pluggable Safe Browsing, parental, and Safe Search checks with Go result IDs/text.
 - Ordering for legacy rewrites, system hosts, allow/block rules, blocked services, Safe Browsing, parental, and Safe Search.
 
@@ -24,8 +24,8 @@ All Cargo commands used `rust/tools/slot.sh` with `RUSTUP_TOOLCHAIN=1.97` and
 
 ## Remaining work
 
-- Port the weekly blocked-service schedule and time-zone behavior. The current
-  `BlockedService.paused` field stands in for the evaluated schedule state.
+- Add scope 7 schedule parity cases for partial-day boundaries and time-zone
+  changes. The current test covers an always-paused full-week schedule.
 - Port the built-in service catalog and per-client/global service settings.
 - Port Safe Browsing and parental hash-prefix protocol/cache behavior; current
   `Checker` is a testable boundary only.
