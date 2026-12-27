@@ -135,3 +135,7 @@ Urutan pekerjaan berikutnya dan pembagian tiga subagen ada di [PROMPT-LANJUT.md]
 - Perilaku Go yang dipertahankan apa adanya di port: DECLINE membalas ACK lease baru dan `leases.json` basi; lease statis di luar rentang memblokir RangeStart; pool penuh NAK; RELEASE tak dikenal ACK.
 - Perbaikan runtime dan DHCP belum direview ulang oleh agen independen; review dilakukan bersama review port Rust scope terkait.
 - Terbuka: DoQ/TLS/QUIC asli di oracle dnsforward, mode allowlist, hint HTTPS/SVCB, jadwal sebagian hari, ipset, probe ICMP, sebagian baris legacy DHCP, belum ada parity Rust.
+
+## 2026-12-27: fuzz ulang agh-os dan agh-sys
+
+`AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 cargo test -p agh-os -p agh-sys --test oracle` di `0b6aad94` (adapter namespace, tanpa skip): `agh-os` 45 kasus tetap + 1.814.400 acak, 0 beda, 609,49 s; `agh-sys` 4 tetap + 602.262 acak, 0 beda, 600,46 s. Syarat fuzz 1 jam per parser masih terbuka.
