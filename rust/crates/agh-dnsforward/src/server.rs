@@ -12,11 +12,13 @@ use agh_base::netutil::{
     is_subdomain, validate_domain_name,
 };
 use agh_dnsmsg::{
-    Edns0, Msg, Question, RCODE_NAME_ERROR, RCODE_NOT_IMPLEMENTED, RCODE_SERVER_FAILURE,
-    RCODE_SUCCESS, RData, Record, Svcb, SvcbParam, TYPE_A, TYPE_AAAA, TYPE_ANY, TYPE_CNAME,
+    Edns0, Msg, Question, RCODE_FORMAT_ERROR, RCODE_NAME_ERROR, RCODE_NOT_IMPLEMENTED,
+    RCODE_SERVER_FAILURE, RCODE_SUCCESS, Subnet, RData, Record, Svcb, SvcbParam, TYPE_A, TYPE_AAAA, TYPE_ANY, TYPE_CNAME,
     TYPE_HTTPS, TYPE_PTR, TYPE_SVCB, fqdn, new_id, rcode_to_string,
 };
-use agh_dnsproxy::{Handler, Handling, Protocol, Proxy, Request};
+use agh_dnsproxy::{
+    ConnectionInfo, Handler, Handling, MessageConstructor, Protocol, Proxy, Request,
+};
 
 use crate::access::Access;
 use crate::clientid::{ServerName, Transport, extract};
@@ -56,6 +58,10 @@ pub struct Config {
     pub bogus_nxdomain: Vec<Prefix>,
     pub ecs: bool,
     pub ecs_override: Option<IpAddr>,
+    /// Whether the proxy has a cache, and DNSSEC on.  Both must equal the ones
+    /// of the proxy.
+    pub cache_enabled: bool,
+    pub dnssec: bool,
     /// The addresses of the fallback upstreams of the proxy, as
     /// `Upstream::address` gives them.
     pub fallbacks: Vec<String>,
@@ -185,8 +191,9 @@ fn anonymized(ip: IpAddr) -> IpAddr {
     }
 }
 
-/// The client subnet dnsproxy adds to, or finds in, a request.
-fn request_ecs(req: &Msg, from: IpAddr) -> Option<(IpAddr, u8)> {
+/// The client subnet dnsproxy adds to, or finds in, a request, and whether it
+/// is added.
+fn request_ecs(req: &Msg, from: IpAddr) -> Option<((IpAddr, u8), bool)> {
     let own = req.edns0().and_then(|opt| match &opt.data {
         RData::Opt(options) => options.iter().find_map(|o| match o {
             Edns0::Subnet(s) => s.address.map(|a| (a, s.source_netmask)),
@@ -195,7 +202,7 @@ fn request_ecs(req: &Msg, from: IpAddr) -> Option<(IpAddr, u8)> {
         _ => None,
     });
     if let Some((addr, bits)) = own.filter(|&(_, bits)| bits != 0) {
-        return Some((addr, bits));
+        return Some(((addr, bits), false));
     }
     let from = from.to_canonical();
     if is_special_purpose(base_addr(from)) {
@@ -205,7 +212,24 @@ fn request_ecs(req: &Msg, from: IpAddr) -> Option<(IpAddr, u8)> {
     let prefix = Prefix::from_addr(base_addr(from), bits).masked();
     let masked = prefix.addr().to_string().parse().ok()?;
 
-    Some((masked, u8::try_from(bits).ok()?))
+    Some(((masked, u8::try_from(bits).ok()?), true))
+}
+
+/// `setECS`.
+fn add_ecs(req: &mut Msg, (address, bits): (IpAddr, u8)) {
+    if req.edns0().is_none() {
+        req.set_edns0(4096, false);
+    }
+    if let Some(opt) = req.edns0_mut()
+        && let RData::Opt(options) = &mut opt.data
+    {
+        options.push(Edns0::Subnet(Subnet {
+            family: if address.is_ipv4() { 1 } else { 2 },
+            source_netmask: bits,
+            source_scope: 0,
+            address: Some(address),
+        }));
+    }
 }
 
 fn answer_ip(data: &RData) -> Option<IpAddr> {
@@ -786,6 +810,7 @@ impl Server {
                 protocol: ctx.protocol,
                 peer: ctx.peer,
                 local: ctx.local,
+                connection: ConnectionInfo::default(),
                 custom_upstream: None,
             })
             .await;
@@ -822,10 +847,18 @@ impl Server {
         if custom_upstream.is_some() {
             ctx.log("using custom upstreams for client with");
         }
-        if self.conf.ecs {
+        // `Proxy.cacheWorks`.
+        let cached_request = custom_upstream
+            .as_ref()
+            .map_or(self.conf.cache_enabled, |c| c.cache_enabled)
+            && ctx.requested_private_rdns.is_none()
+            && !ctx.req.checking_disabled;
+        let ecs = self.conf.ecs.then(|| {
             let from = self.conf.ecs_override.unwrap_or(ctx.client_ip);
-            ctx.req_ecs = request_ecs(&ctx.req, from);
-        }
+            request_ecs(&ctx.req, from)
+        });
+        let ecs = ecs.flatten();
+        ctx.req_ecs = ecs.map(|(subnet, _)| subnet);
 
         let started = Instant::now();
         let mut resolution = ctx
@@ -835,10 +868,23 @@ impl Server {
                 protocol: ctx.protocol,
                 peer: ctx.peer,
                 local: ctx.local,
-                custom_upstream,
+                connection: ConnectionInfo::default(),
+                custom_upstream: custom_upstream.map(|c| c.config),
             })
             .await;
-        let elapsed = started.elapsed();
+
+        // dnsproxy of Go changes the request in place, and everything built
+        // from it afterwards shows that.
+        if let Some((subnet, true)) = ecs {
+            add_ecs(&mut ctx.req, subnet);
+        }
+        if cached_request && self.conf.dnssec {
+            if let Some(opt) = ctx.req.edns0_mut() {
+                opt.set_do(true);
+            } else {
+                ctx.req.set_edns0(2048, true);
+            }
+        }
 
         if resolution.upstream.is_none() && !resolution.cached {
             // No upstream answered.  The proxy of Go builds these with the
@@ -858,17 +904,23 @@ impl Server {
 
         if let Some(upstream) = &resolution.upstream {
             upstream.address().clone_into(&mut ctx.upstream);
-            // The proxy does not report the failed exchanges yet.
-            ctx.upstream_stats.push(UpstreamStat {
-                address: ctx.upstream.clone(),
-                duration: elapsed,
-                cached: false,
-                failed: false,
-            });
         }
+        let statistics = &resolution.statistics;
+        ctx.upstream_stats = statistics
+            .main
+            .iter()
+            .chain(&statistics.fallback)
+            .map(|s| UpstreamStat {
+                address: s.address.to_string(),
+                duration: s.duration,
+                cached: s.cached,
+                failed: s.error.is_some(),
+            })
+            .collect();
         ctx.cached = resolution.cached;
         // Go checks neither the answers of fallbacks nor synthesized ones.
-        if !self.conf.fallbacks.contains(&ctx.upstream)
+        let (source, _) = logged_upstream(&ctx.upstream_stats, &ctx.upstream, ctx.cached);
+        if !self.conf.fallbacks.iter().any(|f| f == source)
             && !self.is_synthesized(&ctx.req, &resolution.message)
             && self.is_bogus(&ctx.req, &resolution.message)
         {
@@ -1183,6 +1235,7 @@ impl Server {
                 // The proxy takes private requests from private clients only.
                 peer: local,
                 local,
+                connection: ConnectionInfo::default(),
                 custom_upstream: None,
             })
             .await;
@@ -1236,43 +1289,45 @@ fn host_from_ptr(resp: &Msg) -> Result<(String, Duration), String> {
     Ok((host, Duration::from_secs(ttl.into())))
 }
 
-impl Server {
-    /// [`Handler::handle`] for a listener that knows the TLS or HTTP side of
-    /// the connection.
-    pub async fn handle_connection(
-        &self,
-        proxy: &Arc<Proxy>,
-        request: Request,
-        transport: Transport,
-    ) -> Option<Msg> {
-        // dnsproxy refuses ANY itself; its Rust port cannot use the server's
-        // message constructor, so it is done here.
-        let message = &request.message;
-        if self.conf.refuse_any
-            && message
-                .question
-                .first()
-                .is_some_and(|q| q.qtype == TYPE_ANY)
-        {
-            let mut resp = Msg::default();
-            resp.set_rcode(message, RCODE_NOT_IMPLEMENTED);
-            resp.recursion_available = true;
-            if message.edns0().is_some() {
-                resp.set_edns0(1452, false);
-            }
-
-            return Some(resp);
-        }
+impl Handler for Server {
+    fn handle<'a>(&'a self, proxy: &'a Arc<Proxy>, request: Request) -> Handling<'a> {
+        let info = &request.connection;
+        let transport = Transport::from_connection(
+            info.tls_server_name.clone(),
+            info.http_host.clone(),
+            &info.http_path,
+        );
         let query = self.query(&request, transport);
 
-        self.serve(proxy, query).await.response
+        Box::pin(async move { self.serve(proxy, query).await.response })
     }
 }
 
-impl Handler for Server {
-    fn handle<'a>(&'a self, proxy: &'a Arc<Proxy>, request: Request) -> Handling<'a> {
-        // The request of the proxy carries no connection information yet.
-        Box::pin(self.handle_connection(proxy, request, Transport::default()))
+/// The answers dnsproxy builds itself, `msg.go`.  Set it as the message
+/// constructor of the proxy.
+impl MessageConstructor for Server {
+    fn nxdomain(&self, request: &Msg) -> Msg {
+        self.msgs().nxdomain(request)
+    }
+
+    fn servfail(&self, request: &Msg) -> Msg {
+        reply(request, RCODE_SERVER_FAILURE)
+    }
+
+    fn not_implemented(&self, request: &Msg) -> Msg {
+        let mut resp = Msg::default();
+        resp.set_rcode(request, RCODE_NOT_IMPLEMENTED);
+        resp.recursion_available = true;
+        // Without EDNS the client would take it that EDNS is not supported.
+        if request.edns0().is_some() {
+            resp.set_edns0(1452, false);
+        }
+
+        resp
+    }
+
+    fn format_error(&self, request: &Msg) -> Msg {
+        reply(request, RCODE_FORMAT_ERROR)
     }
 }
 

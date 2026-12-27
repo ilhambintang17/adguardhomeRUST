@@ -517,16 +517,14 @@ func runDNSForwardScript(ctx context.Context, req dnsForwardReq) (out dnsForward
 	_ = ql.Shutdown(ctx)
 	_ = stCtx.Close()
 
-	// The query log rotates on its start in the background, so the entries may
-	// be in the rotated file.
-	var b []byte
-	for _, name := range []string{"querylog.json.1", "querylog.json"} {
-		part, rErr := os.ReadFile(filepath.Join(dir, name))
-		if rErr == nil {
-			b = append(b, part...)
-		}
+	// The query log rotates on its start in the background, so all entries may
+	// be in the rotated file.  The current file is read first: a rotation in
+	// between cannot lose them that way.
+	b, rErr := os.ReadFile(filepath.Join(dir, "querylog.json"))
+	if rErr != nil {
+		b, rErr = os.ReadFile(filepath.Join(dir, "querylog.json.1"))
 	}
-	if len(b) > 0 {
+	if rErr == nil && len(b) > 0 {
 		for addr, name := range names {
 			b = bytes.ReplaceAll(b, []byte(addr), []byte(name))
 		}

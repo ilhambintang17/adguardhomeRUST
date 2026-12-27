@@ -69,11 +69,16 @@ name = "agh-dnsforward"
 version = "0.108.0"
 dependencies = [
  "agh-base",
+ "agh-client",
  "agh-dnsmsg",
  "agh-dnsproxy",
  "agh-urlfilter",
+ "nix",
+ "quinn",
+ "rustls",
  "serde_json",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

@@ -7,14 +7,15 @@ mod support;
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agh_base::netip::{Addr, Prefix};
-use agh_dnsforward::{Clients, Query, Transport};
+use agh_client::{
+    ClientUpstreams, CommonUpstreamConfig, Opaque, PersistentClient, Storage, StorageConfig,
+};
+use agh_dnsforward::{ClientStorage, Clients, CustomUpstream, Query, Transport};
 use agh_dnsmsg::{CLASS_INET, Msg, RData, fqdn};
 use agh_dnsproxy::{CustomUpstreamConfig, PlainUpstream, Protocol, Routes, Upstream};
 use serde_json::{Map, Value, json};
@@ -115,40 +116,51 @@ fn go_stats_summary(stats: &Value) -> Value {
     out.into()
 }
 
-/// The custom upstreams of the persistent clients of a case.
-struct CaseClients(Vec<(Vec<String>, Arc<CustomUpstreamConfig>)>);
+/// The upstream parser of the client storage: every client with upstreams has
+/// the custom stub.
+struct StubUpstreams(Arc<dyn Upstream>);
 
-impl CaseClients {
-    fn new(clients: &Value, custom: &Arc<dyn Upstream>) -> Self {
-        let own = clients.as_array().into_iter().flatten().filter_map(|c| {
-            if c["upstreams"] != json!(["custom-stub"]) {
-                return None;
-            }
-            let (routes, errors) = Routes::parse(&["custom-stub"], |_| Ok(custom.clone()));
-            assert!(errors.is_empty());
-            let config = Arc::new(CustomUpstreamConfig::new(routes, false, 0));
-
-            Some((support::strings(&c["ids"]), config))
-        });
-
-        Self(own.collect())
+impl ClientUpstreams for StubUpstreams {
+    fn validate(&self, _: &[String]) -> Result<(), agh_base::Error> {
+        Ok(())
     }
+
+    fn build(
+        &self,
+        _: &[String],
+        _: &CommonUpstreamConfig,
+        cache_enabled: bool,
+        cache_size: u32,
+        _: &str,
+    ) -> Option<Opaque> {
+        let (routes, errors) = Routes::parse(&["custom-stub"], |_| Ok(self.0.clone()));
+        assert!(errors.is_empty());
+        let config = CustomUpstreamConfig::new(routes, cache_enabled, cache_size as usize);
+
+        Some(Arc::new(CustomUpstream {
+            config: Arc::new(config),
+            cache_enabled,
+        }))
+    }
+
+    fn clear_cache(&self, _: &Opaque) {}
 }
 
-impl Clients for CaseClients {
-    fn custom_upstream(&self, id: &str, ip: IpAddr) -> Option<Arc<CustomUpstreamConfig>> {
-        let by = |f: &dyn Fn(&str) -> bool| {
-            self.0
-                .iter()
-                .find(|c| c.0.iter().any(|i| f(i)))
-                .map(|c| c.1.clone())
-        };
-        by(&|i| !id.is_empty() && i == id)
-            .or_else(|| by(&|i| i.parse() == Ok(ip)))
-            .or_else(|| {
-                by(&|i| Prefix::parse(i).is_ok_and(|p| p.masked().contains(Addr::from(ip))))
-            })
+/// The real client storage with the persistent clients of a case.
+fn case_clients(clients: &Value, custom: &Arc<dyn Upstream>) -> Arc<dyn Clients> {
+    let mut config = StorageConfig::new(Arc::new(StubUpstreams(custom.clone())));
+    for (i, c) in clients.as_array().into_iter().flatten().enumerate() {
+        let name = c["name"].as_str().unwrap_or("");
+        let mut client = PersistentClient::new(name, format!("uid-{i}"));
+        client.set_ids(support::strings(&c["ids"])).expect("ids");
+        client.tags = support::strings(&c["tags"]);
+        client.upstreams = support::strings(&c["upstreams"]);
+        config.initial_clients.push(client);
     }
+
+    Arc::new(ClientStorage(Arc::new(
+        Storage::new(config).expect("storage"),
+    )))
 }
 
 /// The caches round the remaining time down to whole seconds, so an answer of
@@ -188,12 +200,6 @@ fn normalize_cached(steps: &mut [Value], entries: &mut [Value]) {
                 entry[key] = round_ttls(&unbase64(text)).into();
             }
         }
-        // The proxy does not give the upstream of a cached answer yet.
-        if entry["Cached"] == json!(true)
-            && let Some(entry) = entry.as_object_mut()
-        {
-            entry.remove("Upstream");
-        }
     }
 }
 
@@ -221,7 +227,7 @@ async fn run_case(case: &Value) -> (Vec<Value>, Vec<Value>, Value) {
     config.fallbacks = fallbacks.iter().map(|u| u.address().to_owned()).collect();
     let clients = extra
         .get("custom-stub")
-        .map(|u| CaseClients::new(&spec["clients"], u));
+        .map(|u| case_clients(&spec["clients"], u));
     let (ecs, ecs_override) = (config.ecs, config.ecs_override);
     let world = world_proxy(
         config,
@@ -229,7 +235,7 @@ async fn run_case(case: &Value) -> (Vec<Value>, Vec<Value>, Value) {
         filter,
         |parts| {
             parts.dhcp = Arc::new(leases(spec));
-            parts.clients = clients.map(|c| Arc::new(c) as Arc<dyn Clients>);
+            parts.clients = clients;
         },
         timeout,
         |proxy| {

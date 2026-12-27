@@ -924,6 +924,8 @@ pub fn config_from(spec: &Value) -> Config {
         bogus_nxdomain: prefixes("bogus_nxdomain"),
         ecs: flag(&spec["ecs"]),
         ecs_override: text(&spec["ecs_custom_ip"]).parse().ok(),
+        cache_enabled: flag(&spec["cache"]),
+        dnssec: flag(&spec["dnssec"]),
         ..Config::default()
     }
 }
@@ -991,12 +993,15 @@ pub fn world_proxy(
         addr_processor: None,
     };
     edit(&mut parts);
+    let refuse_any = config.refuse_any;
     let server = Arc::new(Server::new(config, parts).expect("server"));
     let upstream: Arc<dyn Upstream> = Arc::new(PlainUpstream::udp(upstream, timeout));
     let mut proxy_config = ProxyConfig {
         upstreams: vec![upstream],
         dns64,
         handler: Some(server.clone()),
+        messages: Some(server.clone()),
+        refuse_any,
         ..ProxyConfig::default()
     };
     proxy_edit(&mut proxy_config);
@@ -1016,6 +1021,7 @@ pub fn request(message: Msg, protocol: Protocol, peer: &str) -> Request {
         protocol,
         peer: peer.parse().expect("peer"),
         local: "127.0.0.1:53".parse().expect("local"),
+        connection: Default::default(),
         custom_upstream: None,
     }
 }

@@ -15,7 +15,7 @@ use agh_dnsmsg::{
     TYPE_AAAA, TYPE_ANY, TYPE_CNAME, TYPE_HTTPS, TYPE_NS, TYPE_PTR, TYPE_SVCB,
 };
 use agh_dnsproxy::{
-    Config as ProxyConfig, CustomUpstreamConfig, PlainUpstream, Protocol, Proxy, Routes, Upstream,
+    Config as ProxyConfig, ConnectionInfo, CustomUpstreamConfig, PlainUpstream, Protocol, Proxy, Routes, Upstream,
 };
 use serde_json::{Value, json};
 use support::*;
@@ -522,8 +522,11 @@ async fn anonymized_addresses_reach_log_and_stats() {
 struct OneClient(Arc<CustomUpstreamConfig>);
 
 impl Clients for OneClient {
-    fn custom_upstream(&self, _: &str, ip: IpAddr) -> Option<Arc<CustomUpstreamConfig>> {
-        (ip == IpAddr::from([127, 0, 0, 2])).then(|| self.0.clone())
+    fn custom_upstream(&self, _: &str, ip: IpAddr) -> Option<CustomUpstream> {
+        (ip == IpAddr::from([127, 0, 0, 2])).then(|| CustomUpstream {
+            config: self.0.clone(),
+            cache_enabled: false,
+        })
     }
 }
 
@@ -848,10 +851,12 @@ async fn connections_carry_the_client_id() {
     };
     let records = json!([{"host": "a.example", "a": ["192.0.2.1"]}]);
     let w = world(config, &filtering("default", &[]), records, |_| {}).await;
-    let from = |sni: Option<&str>, host: &str, path: &str| {
-        Transport::from_connection(sni.map(str::to_owned), host.into(), path)
+    let from = |sni: Option<&str>, host: &str, path: &str| ConnectionInfo {
+        tls_server_name: sni.map(str::to_owned),
+        http_host: host.into(),
+        http_path: path.into(),
     };
-    for (protocol, transport, want) in [
+    for (protocol, connection, want) in [
         (Protocol::Tls, from(Some("dns.example"), "", ""), RCODE_OK),
         (
             Protocol::Tls,
@@ -874,12 +879,9 @@ async fn connections_carry_the_client_id() {
             RCODE_OK,
         ),
     ] {
-        let req = request(query("a.example", TYPE_A), protocol, LOCAL);
-        let resp = w
-            .server
-            .handle_connection(&w.proxy, req, transport)
-            .await
-            .unwrap();
+        let mut req = request(query("a.example", TYPE_A), protocol, LOCAL);
+        req.connection = connection;
+        let resp = w.proxy.handle(req).await.unwrap();
         assert_eq!(resp.rcode, want, "{protocol:?}");
     }
 }

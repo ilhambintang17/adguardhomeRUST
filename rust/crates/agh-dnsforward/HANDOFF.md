@@ -88,3 +88,30 @@ sh $S cargo clippy --workspace --all-targets -- -D warnings
 (cd .. && go test -count=1 ./rust/oracle/dnsforward ./rust/oracle/runtime)
 AGH_FUZZ_SECS=600 sh $S cargo test -p agh-dnsforward --test oracle -- --nocapture
 ```
+
+## State at stop (2026-12-28)
+
+This section replaces the older review table and "Next commands" above.
+
+Done (wip commit, built and run once with `cargo test -p agh-dnsforward`):
+- `Handler::handle` reads the ClientID from `Request.connection`; `handle_connection` removed.
+- Statistics and cached upstream come from `Resolution.statistics`.
+- `Server` is the proxy's `MessageConstructor`; the integrator sets `messages` and `refuse_any` in the proxy config.
+- ECS and DO are mirrored into the request after `resolve`; new `Config::cache_enabled` and `Config::dnssec`. This fixes the filtered CNAME case (deterministic test passes).
+- `Clients` returns `CustomUpstream { config, cache_enabled }`; `src/adapters.rs`: `ClientStorage`, `ClientAddrProc`, `Ipset` for `IpSetManager`, `system_ipset`. The oracle test uses the real `agh_client::Storage`.
+- Go oracle reads `querylog.json`, else `querylog.json.1`.
+- At that run: 27 behavior tests and the fixed oracle cases passed.
+
+Failing: random differential, seed 2026122701, case 1087 (cache, ECS, DNSSEC, bogus NXDOMAIN): Go's OPT has DO=0, Rust DO=1.
+
+Not done, in order:
+1. In `process_upstream`, the bogus NXDOMAIN reply must take the OPT records of `resolution.message` (the proxy scrubbed it with the client's flags): `resp.extra = take(&mut resolution.message.extra)`, retain `TYPE_OPT`, `compress = true`.
+2. Same place: when no upstream answered, use `resolution.message` as is instead of rebuilding it (Go's SERVFAIL has no OPT).
+3. Remove the unused `started` variable.
+4. `tests/listeners.rs`: real DoT, DoH, DoQ on loopback with ClientID from SNI and strict SNI (dev-deps quinn, rustls, tokio-rustls added; cert in `agh-dnsproxy/tests/testdata` covers only `dns.example.com`, so use a test-only verifier).
+5. Tests for `system_ipset`, `ClientAddrProc`; `Filtering`, `Dhcp`, `QueryLog`, `Stats` stay traits with fakes.
+6. 600 s differential, fmt, clippy, aarch64 check.
+
+Request to scope 8: `IpSetManager::new` drops the errno chain, so `system_ipset` probes `list_all` first.
+
+Next, from `rust/`: `AGH_FUZZ_SECS=60 sh $S env CARGO_BUILD_JOBS=2 cargo test -p agh-dnsforward`, then fmt, clippy, `AGH_FUZZ_SECS=600 ... --test oracle`, `cargo check --target aarch64-unknown-linux-gnu -p agh-dnsforward`.

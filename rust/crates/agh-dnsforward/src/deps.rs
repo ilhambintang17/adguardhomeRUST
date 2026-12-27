@@ -154,13 +154,18 @@ pub trait Dhcp: Send + Sync {
     fn ip_by_host(&self, host: &[u8]) -> Option<IpAddr>;
 }
 
+/// The own upstreams of a client.
+#[derive(Clone)]
+pub struct CustomUpstream {
+    pub config: Arc<CustomUpstreamConfig>,
+    /// Whether `config` has a cache, which decides what the proxy adds to the
+    /// request.
+    pub cache_enabled: bool,
+}
+
 /// `dnsforward.ClientsContainer`, the per-query part.
 pub trait Clients: Send + Sync {
-    fn custom_upstream(
-        &self,
-        client_id: &str,
-        client_ip: IpAddr,
-    ) -> Option<Arc<CustomUpstreamConfig>>;
+    fn custom_upstream(&self, client_id: &str, client_ip: IpAddr) -> Option<CustomUpstream>;
 }
 
 /// `client.AddressProcessor`.
