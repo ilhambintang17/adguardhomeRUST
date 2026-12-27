@@ -67,6 +67,27 @@ Open work for this scope:
   targets in those transport packages; the required 600-second campaign is
   the Rust/Go differential oracle. The map records remaining listener, cert,
   resolver ordering, and candidate-dial gaps.
+- Go-only coverage audit was refreshed from actual Go source and Rust test
+  source at clean worktree HEAD `9c267ad6`. No oracle case was added and no Go
+  test/Cargo command was run in this static audit. The exact gaps are in
+  `GO-TEST-MAP.md`: Go's H3 proxy test uses GET/0-RTT while the Rust listener
+  test covers POST; the Rust H2/H3 race tests use separate single-protocol
+  listeners instead of Go's dual-protocol delayed-handshake winner cases; and
+  there is no direct Rust H1/H2 TLS-session `DidResume` assertion. DoQ tests
+  cover client reconnect, server restart, reuse, and accepted 0-RTT, but not
+  Go's server-side active-connection close followed by ten concurrent queries.
+- Go resolver cache/staleness/expiry and hosts-file tests have no counterpart
+  in this crate. `internal/bootstrap.TestResolveDialContext` also lacks a Rust
+  resolver-backed dial handler, preferred-family sorting, invalid-address
+  filtering, actual TCP dial fallback, and the no-address result. Do not count
+  `FallbackUpstream` as equivalent: it retries DNS exchanges after bootstrap
+  has already produced candidates.
+- Go `proxy.TestProxy_HandleDNSRequest_dnscrypt` exercises DNSCrypt UDP and
+  TCP with cache and ECS enabled. This crate has no DNSCrypt listener. The
+  `agh-dnscrypt` handler's `Result<Msg, Error>` cannot drop a valid blocked
+  request; its owner must expose `Result<Option<Msg>, Error>` or an agreed
+  adapter before proxy integration can match Go. No cross-crate source edit
+  was made.
 - DNSCrypt listener no-reply parity depends on the owning
   `agh-dnscrypt::Resolver::start` API. It currently accepts a handler returning
   `Result<Msg, Error>`; Go can drop a blocked request. The requested shape is
