@@ -17,7 +17,7 @@ Tujuan: core AdGuard Home dalam Rust dengan perilaku sama, DNS lebih cepat, RAM 
 | 6 | DHCP | `agh-dhcp` | WIP `7a64701d` di `prep-dhcp`; tambah regresi wire-option/hostname, implementasi DHCP masih parsial. Tes terbaru/fix hostname dot-hyphen, fuzz, workspace, veth/namespace dan remaining map terbuka | A2 |
 | 7 | Filtering | `agh-filtering` | WIP `2562188d` di `prep-runtime`: 16 unit + 3 integration, smoke 10s 4,762/0, fuzz 600s 260,364/0; fmt/clippy/crate test/aarch64 lulus. Hashprefix/cache, service catalog, dynamic updates, full Go map/workspace/review masih terbuka | Koordinator |
 | 8 | Klien | `agh-client` | oracle siap, port belum | A6 |
-| 9 | Log dan statistik | `agh-querylog`, `agh-stats` | Oracle/test-first aktif di `s1-json`: commits `64d0529`, `71a9c87`; Go test dilaporkan lulus, stats Rust test sengaja menunggu fixture. Cargo belum dijalankan; ada oracle querylog belum dikomit | Scope 9 |
+| 9 | Log dan statistik | `agh-querylog`, `agh-stats` | Oracle/test-first aktif di `s1-json`: commits `64d0529`, `71a9c87`, `5851001`; Go querylog tests dilaporkan lulus termasuk batas rotasi `.1`. Stats Rust test sengaja menunggu fixture; Cargo belum dijalankan | Scope 9 |
 | 10 | Pipeline DNS | `agh-dnsforward` | oracle siap, port belum | A8 |
 | 11 | Sistem | `agh-sys` | di `rust-rewrite` | - |
 | 12 | Web dan API | `agh-home` | terbuka | A9 |
