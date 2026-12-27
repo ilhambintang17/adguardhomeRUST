@@ -1,0 +1,23 @@
+[package]
+name = "agh-user"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+agh-base.workspace = true
+agh-os.workspace = true
+agh-bbolt = { path = "../agh-bbolt" }
+bcrypt.workspace = true
+# Only for the hashes that `bcrypt` cannot take apart, see `password.rs`.
+getrandom = "=0.4.4"
+parking_lot.workspace = true
+
+[dev-dependencies]
+agh-json.workspace = true
+agh-os.workspace = true

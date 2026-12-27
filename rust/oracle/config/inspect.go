@@ -12,6 +12,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/configmgr"
 	"github.com/AdguardTeam/dnsproxy/upstream"
 	yaml "go.yaml.in/yaml/v4"
+	"golang.org/x/crypto/bcrypt"
 )
 
 var discardLogger = slog.New(slog.DiscardHandler)
@@ -102,6 +103,12 @@ func inspectValue(req request) (v any, err error) {
 		return runTLSValidation(*req.TLSValidate)
 	case "home_config":
 		return runHomeConfig(req.Body)
+	case "bcrypt":
+		return bcrypt.CompareHashAndPassword(req.Body, req.DBFile) == nil, nil
+	case "bcrypt_hash":
+		hash, hErr := bcrypt.GenerateFromPassword(req.Body, bcrypt.MinCost)
+
+		return string(hash), hErr
 	case "user_db":
 		return runUserDB()
 	case "aghnet_local":
