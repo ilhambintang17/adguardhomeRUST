@@ -63,7 +63,7 @@ rows remain open.
 - Finish the complete upstream Go test map, 600-second differential fuzz,
   fmt/clippy/workspace/aarch64 checks, review, and merge.
 
-## Rust consumer for client oracle goldens (pending verification)
+## Rust consumer for client oracle goldens
 
 Added tests/oracle.rs to read the existing rust/oracle/client/cases.jsonl and
 golden.jsonl without changing either file. It replays public agh-client
@@ -74,9 +74,26 @@ crate's public PersistentClient has no settings, blocked-service, or upstream
 fields. The six apply_filtering steps are explicitly excluded because
 filtering settings are owned by another scope.
 
-The test has not run yet because another agent holds the Cargo slot. Do not
-report it as PASS until the focused Cargo test completes. If it is red, retain
-the exact result and fix it only in a separately scoped production change.
+On the original test-only commit, the focused consumer test was RED: the Go
+golden quotes duplicate IP diagnostics, while Rust's Debug output for Addr did
+not. The production follow-up now quotes IP and subnet diagnostic values like
+Go's %q; the same golden consumer covers both conflicts.
+
+Local verification after that fix:
+
+- Focused consumer:
+  RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh rust/tools/slot.sh cargo test
+  --manifest-path rust/Cargo.toml -p agh-client --test oracle
+  representable_golden_client_cases_match_public_api -- --exact — 1 passed.
+- Full agh-client package: 15 unit, 6 identity, 3 IP set, 1 oracle, and 7
+  storage tests passed; 0 doc tests.
+- cargo fmt --manifest-path rust/Cargo.toml --all -- --check — passed.
+- cargo clippy --manifest-path rust/Cargo.toml -p agh-client --all-targets
+  -- -D warnings — passed.
+- cargo check --manifest-path rust/Cargo.toml -p agh-client --target
+  aarch64-unknown-linux-gnu — passed.
+
+These are local results awaiting coordinator rerun. No golden rows changed.
 
 The crate remains incomplete. Do not mark Scope 8 complete from this
 checkpoint.

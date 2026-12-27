@@ -355,7 +355,8 @@ impl Storage {
             if let Some(ip) = candidate.ips.iter().find(|ip| stored.ips.contains(ip)) {
                 return Err(Error::msg(format!(
                     "another client {:?} uses the same IP {:?}",
-                    stored.name, ip
+                    stored.name,
+                    ip.to_string()
                 )));
             }
         }
@@ -371,7 +372,8 @@ impl Storage {
             {
                 return Err(Error::msg(format!(
                     "another client {:?} uses the same subnet {:?}",
-                    stored.name, subnet
+                    stored.name,
+                    subnet.to_string()
                 )));
             }
         }
