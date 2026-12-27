@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"testing/fstest"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/aghnet"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
@@ -89,6 +90,14 @@ func inspectValue(req request) (v any, err error) {
 		return addrs, nil
 	case "sessions":
 		return runSessions(req)
+	case "hosts_file":
+		return hostsContainerResult(
+			fstest.MapFS{"hosts": &fstest.MapFile{Data: req.Body}},
+			newLocalHostsWatcher(nil),
+			"hosts",
+		)
+	case "tls_corpus":
+		return runTLSCorpus()
 	case "tls_reload":
 		if req.TLSReload == nil {
 			return nil, fmt.Errorf("missing tls_reload payload")

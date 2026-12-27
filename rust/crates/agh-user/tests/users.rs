@@ -395,6 +395,14 @@ fn bcrypt_go() {
                 hash[at] = b"./AZaz09$=! "[rng.below(12) as usize];
             }
         }
+        // A damaged cost can ask for hours of work.
+        let cost = hash
+            .split(|&b| b == b'$')
+            .nth(2)
+            .and_then(|c| std::str::from_utf8(c).ok()?.parse::<u32>().ok());
+        if cost.is_some_and(|c| (11..=31).contains(&c)) {
+            continue;
+        }
         let want = go
             .call(&format!(
                 r#"{{"op":"bcrypt","body":{},"db_file":{}}}"#,
