@@ -1,19 +1,23 @@
 # Scope 9 Go test map: query log
 
-Fixed inputs are in `cases.jsonl`. `cases_test.go` checks pagination, client-name search/enrichment, ignored hosts/client IDs, disabled logging, reason search, backward decode, and file-disabled memory behavior, and compares all output with `golden.jsonl`. `file_scan_test.go` generates 50,101 ordered local file entries and verifies the default 50,000-entry scan limit through the registered HTTP route.
+`diff/` answers the calls of `rust/crates/agh-querylog/tests/oracle.rs`, which compares status and body of the routes and the written `querylog.json` lines byte for byte (current times are masked). Core = `rust/crates/agh-querylog/tests/core.rs`; unit = tests in `src/file.rs`.
 
-| Go test | Oracle case or status | What the evidence covers / remains open |
-|---|---|---|
-| `internal/querylog/qlog_internal_test.go::TestQueryLog` | PARTIAL | Add/search/shutdown and fixed answer/result serialization are exercised; full ring-buffer and filtering-result matrix is open. |
-| `::TestQueryLogOffsetLimit`; `internal/querylog/http_internal_test.go::TestQuerylog_ParseSearchParams_pagination` | `file_pagination_client_search` (partial) | Valid `limit`/`offset` page is asserted. Negative, overflow, and malformed parameter fallbacks remain open. |
-| `::TestQueryLogMaxFileScanEntries` | `TestQueryLogDefaultFileScanLimit` | The default search stops before the oldest matching row after 50,100 newer rows. Controls: a recent row is found, and `limit` lifts the cap and finds the oldest. |
-| `::TestQueryLogFileDisabled` | `memory_only_file_disabled` | File output disabled while the two newest in-memory entries remain searchable. |
-| `::TestQueryLogShouldLog` | `should_log_ignore_rules` | Exact host, domain, wildcard, root, and client-ignore cases. |
-| `::TestQueryLog_Shutdown_emptyBuffer` | `disabled_querylog` (partial) | Shutdown after a no-entry search is exercised; close error and buffer race cases are not. |
-| `internal/querylog/http_internal_test.go::TestQuerylog_HandleQueryLog_reasonSearchCriterion` | `reason_search` (partial) | One valid block-list reason filter is fixed; all reasons, multiple reasons, and invalid status are open. |
-| `internal/querylog/search_internal_test.go::TestQueryLog_Search_findClient` | `file_pagination_client_search` | Search by client ID returns the matching rows and the resolved client display name. Callback caching/count semantics are not asserted. |
-| `internal/querylog/decode_internal_test.go::TestQueryLog_DecodeLogEntry_success`; `::TestQueryLog_DecodeLogEntry` | `legacy_result_decode` (partial) | Old result shape and one historical reason decode. Invalid and complete field matrices remain open. |
-| `::TestDecodeLogEntry_backwardCompatability` | `legacy_result_decode` | Legacy `Result.IPList`/`Reason` record is returned as `RewriteEtcHosts`. |
-| `internal/querylog/qlogfile_internal_test.go::TestQLogFile_ReadNext`; `::TestQLogFile_SeekTS_good`; `::TestQLogFile_SeekTS_bad`; `::TestQLogFile`; `::TestQLog_Seek` | PARTIAL | File-backed search and scan direction are exercised through HTTP; private reader seek boundaries, malformed timestamps, and direct cursor semantics are not observable from the current JSONL operation. |
-| `internal/querylog/qlogreader_internal_test.go::TestQLogReader`; `::TestQLogReader_Seek`; `::TestQLogReader_ReadNext` | NOT_REPRESENTABLE | Internal reader cursor API is unexported; source: `internal/querylog/qlogreader.go`. The public file-search path has separate evidence above. |
-All listed tests ran in the Go package command recorded in [`../runtime/HANDOFF.md`](../runtime/HANDOFF.md). The direct reader/invalid-parameter rows marked PARTIAL or NOT_REPRESENTABLE remain open for Rust parity.
+| Go test (`internal/querylog`) | Rust evidence |
+|---|---|
+| `TestQueryLog_DecodeLogEntry_success`, `TestQueryLog_DecodeLogEntry`, `TestDecodeLogEntry_backwardCompatability` | oracle: every line of these tests is a fixed `search` case. Only the shown response is compared; members the response does not show (DNSRewriteResult, IPList built from old lines) are not kept by Rust. Go's log messages are not ported. |
+| `TestQuerylog_HandleQueryLog_reasonSearchCriterion` | oracle: fixed and random `reason=` queries, with the error texts |
+| `TestQuerylog_ParseSearchParams_pagination` | core `bad_parameters_and_pagination`; oracle random `limit`/`offset` |
+| `TestQLogFile_ReadNext`, `TestQLogFile` | unit `reads_every_line_of_every_file` |
+| `TestQLogFile_SeekTS_good` | unit `seeks_to_a_line_by_its_time` |
+| `TestQLogFile_SeekTS_bad`, `TestQLog_Seek`, `TestQLogReader_Seek` | unit `reports_where_a_missing_time_is`; oracle `older_than` on and between every row, one file and two. The search depth is not observed. |
+| `TestQLogReader`, `TestQLogReader_ReadNext` | unit `reads_every_line_of_every_file` |
+| `TestQueryLog` | oracle `add` and `search`; core `memory_keeps_the_newest_entries` |
+| `TestQueryLogOffsetLimit` | core `bad_parameters_and_pagination`; oracle |
+| `TestQueryLogMaxFileScanEntries` | core `scans_at_most_50000_records_without_pagination`; `file_scan_test.go` |
+| `TestQueryLogFileDisabled` | core `memory_keeps_the_newest_entries` |
+| `TestQueryLogShouldLog` | oracle `should_log`; core `ignored_hosts_and_clients_are_not_logged` |
+| `TestQueryLog_Shutdown_emptyBuffer` | oracle `add` with a rejected question (shutdown with an empty buffer) |
+| `TestQueryLog_Search_findClient` | oracle searches with clients; core `statuses_and_client_names_apply_to_the_files`. The number of client lookups is not asserted. |
+| `BenchmarkAnonymizeIP` (benchmark) | core `anonymizes_addresses`; no benchmark |
+
+`cases.jsonl`, `golden.jsonl`, `cases_test.go` and `file_scan_test.go` are Go-only checks of the original; Rust does not replay `golden.jsonl`.

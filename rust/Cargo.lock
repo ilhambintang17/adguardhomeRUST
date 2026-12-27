@@ -149,6 +149,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "agh-querylog"
+version = "0.108.0"
+dependencies = [
+ "agh-base",
+ "agh-dnsmsg",
+ "agh-json",
+ "agh-net",
+ "agh-urlfilter",
+ "parking_lot",
+]
+
+[[package]]
 name = "agh-slice"
 version = "0.108.0"
 dependencies = [
@@ -166,6 +178,17 @@ dependencies = [
  "saphyr",
  "tokio",
  "tokio-rustls",
+]
+
+[[package]]
+name = "agh-stats"
+version = "0.108.0"
+dependencies = [
+ "agh-base",
+ "agh-bbolt",
+ "agh-json",
+ "agh-net",
+ "parking_lot",
 ]
 
 [[package]]
