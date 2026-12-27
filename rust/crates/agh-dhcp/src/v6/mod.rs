@@ -455,7 +455,7 @@ fn wire_seconds(d: i64) -> [u8; 4] {
         if r + r < SECOND {
             d + r
         } else {
-            (d - SECOND).checked_add(r).unwrap_or(i64::MIN)
+            d.checked_sub(SECOND - r).unwrap_or(i64::MIN)
         }
     } else if r + r < SECOND {
         d - r
@@ -468,6 +468,16 @@ fn wire_seconds(d: i64) -> [u8; 4] {
 
 #[cfg(test)]
 mod tests {
+    /// `time.Until` of the zero expiry of a static lease saturates, and the
+    /// rounding must not overflow on it.
+    #[test]
+    fn rounds_the_shortest_duration_like_go() {
+        assert_eq!(
+            super::wire_seconds(i64::MIN),
+            ((i64::MIN / super::SECOND) as u32).to_be_bytes()
+        );
+    }
+
     use super::*;
 
     fn renew(mac: [u8; 6], server_id: &[u8], ip: Ipv6Addr) -> Vec<u8> {
