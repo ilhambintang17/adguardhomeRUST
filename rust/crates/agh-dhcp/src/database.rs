@@ -19,7 +19,19 @@ impl LeaseDb {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(err) => return Err(err.into()),
         };
-        let root: Value = serde_json::from_slice(&data)?;
+        let parsed_root: Value = serde_json::from_slice(&data)?;
+        if parsed_root.is_null() {
+            return Ok(Vec::new());
+        }
+        let Some(root) = parsed_root.as_object() else {
+            return Err(Error::InvalidDatabase("root must be an object"));
+        };
+        if let Some(version) = root.get("version")
+            && !version.is_null()
+            && version.as_i64().is_none()
+        {
+            return Err(Error::InvalidDatabase("version must be an integer"));
+        }
         let Some(leases) = root.get("leases") else {
             return Ok(Vec::new());
         };

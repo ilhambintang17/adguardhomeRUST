@@ -17,7 +17,7 @@ Case names refer to `legacy_test.go`; their full output is in
 | Go test | Oracle evidence or exception |
 |---|---|
 | `TestMain` | Go test harness initialization only; no behavior to port. |
-| `TestDB` | Partial: `v4_db_invalid_rows` and the `restart` steps capture `leases.json` as written by `writeDB` and reload it; the Go fixture itself is not replayed. |
+| `TestDB` | Partial: `v4_db_invalid_rows` and `restart` cover round-trip behavior; `legacy_database_envelope_edges_match_go` compares missing, empty, null, unknown-version, invalid-row, array-root, and malformed-version cases against the live legacy loader. Permission/I/O failures remain open. |
 | `TestV4Server_badRange` | Covered: `TestLegacyDHCPv4ConfigValidationOracle` checks gateway-in-range and both subnet boundary errors exactly. |
 | `TestParseOpt` | Partial: Go-only `v4_explicit_options` covers hex, ips, ip, text, u8, u16, bool, dur, del and a rejected string; Rust wire parity covers hex, ip, text, deletion, and composite `2h5s` duration in `legacy_v4_explicit_options_match_go_wire` and `legacy_v4_composite_duration_option_matches_go_wire`. Other duration forms, parser error logs, and bool/ips/u8/u16 Rust wire parity remain open. |
 | `TestPrepareOptions` | Partial: Rust wire parity is covered by `legacy_v4_parameter_request_list_matches_go_wire` (including DNS option 6) and `legacy_v4_explicit_options_match_go_wire`; the Go-only frame cases also cover overrides/deletion. Multiple interface DNS addresses and the full implicit table remain open. |
@@ -33,8 +33,8 @@ Case names refer to `legacy_test.go`; their full output is in
 | `TestIPRange_Offset` | Exception: internal offsets. Note the observable quirk: a static lease outside the range marks offset 0, so `RangeStart` is never offered (`v4_decline`, `v4_hostname_conflict`). |
 | `TestV6_AddRemove_static` | Partial: `v6_http_static_lifecycle` (add, update, remove, file contents). |
 | `TestV6_AddReplace` | Partial: HTTP replace path only. |
-| `TestV6GetLease` | Partial: Go-only `v6_solicit_request`, `v6_bound_transitions`; Rust wire parity for initial SOLICIT and matching REQUEST is covered by `legacy_v6_solicit_reply_matches_go_wire` and `legacy_v6_request_with_dns_matches_go_wire`; valid DUID-LLT extraction, the no-IA_NA `ADGH` fallback, Rapid Commit echo, unsupported-DUID outer replies, and malformed IA/ORO/DUID/option parse errors have regressions pending execution. Lease list/file assertions remain Go-only. |
-| `TestV6GetDynamicLease` | Partial: `v6_exhaustion_and_reclaim`; not the Go fixture. |
+| `TestV6GetLease` | Partial: Go-only `v6_solicit_request`, `v6_bound_transitions`; Rust wire parity covers initial SOLICIT, matching REQUEST, static/dynamic RENEW, and wrong-Server-ID silence in the corresponding `legacy_v6_*` tests (new renewal/SID cases pending execution); valid DUID-LLT extraction, no-IA_NA `ADGH` fallback, Rapid Commit echo, unsupported-DUID outer replies, and malformed option parse errors still need completed validation. Lease list/file assertions remain Go-only. |
+| `TestV6GetDynamicLease` | Partial: `v6_exhaustion_and_reclaim`; `legacy_v6_renewal_and_server_id_policy_match_go` and the `legacy_v6` unit test add dynamic renewal wire/expiry checks, pending execution. |
 | `TestIP6InRange` | Exception: private helper; no direct case. |
 | `TestV6_FindMACbyIP` | Partial: `lookup` step on one active v6 lease. |
 | `TestV6Server_HostByIP` | Partial: the application-level `HostByIP` returns "" for IPv6; the `v6Server` method is not reachable through it. |
@@ -64,8 +64,11 @@ Case names refer to `legacy_test.go`; their full output is in
 
 ## `internal/dhcpsvc`
 
-The application does not run this package yet: `dhcpsvc.New` has no non-test
-caller. These rows cover the future service, not current behavior.
+**NOT_APPLICABLE to the shipped application path:** `internal/home/home.go`
+calls `internal/dhcpd.Create`; `dhcpsvc.New` has no non-test caller. The rows
+below describe future-service behavior only. Scope 6 parity is measured against
+`internal/dhcpd` and the `legacy` oracle operation, so do not port
+`dhcpsvc`-specific behavior into the legacy server.
 
 | Go test | Oracle evidence or exception |
 |---|---|
@@ -79,10 +82,10 @@ caller. These rows cover the future service, not current behavior.
 | `TestDHCPServer_AddLease` | Partial: script oracle tests successful add and duplicate add; full per-family/range/expiry cases are not. |
 | `TestDHCPServer_index` | Partial: script oracle tests add/update/remove, host/IP/MAC lookup, and persistence; all index collision/error branches are not. |
 | `TestDHCPServer_indexBlocked` | Partial: v4/v6 decline tests persist blocked leases; restart/index reconstruction and allocation avoidance cases are not. |
-| `TestDHCPServer_UpdateStaticLease` | Partial: `TestStaticLeaseMutationOracle` now asserts unknown-MAC, duplicate-IP, and duplicate-hostname rejection through the direct service script; interface/gateway/network/broadcast errors and successful out-of-pool updates remain open. |
-| `TestDHCPServer_UpdateStaticLease_rename` | Partial: `TestStaticLeaseMutationOracle` pins case-folded hostname collision; non-conflicting case-folded rename cases remain open. |
+| `TestDHCPServer_UpdateStaticLease` | NOT_APPLICABLE to current app path: direct service-script coverage is future `dhcpsvc` behavior; legacy HTTP mutation is tracked by `TestServer_HandleUpdateStaticLease`. |
+| `TestDHCPServer_UpdateStaticLease_rename` | NOT_APPLICABLE to current app path: no non-test `dhcpsvc.New` caller; legacy HTTP mutation is tracked by `TestServer_HandleUpdateStaticLease`. |
 | `TestDHCPServer_RemoveLease` | Partial: script and DHCPv4/v6 release exercise removal; all blocked/static edge cases are not. |
-| `TestDHCPServer_RemoveLease_blocked` | Partial: `TestBlockedLeaseRemovalOracle` seeds the persisted zero-MAC, empty-hostname blocked lease and asserts direct removal succeeds and clears the file; matching Rust direct-service parity remains open. |
+| `TestDHCPServer_RemoveLease_blocked` | NOT_APPLICABLE to current app path: the direct service API is not wired; legacy DB and packet behavior remain in `internal/dhcpd` rows. |
 | `TestDHCPServer_emptyHostname` | Partial: static empty hostname is exercised by `TestHTTPStaticLeaseRoutes`; dynamic empty hostname cases are not. |
 | `TestDHCPServer_Reset` | Partial: HTTP `reset` and `reset_leases` are exercised; concurrent reset and every persisted state case are not. |
 | `TestServer_Leases` | Partial: frame output returns sorted active leases for v4 and v6. |
@@ -93,13 +96,13 @@ caller. These rows cover the future service, not current behavior.
 | `TestDHCPServer_ServeEther6_request` | Partial: full replies, leases and file are pinned by `v6_request_with_lease` and `v6_request_without_leases` (`testdata/service.golden.json`); static, expired, multi-address and identifier-mismatch rows are not. |
 | `TestDHCPServer_ServeEther6_requestWithSolicit` | Covered: `TestDHCPv6FrameOracleRequestWithSolicit` and `v6_rapid_commit_then_request`. |
 | `TestDHCPServer_ServeEther6_confirm` | Partial: full replies, leases and file are pinned by `v6_confirm_with_lease` and `v6_confirm_without_leases` (`testdata/service.golden.json`); static, expired, multi-address and identifier-mismatch rows are not. |
-| `TestDHCPServer_ServeEther6_renew` | Partial: base replies and file are pinned by the service golden; `TestDHCPv6ServiceEdgeOracle` now pins static renewal, expired dynamic renewal, first-IA_NA handling, and mismatched Server ID silence. Rust wire/state parity and other IA combinations remain open. |
-| `TestDHCPServer_ServeEther6_rebind` | Partial: base replies and file are pinned by the service golden; `TestDHCPv6ServiceEdgeOracle` pins rejection of an unexpected Server ID. Static/expired lease transitions, first-IA_NA cases, and Rust wire/state parity remain open. |
-| `TestDHCPServer_ServeEther6_info` | Partial: base replies and file are pinned by the service golden; `TestDHCPv6ServiceEdgeOracle` pins mismatched optional Server ID silence. Other option/lease variants and Rust wire parity remain open. |
-| `TestDHCPServer_ServeEther6_release` | Partial: base replies and file are pinned by the service golden; `TestDHCPv6ServiceEdgeOracle` pins mismatched Server ID silence. Static/expired/multi-IA transitions and Rust wire/state parity remain open. |
-| `TestDHCPServer_ServeEther6_decline` | Partial: base replies and file are pinned by the service golden; `TestDHCPv6ServiceEdgeOracle` pins mismatched Server ID silence. Static/expired/multi-IA transitions and Rust wire/state parity remain open. |
-| `TestJSONDatabase_Load` | Partial: `TestJSONDatabaseLoadEdgeOracle` now asserts missing file, `{}` envelope, ignored version, and skipping invalid MAC/expiry rows; matching Rust cases and file I/O failure injection remain open. |
-| `TestJSONDatabase_Store` | Partial: frame and script cases verify persisted bytes and reopen; exact full Go fixture formatting/order table is not. |
+| `TestDHCPServer_ServeEther6_renew` | NOT_APPLICABLE to current app path: this is the future `dhcpsvc` handler; legacy renewal is covered separately by `legacy_v6_renewal_and_server_id_policy_match_go`. |
+| `TestDHCPServer_ServeEther6_rebind` | NOT_APPLICABLE to current app path: this is the future `dhcpsvc` handler; legacy Server ID policy is covered separately by `legacy_v6_renewal_and_server_id_policy_match_go`. |
+| `TestDHCPServer_ServeEther6_info` | NOT_APPLICABLE to current app path: this is the future `dhcpsvc` handler and has different optional-Server-ID rules from legacy `internal/dhcpd`. |
+| `TestDHCPServer_ServeEther6_release` | NOT_APPLICABLE to current app path: this is the future `dhcpsvc` handler; legacy release is covered by `legacy_v6_release_reply_matches_go_wire`. |
+| `TestDHCPServer_ServeEther6_decline` | NOT_APPLICABLE to current app path: this is the future `dhcpsvc` handler; legacy decline is covered by legacy DHCPv6 tests. |
+| `TestJSONDatabase_Load` | NOT_APPLICABLE to current app path: `dhcpd.dbLoad` reads the same on-disk format with its own loader; legacy parity is covered by `legacy_database_envelope_edges_match_go`. |
+| `TestJSONDatabase_Store` | NOT_APPLICABLE to current app path: production uses `internal/dhcpd.writeDB`; its Rust cross-read/reopen parity is tracked under `TestDB`. |
 | `TestIPv4Config_Options` | Partial: custom v4 domain-name option is emitted exactly; all option priority/deletion/built-in cases are not. |
 | `TestBitSet` | Partial: allocation and block behavior exercise the bitset indirectly; every bit boundary case is not. |
 | `TestICMPAddressChecker_IsAvailable` | Covered: `TestICMPCheckerOracle` (`icmp_check`) over a scripted connection; IPv4 peers only, no IPv6 or zone rows. |

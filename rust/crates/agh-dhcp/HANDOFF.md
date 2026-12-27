@@ -48,6 +48,22 @@ project completion criteria.
 
 ## Verification
 
+- Test-first commit `a562319` adds `legacy_database_envelope_edges_match_go`
+  for legacy DB comparisons covering a
+  missing file, `{}`, JSON `null`, unknown integer version, invalid rows, array
+  root, and string `version`; the loader now rejects the last two shapes like
+  `internal/dhcpd.dbLoad`. `legacy_v6_renewal_and_server_id_policy_match_go`
+  compares legacy renew replies and wrong Server ID silence, and a private
+  unit test asserts dynamic expiry extension while static expiry stays zero.
+  The Go oracle also has `TestLegacyDatabaseEnvelopeTypeOracle`. These tests
+  are committed without execution because Cargo is held; no red-before-fix or
+  post-fix Rust result is claimed yet. The `database.rs` parser fix and map /
+  handoff updates are still uncommitted.
+- `GO-TEST-MAP.md` marks future-service-only `dhcpsvc` handler/database rows
+  `NOT_APPLICABLE` to the shipped app path: `internal/home/home.go` calls
+  `internal/dhcpd.Create`, and no non-test caller uses `dhcpsvc.New`. The new
+  service v6 cases have different Server ID semantics and are not ported into
+  the legacy server.
 - Latest oracle-only continuation: `GOCACHE=/tmp/agh-dhcp-oracle-gocache-prep-dhcp
   rtk go test ./rust/oracle/dhcp` — PASS, 153 tests. Added Go cases for static
   update collisions (including case-folded hostname), direct blocked-lease
@@ -153,7 +169,7 @@ project completion criteria.
 - Finish the DHCPv4 option parser and implicit option table, destination
   selection, raw Ethernet responses, static lease HTTP routes, DHCPv6 protocol
   coverage/config, and lookup/update notifications.
-- Port the Go test inventory and close every `Partial` entry in
+- Port the applicable legacy Go test inventory and close every `Partial` entry in
   `rust/oracle/dhcp/GO-TEST-MAP.md` or record an evidence-backed exception.
 - Add the Rust side of frame and HTTP oracle comparisons; run differential
   fuzzing for 600 seconds after handler changes. The current Rust packet fuzz
@@ -175,6 +191,15 @@ project completion criteria.
   slot; rerun all new and previously pending tests after the slot is released.
 - Run fmt, clippy, crate and workspace tests, AArch64 check, and the remaining
   scope 6 integration gates before marking the crate complete.
+
+## Current slot state
+
+- The coordinator/A1 owns Cargo. Do not run `cargo` until a slot is explicitly
+  released. The new database and DHCPv6 regressions, `cargo fmt`, crate tests,
+  clippy, workspace tests, and AArch64 validation are all pending. Static source
+  review is not a substitute for those results.
+- Namespace/veth remains blocked by the recorded `unshare -Urnm true` failure
+  (`Operation not permitted`); no DHCPv4/v6 namespace proof is available.
 
 ## Notes
 
