@@ -1,4 +1,4 @@
-use agh_stats::{ResultCode, Stats, StatsConfig, StatsEntry};
+use agh_stats::{ResultCode, Stats, StatsConfig, StatsEntry, StatsResponse};
 
 #[test]
 fn counts_queries_by_result_domain_client_and_upstream() {
@@ -248,6 +248,54 @@ fn monthly_oracle_case_matches_go_aggregate_and_recent_window() {
     assert_eq!(recent.dns_queries.len(), 24);
     assert_eq!(recent.dns_queries[23], 1);
     assert!(recent.top_upstreams_responses.is_empty());
+}
+
+#[test]
+fn reset_matches_checked_in_go_golden_response() {
+    let mut stats = Stats::new(
+        StatsConfig {
+            enabled: true,
+            limit_hours: 24,
+            ignored_domains: Vec::new(),
+            ignored_client_ids: Vec::new(),
+        },
+        500_000,
+    );
+    stats.update(StatsEntry {
+        unit_id: 500_000,
+        domain: "reset.example".to_owned(),
+        client: "192.0.2.12".to_owned(),
+        result: ResultCode::Filtered,
+        processing_time_micros: 1_000,
+        upstreams: Vec::new(),
+    });
+    let before_reset = stats.snapshot(None);
+    assert_eq!(before_reset.num_dns_queries, 1);
+    assert_eq!(before_reset.num_blocked_filtering, 1);
+
+    stats.reset().unwrap_or_else(|error| panic!("{error}"));
+
+    // This complete expected response is the `stats_reset` golden.jsonl row 2,
+    // steps[3].ok response, after its update/reset sequence.
+    let expected = StatsResponse {
+        time_units: "hours".to_owned(),
+        num_dns_queries: 0,
+        num_blocked_filtering: 0,
+        num_replaced_safebrowsing: 0,
+        num_replaced_safesearch: 0,
+        num_replaced_parental: 0,
+        avg_processing_time: 0.0,
+        top_queried_domains: Vec::new(),
+        top_clients: Vec::new(),
+        top_blocked_domains: Vec::new(),
+        top_upstreams_responses: Vec::new(),
+        top_upstreams_avg_time: Vec::new(),
+        dns_queries: vec![0; 24],
+        blocked_filtering: vec![0; 24],
+        replaced_safebrowsing: vec![0; 24],
+        replaced_parental: vec![0; 24],
+    };
+    assert_eq!(stats.snapshot(Some(24)), expected);
 }
 
 #[test]
