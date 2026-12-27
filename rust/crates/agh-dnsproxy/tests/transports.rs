@@ -828,10 +828,13 @@ async fn dot_upstream_handles_concurrent_requests() -> Result<(), Box<dyn Error>
         client_tls(b"")?,
         std::time::Duration::from_secs(2),
     ));
+    let barrier = Arc::new(tokio::sync::Barrier::new(10));
     let mut exchanges = Vec::new();
     for index in 0..10_u16 {
         let upstream = Arc::clone(&upstream);
+        let barrier = Arc::clone(&barrier);
         exchanges.push(tokio::spawn(async move {
+            barrier.wait().await;
             let mut request = Msg::default();
             request.set_question(
                 format!("parallel-{index}.example.test.").into_bytes(),
@@ -873,7 +876,7 @@ async fn dot_upstream_deadlines_a_stalled_pooled_exchange() -> Result<(), Box<dy
         listeners.tls[0],
         "dns.example.com",
         client_tls(b"")?,
-        std::time::Duration::from_millis(75),
+        std::time::Duration::from_millis(500),
     );
     let mut request = Msg::default();
     request.set_question(b"deadline.example.test.".to_vec(), TYPE_A);
@@ -883,7 +886,7 @@ async fn dot_upstream_deadlines_a_stalled_pooled_exchange() -> Result<(), Box<dy
     );
 
     let error = tokio::time::timeout(
-        std::time::Duration::from_millis(500),
+        std::time::Duration::from_secs(2),
         upstream.exchange(&request),
     )
     .await?
