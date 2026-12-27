@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
@@ -453,20 +453,25 @@ impl FileQueryLog {
     /// Rotates the active file when its oldest record is at least the
     /// requested interval old.  Times and intervals use Unix nanoseconds.
     pub fn rotate_if_due(&self, now: i64, interval: i64) -> Result<bool, QueryLogError> {
-        if interval <= 0 {
-            return Err(QueryLogError::Invalid(
-                "rotation interval must be positive".to_owned(),
-            ));
+        const HOUR_NANOS: i64 = 60 * 60 * 1_000_000_000;
+        const YEAR_NANOS: i64 = 365 * 24 * HOUR_NANOS;
+        if interval < HOUR_NANOS {
+            return Err(QueryLogError::Invalid("less than an hour".to_owned()));
         }
-        let content = match fs::read_to_string(&self.path) {
-            Ok(content) => content,
+        if interval > YEAR_NANOS {
+            return Err(QueryLogError::Invalid("more than a year".to_owned()));
+        }
+        let file = match File::open(&self.path) {
+            Ok(file) => file,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(err) => return Err(QueryLogError::Io(err)),
         };
-        let Some(line) = content.lines().next() else {
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
             return Ok(false);
-        };
-        let first = LogEntry::from_go_json(line)?;
+        }
+        let first = LogEntry::from_go_json(line.trim_end_matches(['\r', '\n']))?;
         if first.time.saturating_add(interval) > now {
             return Ok(false);
         }
@@ -497,16 +502,19 @@ impl FileQueryLog {
         let mut oldest_scanned = None;
         let rotated = self.rotated_path();
         'files: for path in [&self.path, &rotated] {
-            let content = match fs::read_to_string(path) {
-                Ok(content) => content,
+            let mut reader = match ReverseLineReader::open(path) {
+                Ok(reader) => reader,
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(err) => return Err(QueryLogError::Io(err)),
             };
-            for line in content.lines().rev() {
+            loop {
                 if params.max_file_scan_entries > 0 && scanned >= params.max_file_scan_entries {
                     break 'files;
                 }
-                let entry = match LogEntry::from_go_json(line) {
+                let Some(line) = reader.next_line()? else {
+                    break;
+                };
+                let entry = match LogEntry::from_go_json(&line) {
                     Ok(entry) => entry,
                     Err(_) => {
                         scanned = scanned.saturating_add(1);
@@ -557,6 +565,80 @@ impl FileQueryLog {
         let mut path = self.path.as_os_str().to_owned();
         path.push(".1");
         PathBuf::from(path)
+    }
+}
+
+/// Reads line-oriented log files from their end while keeping only a small
+/// chunk and the current record in memory.
+struct ReverseLineReader {
+    file: File,
+    position: u64,
+    buffer: Vec<u8>,
+    skip_trailing_empty: bool,
+}
+
+impl ReverseLineReader {
+    fn open(path: &Path) -> Result<Self, std::io::Error> {
+        let file = File::open(path)?;
+        let position = file.metadata()?.len();
+        Ok(Self {
+            file,
+            position,
+            buffer: Vec::new(),
+            skip_trailing_empty: true,
+        })
+    }
+
+    fn next_line(&mut self) -> Result<Option<String>, QueryLogError> {
+        const CHUNK_SIZE: u64 = 64 * 1024;
+        const MAX_LINE_SIZE: usize = 16 * 1024;
+
+        loop {
+            if let Some(newline) = self.buffer.iter().rposition(|byte| *byte == b'\n') {
+                let line = self.buffer.split_off(newline + 1);
+                self.buffer.truncate(newline);
+                if line.is_empty() && self.skip_trailing_empty {
+                    self.skip_trailing_empty = false;
+                    continue;
+                }
+                self.skip_trailing_empty = false;
+                if line.len() > MAX_LINE_SIZE {
+                    return Err(QueryLogError::Invalid(
+                        "query log entry is too large".to_owned(),
+                    ));
+                }
+                return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
+            }
+
+            if self.position == 0 {
+                if self.buffer.is_empty() {
+                    return Ok(None);
+                }
+                if self.buffer.len() > MAX_LINE_SIZE {
+                    return Err(QueryLogError::Invalid(
+                        "query log entry is too large".to_owned(),
+                    ));
+                }
+                self.skip_trailing_empty = false;
+                return Ok(Some(
+                    String::from_utf8_lossy(std::mem::take(&mut self.buffer)).into_owned(),
+                ));
+            }
+
+            if self.buffer.len() > MAX_LINE_SIZE {
+                return Err(QueryLogError::Invalid(
+                    "query log entry is too large".to_owned(),
+                ));
+            }
+
+            let length = self.position.min(CHUNK_SIZE);
+            self.position -= length;
+            self.file.seek(SeekFrom::Start(self.position))?;
+            let mut chunk = vec![0; length as usize];
+            self.file.read_exact(&mut chunk)?;
+            chunk.extend_from_slice(&self.buffer);
+            self.buffer = chunk;
+        }
     }
 }
 

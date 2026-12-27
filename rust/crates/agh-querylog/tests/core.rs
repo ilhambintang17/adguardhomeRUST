@@ -203,9 +203,11 @@ fn file_query_log_rotates_and_searches_active_before_previous_file() {
             reason: "NotFilteredNotFound".to_owned(),
         },
     ]));
-    assert!(test_ok(files.rotate_if_due(30_000_000_000, 10_000_000_000)));
+    assert!(test_ok(
+        files.rotate_if_due(10_800_000_000_000, 3_600_000_000_000)
+    ));
     test_ok(files.append_all(&[LogEntry {
-        time: 31_000_000_000,
+        time: 10_801_000_000_000,
         host: "new.example".to_owned(),
         client_ip: "192.0.2.3".to_owned(),
         client_id: String::new(),
