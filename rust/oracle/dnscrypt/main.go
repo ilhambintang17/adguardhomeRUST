@@ -40,6 +40,7 @@ type request struct {
 	DNS          string   `json:"dns"`
 	Certificate  string   `json:"certificate"`
 	UDPSize      int      `json:"udp_size"`
+	Secret       string   `json:"secret"`
 }
 
 type response struct {
@@ -139,14 +140,14 @@ func makeFixture(construction uint16) (rc dnscrypt.ResolverConfig, cert *dnscryp
 	return rc, cert, err
 }
 
-func startFixture(ctx context.Context, req request) (f fixture, srv *dnscrypt.Server, err error) {
-	proto, err := dnscrypt.ProtoFromString(req.Transport)
+func startServer(
+	ctx context.Context,
+	transport string,
+	cert *dnscrypt.Certificate,
+) (srv *dnscrypt.Server, err error) {
+	proto, err := dnscrypt.ProtoFromString(transport)
 	if err != nil {
-		return f, nil, err
-	}
-	rc, cert, err := makeFixture(req.Construction)
-	if err != nil {
-		return f, nil, err
+		return nil, err
 	}
 	srv, err = dnscrypt.NewServer(&dnscrypt.ServerConfig{
 		Logger:       logger,
@@ -157,9 +158,43 @@ func startFixture(ctx context.Context, req request) (f fixture, srv *dnscrypt.Se
 		Handler:      dnscrypt.HandlerFunc(serveDNS),
 	})
 	if err != nil {
+		return nil, err
+	}
+
+	return srv, srv.Start(ctx)
+}
+
+// startShared serves with the certificate and resolver key of the caller, so
+// that one hostile packet can be sent to both implementations.
+func startShared(ctx context.Context, req request) (addr string, srv *dnscrypt.Server, err error) {
+	raw, err := hex.DecodeString(req.Certificate)
+	if err != nil {
+		return "", nil, err
+	}
+	cert := &dnscrypt.Certificate{}
+	if err = cert.UnmarshalBinary(raw); err != nil {
+		return "", nil, err
+	}
+	secret, err := hex.DecodeString(req.Secret)
+	if err != nil {
+		return "", nil, err
+	}
+	copy(cert.ResolverSk[:], secret)
+	srv, err = startServer(ctx, req.Transport, cert)
+	if err != nil {
+		return "", nil, err
+	}
+
+	return srv.LocalAddr().String(), srv, nil
+}
+
+func startFixture(ctx context.Context, req request) (f fixture, srv *dnscrypt.Server, err error) {
+	rc, cert, err := makeFixture(req.Construction)
+	if err != nil {
 		return f, nil, err
 	}
-	if err = srv.Start(ctx); err != nil {
+	srv, err = startServer(ctx, req.Transport, cert)
+	if err != nil {
 		return f, nil, err
 	}
 	f.Address = srv.LocalAddr().String()
@@ -182,6 +217,9 @@ func serveDNS(ctx context.Context, w dnscrypt.ResponseWriter, q *dns.Msg) error 
 	name := q.Question[0].Name
 	if name == "fail.example.test." {
 		return errors.New("fixture handler failed")
+	}
+	if name == "drop.example.test." {
+		return nil
 	}
 	count := 1
 	if name == "many.example.test." {
@@ -271,6 +309,12 @@ func main() {
 				value, err = parseCertificate(req.Certificate)
 			case "query", "plain_query":
 				value, err = query(ctx, req)
+			case "serve_shared":
+				var srv *dnscrypt.Server
+				value, srv, err = startShared(ctx, req)
+				if srv != nil {
+					servers = append(servers, srv)
+				}
 			case "serve":
 				var srv *dnscrypt.Server
 				value, srv, err = startFixture(ctx, req)

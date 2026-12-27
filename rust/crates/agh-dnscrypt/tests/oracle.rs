@@ -197,6 +197,9 @@ fn parsers_same_as_go() {
     println!("DNSCrypt parser differential: {cases} generated cases, zero differences");
 }
 
+#[path = "oracle/hostile.rs"]
+mod hostile;
+
 fn question(name: &str, udp_size: Option<u16>) -> Msg {
     let mut query = Msg::default();
     query.set_question(name.as_bytes().to_vec(), TYPE_A);
@@ -207,13 +210,16 @@ fn question(name: &str, udp_size: Option<u16>) -> Msg {
     query
 }
 
-fn local_handler(query: Msg, _: SocketAddr) -> Result<Msg, agh_dnscrypt::Error> {
+fn local_handler(query: Msg, _: SocketAddr) -> Result<Option<Msg>, agh_dnscrypt::Error> {
     let mut response = Msg::default();
     response.set_reply(&query);
     response.recursion_available = true;
     let name = &query.question[0].name;
     if name == b"fail.example.test." {
         return Err(agh_dnscrypt::Error::msg("fixture handler failed"));
+    }
+    if name == b"drop.example.test." {
+        return Ok(None);
     }
     let count = if name == b"many.example.test." { 48 } else { 1 };
     for i in 1..=count {
@@ -224,7 +230,7 @@ fn local_handler(query: Msg, _: SocketAddr) -> Result<Msg, agh_dnscrypt::Error> 
             RData::A(Some(Ipv4Addr::new(192, 0, 2, i))),
         ));
     }
-    Ok(response)
+    Ok(Some(response))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
