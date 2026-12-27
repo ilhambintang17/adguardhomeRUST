@@ -2,6 +2,10 @@
 
 Aturan: `rust/AGENTS.md`. Scope 11: `internal/ossvc`, `internal/updater`, `internal/permcheck` (Linux).
 
+Peta Go-ke-Rust: [`rust/oracle/sys/GO-TEST-MAP.md`](../../oracle/sys/GO-TEST-MAP.md).
+Status pada peta membedakan test yang ada dari bukti run lama, partial, batas
+platform, dan syarat environment.
+
 ## Isi
 - `ossvc`: pengelola layanan, termasuk bagian `kardianos/service` v1.2.4 yang dipakai (systemd, upstart, OpenRC, rcS, procd, System V). Skrip di `src/ossvc/templates/` adalah salinan templat Go.
 - `permcheck`: `check`, `needs_migration`, `migrate`.
@@ -12,7 +16,14 @@ Aturan: `rust/AGENTS.md`. Scope 11: `internal/ossvc`, `internal/updater`, `inter
 - `tests/oracle.rs`: `permcheck`, keluaran `systemctl show`, berkas PID, balasan `version.json`.
 - `tests/service.rs`: pengelola layanan lawan Go. Oracle jalan di `rootlesskit unshare -nm`; tes gagal kalau tidak bisa, kecuali `AGH_SKIP_NAMESPACE_TESTS=1`.
 - `tests/reload.rs`: `reload` dengan penerima sinyal palsu, dan perintah yang meninggalkan proses latar.
-- Fuzz: `AGH_FUZZ_SECS=600`.
+- `tests/oracle.rs::same_as_go` menjalankan oracle `perm`, `show`, `pidfile`,
+  dan `version`. Run 600 detik historis di `rust/REPORT.md` hanya mencakup
+  target ini: 4 tetap, 602.262 acak, 0 beda, 600,46 detik (seed
+  `2026122601`).
+- `tests/service.rs::services_same_as_go` adalah target terpisah dan
+  memerlukan namespace. Durasi default-nya 4 detik; angka `20` adalah ukuran
+  batch. Tidak ada kampanye 600 detik atau satu jam untuk target service yang
+  tercatat. Jangan menggabungkan bukti oracle ini dengan bukti fuzz service.
 
 ## Untuk scope 12
 - `Manager::new(logger, Host::system()).await`, lalu `perform`, `status`, `reload`.
@@ -34,3 +45,6 @@ Aturan: `rust/AGENTS.md`. Scope 11: `internal/ossvc`, `internal/updater`, `inter
 - Pengiriman `SIGHUP` sungguhan (penerima palsu di tes); pembacaan berkas PID diuji lawan Go.
 - `EPERM` pada `chmod` hanya lewat `/proc/self/status`.
 - Di skenario OpenWrt, teks acak tidak berisi spasi, kutip, atau karakter shell, karena skrip hasil generate benar-benar dijalankan sekali (`enable`).
+- `cargo fmt --check`, clippy `-D warnings`, dan pemeriksaan target aarch64
+  belum memiliki bukti `agh-sys` yang tercatat. Lihat peta untuk status bukti
+  workspace, namespace, dan fuzz yang terpisah.
