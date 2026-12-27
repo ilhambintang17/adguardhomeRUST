@@ -42,12 +42,24 @@ Go source: `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`,
 randomized tests. `cases.jsonl`, `golden.jsonl`, `cases_test.go` and
 `refresh_test.go` here are the earlier fixed cases.
 
-Concurrency coverage: Go's `TestDNSFilter_handleFilteringSetURL` and the three
-rule-list refresh tests are sequential. There is no Go test for cancellation,
-overlapping set-URL/refresh file replacement, or an older engine build finishing
-after a newer one. Rust `cancelled_set_url_keeps_previous_list` covers dropped
-future behavior, `set_url_serializes_with_refresh` covers the refresh-lock race,
-and `lists::tests::older_engine_snapshot_cannot_restore_disabled_rules` checks
-out-of-order engine publication. These new regressions are pending Cargo
-verification. The cancellation behavior has no direct Go future-cancellation
-twin because Go performs the update synchronously.
+Concurrency coverage: Go `filter_internal_test.go::TestDNSFilter_Update`
+(`download`, `refresh_idle`, `refresh_actually`, `load_unload`),
+`http_internal_test.go::TestDNSFilter_handleFilteringSetURL`
+(`success`, `non-existing`, `existing`, `bad_rules`),
+`rulelist/filter_test.go::TestFilter_Refresh`,
+`rulelist/engine_test.go::TestEngine_Refresh`, and
+`rulelist/storage_test.go::TestStorage_Refresh` are sequential. None checks
+cancellation, overlapping set-URL/refresh file
+replacement, or an older engine build finishing after a newer one. Go's
+`filterSetProperties` holds `filtersMu` during its update, while refresh uses a
+separate `refreshLock` and performs list updates before reacquiring `filtersMu`;
+these tests do not establish same-file serialization between the two paths.
+Rust `cancelled_set_url_keeps_previous_list` covers dropped-future behavior,
+`set_url_serializes_with_refresh` checks the new shared refresh-lock policy, and
+`lists::tests::older_engine_snapshot_cannot_restore_disabled_rules` manually
+publishes newer then older snapshots to check generation ordering. These Rust
+regressions have no direct Go test twin and are pending Cargo verification. The
+cancellation case has no direct Go future-cancellation twin because Go performs
+the update synchronously. Treat lock serialization and stale-generation
+rejection as Rust race-safety invariants, not as behavior proven by the listed
+Go tests.
