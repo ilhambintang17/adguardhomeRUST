@@ -263,3 +263,183 @@ fn decode_hex(text: &[u8]) -> Option<Hash> {
 
     Some(hash)
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    //! Ported from `internal/filtering/hashprefix/*_test.go`.
+
+    use std::sync::Mutex;
+
+    use agh_dnsmsg::{CLASS_INET, Record};
+    use agh_dnsproxy::Exchange;
+
+    use super::*;
+
+    const SUFFIX: &str = "sb.dns.adguard.com.";
+
+    struct Stub {
+        answer: Vec<Vec<u8>>,
+        requests: Mutex<usize>,
+        error: Option<&'static str>,
+    }
+
+    impl Stub {
+        fn new(answer: Vec<Vec<u8>>, error: Option<&'static str>) -> Arc<Self> {
+            Arc::new(Self {
+                answer,
+                requests: Mutex::default(),
+                error,
+            })
+        }
+    }
+
+    impl Upstream for Stub {
+        fn address(&self) -> &str {
+            "stub"
+        }
+
+        fn exchange<'a>(&'a self, request: &'a Msg) -> Exchange<'a> {
+            Box::pin(async move {
+                *self.requests.lock().unwrap() += 1;
+                if let Some(err) = self.error {
+                    return Err(agh_dnsproxy::Error::new(err));
+                }
+
+                let mut resp = request.clone();
+                resp.answer.push(Record {
+                    name: request.question[0].name.clone(),
+                    rtype: TYPE_TXT,
+                    class: CLASS_INET,
+                    ttl: 60,
+                    rdlength: 0,
+                    data: RData::Txt(self.answer.clone()),
+                });
+
+                Ok(resp)
+            })
+        }
+    }
+
+    fn checker(upstream: Arc<Stub>) -> HashPrefixChecker {
+        HashPrefixChecker::new(Config {
+            upstream,
+            txt_suffix: SUFFIX.into(),
+            cache_time: Duration::from_secs(600),
+            cache_size: 10_000,
+        })
+    }
+
+    fn hash(s: &str) -> Hash {
+        Sha256::digest(s.as_bytes()).into()
+    }
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn question() {
+        let hashes = hostname_to_hashes("1.2.3.sub.host.com");
+        assert_eq!(hashes.len(), 3);
+
+        let q = checker(Stub::new(Vec::new(), None)).question(&hashes);
+        for name in ["3.sub.host.com", "sub.host.com", "host.com"] {
+            assert!(hashes.contains(&hash(name)));
+            assert!(q.contains(&hex(&hash(name)[..2])));
+        }
+        assert!(!hashes.contains(&hash("com")));
+        assert!(q.ends_with(SUFFIX));
+    }
+
+    #[test]
+    fn hostname_hashes() {
+        for (host, want) in [
+            ("example.com", 1),
+            ("www.example.com", 2),
+            ("foo.co.uk", 1),
+            ("bar.foo.co.uk", 2),
+            ("foo.dyndns.org", 3),
+            ("bar.foo.dyndns.org", 4),
+        ] {
+            assert_eq!(hostname_to_hashes(host).len(), want, "{host}");
+        }
+    }
+
+    #[test]
+    fn cache_item_encoding() {
+        let item = CacheItem {
+            expiry: 0x0123_4567_89ab_cdef,
+            hashes: vec![[1; 32], [3; 32]],
+        };
+        let data = item.encode();
+        let mut want = vec![0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef];
+        want.extend_from_slice(&[1; 32]);
+        want.extend_from_slice(&[3; 32]);
+        assert_eq!(data, want);
+        assert_eq!(CacheItem::decode(&data).encode(), want);
+    }
+
+    #[test]
+    fn store_and_find_in_cache() {
+        let c = checker(Stub::new(Vec::new(), None));
+        c.store_in_cache(
+            &[hash("sub.host.com")],
+            &[hash("3.sub.host.com"), hash("host.com")],
+        );
+
+        let found = c.find_in_cache(vec![
+            hash("3.sub.host.com"),
+            hash("sub.host.com"),
+            hash("host.com"),
+        ]);
+        assert!(matches!(found, Cached::Found(true)));
+
+        let found = c.find_in_cache(vec![hash("sub.host.com")]);
+        assert!(matches!(found, Cached::Found(false)));
+
+        let found = c.find_in_cache(vec![hash("sub.host.com"), hash("host.example")]);
+        let Cached::Request(request) = found else {
+            panic!("want a request");
+        };
+        assert_eq!(request, [hash("host.example")]);
+
+        // An expired item is not used.
+        let c = checker(Stub::new(Vec::new(), None));
+        let h = hash("sub.host.com");
+        c.cache.set(&prefix(&h), &[0; 8 + 32]);
+        assert!(matches!(c.find_in_cache(vec![h]), Cached::Request(_)));
+    }
+
+    #[tokio::test]
+    async fn check_caches_the_answer() {
+        for (answer, want) in [
+            (Vec::new(), false),
+            (vec![hex(&hash("example.org")).into_bytes()], true),
+        ] {
+            let stub = Stub::new(answer, None);
+            let c = checker(Arc::clone(&stub));
+            for _ in 0..2 {
+                assert_eq!(c.check("example.org").await, Ok(want));
+            }
+            assert_eq!(*stub.requests.lock().unwrap(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn check_error() {
+        let c = checker(Stub::new(Vec::new(), Some("boom")));
+        assert_eq!(
+            c.check("example.org").await,
+            Err("getting hashes: boom".to_owned())
+        );
+    }
+
+    #[test]
+    fn malformed_hashes_are_ignored() {
+        for text in ["", "zz", &"0".repeat(63), &"0".repeat(66), &"g".repeat(64)] {
+            assert_eq!(decode_hex(text.as_bytes()), None, "{text}");
+        }
+        assert_eq!(decode_hex("Ab".repeat(32).as_bytes()), Some([0xab; 32]));
+    }
+}
