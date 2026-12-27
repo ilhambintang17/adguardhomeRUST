@@ -60,3 +60,11 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - `s1-os` commit `07ac684` menyimpan WIP 28-case filtering route Go oracle yang belum dijalankan atau direview.
 - Daftar worktree/HEAD, bukti terakhir, blocker, dan instruksi tiga slot agen ada di `rust/PROMPT-HANDOFF-NEXT.md`.
 - `rust/REPORT.md` belum menunjukkan semua syarat PROMPT.md §9; tidak ada klaim proyek selesai.
+
+## Gate rerun 2026-12-28
+
+- Perintah pertama setelah pemeriksaan git: `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh sh rust/tools/gate.sh`; hasil exit `101`, tanpa flag skip.
+- Satu kegagalan yang tercatat: `agh-slice::tests::same_replies_as_goslice` panik di `crates/agh-slice/tests/parity.rs:178` saat `Command::spawn().unwrap()` menerima `ENOENT`. Tidak ada beda DNS yang dilaporkan. Ringkasan gate tidak menghitung hasil karena `grep` menganggap `rust/target/coord/test.log` file biner.
+- Rerun fokus memakai `cargo test --offline --manifest-path rust/Cargo.toml -p agh-slice --test parity same_replies_as_goslice -- --exact` tidak menghasilkan output baru setelah lebih dari 90 detik; dihentikan koordinator dengan exit 130. Hasil fokus tidak diketahui. Investigasi belum ditutup.
+- Sinkronisasi `prep-dhcp` dengan `rust-rewrite` menghasilkan merge `bf4a0bc1`; konflik Cargo.lock diambil dari main dan Cargo metadata offline menambahkan entry agh-dhcp. Branch bersih setelah merge.
+- Runtime ini melaporkan 4 slot total termasuk koordinator (maksimum 3 subagent aktif). Tiga agen dipakai untuk DHCP, filtering, dan dnsforward; DNSCrypt/agh-home berada di antrean dan slot harus diisi ulang saat tersedia.

@@ -54,6 +54,13 @@ TMPDIR="$PWD/rust/target" go test -count=1 ./rust/oracle/dhcp ./internal/dhcpd .
 
 ## Bukti tambahan setelah resume
 
+### Gate rerun 2026-12-28 (GAGAL, jangan klaim PASS)
+
+- `export RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2; sh rust/tools/slot.sh sh rust/tools/gate.sh` keluar `101`, tanpa flag skip.
+- `agh-slice::tests::same_replies_as_goslice` gagal pada `crates/agh-slice/tests/parity.rs:178`: `Command::spawn().unwrap()` menerima `ENOENT` (`No such file or directory`). Belum ada perbedaan DNS yang dicatat. Dalam test binary ini 7 lulus, 1 gagal; hitungan seluruh gate tidak tersedia.
+- Parser ringkasan gate juga menemui `grep: .../rust/target/coord/test.log: binary file matches`; ini membuat ringkasan passed/failed kosong, tetapi bukan penyebab kegagalan Cargo.
+- Rerun fokus `cargo test --offline --manifest-path rust/Cargo.toml -p agh-slice --test parity same_replies_as_goslice -- --exact` berjalan lebih dari 90 detik tanpa output baru dan dihentikan koordinator (`exit 130`). Tidak ada hasil PASS/FAIL tes fokus yang dapat disimpulkan. Investigasi penyebab spawn/hang masih terbuka; jangan mengubah tes atau korpus agar gate hijau.
+
 - Branch utama `rust-rewrite` pada `d053842d`: baseline `cargo test --workspace` menjalankan mayoritas suite tetapi gagal di `agh-sys::services_same_as_go`. Error: `rootlesskit unshare -nm` gagal saat `newuidmap` menulis `uid_map` (`Operation not permitted`); proses memiliki `NoNewPrivs: 1`. Perintah langsung `rootlesskit unshare -nm true` memberi error sama. Tidak ada flag skip yang dipakai. Ulangi setelah merge; jangan menafsirkan kegagalan namespace sebagai hasil parity.
 - Resume namespace alternatives (root worktree): `rtk unshare -Urnm true` lulus; `rtk unshare -Urnm ip link add adgtest0 type veth peer name adgtest1` lulus (ephemeral user+mount+network namespace, tidak ada interface di host). `rtk unshare --user --map-current-user --mount --net ip link add adgtest0 type veth peer name adgtest1` gagal `Operation not permitted`; RootlessKit nested in that namespace fails because it sees uid 0 and no subuid ranges. Ini hanya membuktikan pembuatan namespace/veth dasar, bukan DHCP or Rust app networking; tes protokol masih perlu.
 - Go oracle config audit `prep-config` commit `caa086ca`: `rtk proxy env TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-config/rust/target/oracle-config-audit-tmp go test -count=1 ./rust/oracle/config ./internal/configmigrate ./internal/configmgr ./internal/aghnet ./internal/aghtls ./internal/aghuser ./internal/home` → all 7 packages PASS (0,640s; 0,257s; 0,006s; 0,008s; 0,357s; 0,226s; 0,859s); matching `go vet` exit 0/no diagnostics. TMPDIR removed. HANDOFF lists edge tests still lacking oracle cases; no Rust parity claimed.
