@@ -13,9 +13,9 @@ use agh_dnscrypt::{
 };
 use agh_dnsmsg::{Msg, RData, Record, TYPE_A, TYPE_TXT};
 use agh_dnsproxy::{
-    Config, DnsCryptUpstream, Doh3Upstream, DohRaceUpstream, DohUpstream, DohVersion, DoqUpstream,
-    DotUpstream, Exchange, ListenerConfig, Proxy, Upstream, upstream_from_address,
-    upstream_from_stamp,
+    Config, ConnectionInfo, DnsCryptUpstream, Doh3Upstream, DohRaceUpstream, DohUpstream,
+    DohVersion, DoqUpstream, DotUpstream, Exchange, Handler, Handling, ListenerConfig, Protocol,
+    Proxy, Request, Upstream, upstream_from_address, upstream_from_stamp,
 };
 use bytes::{Buf, Bytes};
 use quinn::{Endpoint, crypto::rustls::QuicClientConfig};
@@ -932,5 +932,307 @@ async fn doh_race_handles_concurrent_requests_and_server_restart() -> Result<(),
     }
     assert_eq!(observed_id.load(Ordering::Relaxed), 0);
     second.shutdown().await;
+    Ok(())
+}
+
+/// A TCP relay which counts connections and can drop all of them.
+struct Relay {
+    address: SocketAddr,
+    accepted: Arc<AtomicUsize>,
+    drop_all: tokio::sync::broadcast::Sender<()>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Relay {
+    async fn start(server: SocketAddr) -> Result<Self, Box<dyn Error>> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let (drop_all, _) = tokio::sync::broadcast::channel(4);
+        let (count, dropper) = (accepted.clone(), drop_all.clone());
+        let task = tokio::spawn(async move {
+            while let Ok((mut client, _)) = listener.accept().await {
+                count.fetch_add(1, Ordering::Relaxed);
+                let mut dropped = dropper.subscribe();
+                tokio::spawn(async move {
+                    let Ok(mut upstream) = tokio::net::TcpStream::connect(server).await else {
+                        return;
+                    };
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {}
+                        _ = dropped.recv() => {}
+                    }
+                });
+            }
+        });
+        Ok(Self {
+            address,
+            accepted,
+            drop_all,
+            task,
+        })
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[tokio::test]
+async fn dot_and_doh_upstreams_reuse_and_replace_connections() -> Result<(), Box<dyn Error>> {
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        ..Config::default()
+    })?);
+    let listeners = proxy
+        .listen(ListenerConfig {
+            tls: vec!["127.0.0.1:0".parse()?],
+            https: vec!["127.0.0.1:0".parse()?],
+            tls_config: Some(Arc::new(server_tls()?)),
+            ..ListenerConfig::default()
+        })
+        .await?;
+    let deadline = std::time::Duration::from_secs(2);
+    let mut request = Msg::default();
+    request.set_question(b"pool.example.test.".to_vec(), TYPE_A);
+    request.id = 0x1201;
+
+    for version in [None, Some(DohVersion::Http1), Some(DohVersion::Http2)] {
+        let server = if version.is_some() {
+            listeners.https[0]
+        } else {
+            listeners.tls[0]
+        };
+        let relay = Relay::start(server).await?;
+        let upstream: Box<dyn Upstream> = match version {
+            None => Box::new(DotUpstream::new(
+                relay.address,
+                "dns.example.com",
+                client_tls(b"")?,
+                deadline,
+            )),
+            Some(version) => Box::new(DohUpstream::new(
+                relay.address,
+                "dns.example.com",
+                "/dns-query",
+                client_tls(b"")?,
+                version,
+                deadline,
+            )),
+        };
+        for _ in 0..5 {
+            assert_eq!(upstream.exchange(&request).await?.id, request.id);
+        }
+        assert_eq!(relay.accepted.load(Ordering::Relaxed), 1, "{version:?}");
+
+        // The server closed the idle connection: the next query dials anew.
+        relay.drop_all.send(())?;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(upstream.exchange(&request).await?.id, request.id);
+        assert_eq!(upstream.exchange(&request).await?.id, request.id);
+        assert_eq!(relay.accepted.load(Ordering::Relaxed), 2, "{version:?}");
+    }
+    listeners.shutdown().await;
+    Ok(())
+}
+
+/// Answers like `Echo` and keeps what the listener told about the connection.
+struct Names(std::sync::Mutex<Vec<(Protocol, SocketAddr, ConnectionInfo)>>);
+
+impl Handler for Names {
+    fn handle<'a>(&'a self, _: &'a Arc<Proxy>, request: Request) -> Handling<'a> {
+        Box::pin(async move {
+            if let Ok(mut seen) = self.0.lock() {
+                seen.push((request.protocol, request.peer, request.connection));
+            }
+            let mut response = Msg::default();
+            response.set_reply(&request.message);
+            Some(response)
+        })
+    }
+}
+
+#[tokio::test]
+async fn encrypted_listeners_report_server_name_host_and_path() -> Result<(), Box<dyn Error>> {
+    let names = Arc::new(Names(std::sync::Mutex::new(Vec::new())));
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        handler: Some(names.clone()),
+        ..Config::default()
+    })?);
+    let listeners = proxy
+        .listen(ListenerConfig {
+            tls: vec!["127.0.0.1:0".parse()?],
+            https: vec!["127.0.0.1:0".parse()?],
+            doq: vec!["127.0.0.1:0".parse()?],
+            https3: vec!["127.0.0.1:0".parse()?],
+            tls_config: Some(Arc::new(server_tls()?)),
+            ..ListenerConfig::default()
+        })
+        .await?;
+    let deadline = std::time::Duration::from_secs(2);
+    let mut request = Msg::default();
+    request.set_question(b"names.example.test.".to_vec(), TYPE_A);
+    let name = "dns.example.com";
+    let path = "/dns-query/client%2Dx";
+    let upstreams: Vec<Box<dyn Upstream>> = vec![
+        Box::new(DotUpstream::new(
+            listeners.tls[0],
+            name,
+            client_tls(b"")?,
+            deadline,
+        )),
+        Box::new(DohUpstream::new(
+            listeners.https[0],
+            name,
+            path,
+            client_tls(b"")?,
+            DohVersion::Http1,
+            deadline,
+        )),
+        Box::new(DohUpstream::new(
+            listeners.https[0],
+            name,
+            path,
+            client_tls(b"")?,
+            DohVersion::Http2,
+            deadline,
+        )),
+        Box::new(Doh3Upstream::new(
+            listeners.https3[0],
+            name,
+            path,
+            client_tls(b"")?,
+            deadline,
+        )?),
+        Box::new(DoqUpstream::new(
+            listeners.doq[0],
+            name,
+            client_tls(b"")?,
+            deadline,
+        )?),
+    ];
+    for upstream in &upstreams {
+        upstream.exchange(&request).await?;
+    }
+    let seen = names.0.lock().map_err(|_| "poisoned")?.clone();
+    let doh = |port: u16| ConnectionInfo {
+        tls_server_name: Some(name.into()),
+        http_host: format!("{name}:{port}"),
+        http_path: path.into(),
+    };
+    let sni = ConnectionInfo {
+        tls_server_name: Some(name.into()),
+        ..ConnectionInfo::default()
+    };
+    let got: Vec<_> = seen
+        .into_iter()
+        .map(|(protocol, _, info)| (protocol, info))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (Protocol::Tls, sni.clone()),
+            (Protocol::Https, doh(listeners.https[0].port())),
+            (Protocol::Https, doh(listeners.https[0].port())),
+            (Protocol::Https, doh(listeners.https3[0].port())),
+            (Protocol::Quic, sni),
+        ]
+    );
+    listeners.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn doh_listener_uses_headers_of_trusted_proxies_and_names_itself()
+-> Result<(), Box<dyn Error>> {
+    let names = Arc::new(Names(std::sync::Mutex::new(Vec::new())));
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        handler: Some(names.clone()),
+        trusted_proxies: vec![agh_base::netip::Prefix::parse("127.0.0.0/8")?],
+        http_server_header: "AdGuardHome/test".into(),
+        ..Config::default()
+    })?);
+    let listeners = proxy
+        .listen(ListenerConfig {
+            https: vec!["127.0.0.1:0".parse()?],
+            tls_config: Some(Arc::new(server_tls()?)),
+            ..ListenerConfig::default()
+        })
+        .await?;
+    let stream = tokio::net::TcpStream::connect(listeners.https[0]).await?;
+    let mut stream = tokio_rustls::TlsConnector::from(Arc::new(client_tls(b"")?))
+        .connect("dns.example.com".try_into()?, stream)
+        .await?;
+    // A query for example.test. A, and no SNI-independent Host header.
+    stream
+        .write_all(
+            b"GET /dns-query?dns=AAABAAABAAAAAAAAB2V4YW1wbGUEdGVzdAAAAQAB HTTP/1.1\r\n\
+              Host: other.example\r\nX-Forwarded-For: 192.0.2.9, 10.0.0.1\r\n\
+              Connection: close\r\n\r\n",
+        )
+        .await?;
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply).await?;
+    let reply = String::from_utf8_lossy(&reply).to_ascii_lowercase();
+    assert!(reply.contains("server: adguardhome/test\r\n"), "{reply}");
+    let seen = names.0.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].1, "192.0.2.9:0".parse()?);
+    assert_eq!(seen[0].2.http_host, "other.example");
+    assert_eq!(
+        seen[0].2.tls_server_name.as_deref(),
+        Some("dns.example.com")
+    );
+    listeners.shutdown().await;
+    Ok(())
+}
+
+// `TestProxy_HandleDNSRequest_splitTCPPrefix`, `_emptyTCPMessage` and
+// `_partialTCPPrefix`.
+#[tokio::test]
+async fn tcp_listener_handles_split_empty_and_partial_prefixes() -> Result<(), Box<dyn Error>> {
+    let proxy = Arc::new(Proxy::new(Config {
+        upstreams: vec![Arc::new(Echo)],
+        ..Config::default()
+    })?);
+    let listeners = proxy
+        .listen(ListenerConfig {
+            tcp: vec!["127.0.0.1:0".parse()?],
+            ..ListenerConfig::default()
+        })
+        .await?;
+    let address = listeners.tcp[0];
+    let mut request = Msg::default();
+    request.set_question(b"split.example.test.".to_vec(), TYPE_A);
+    request.id = 0x2201;
+    let wire = request.pack()?;
+    let mut packet = u16::try_from(wire.len())?.to_be_bytes().to_vec();
+    packet.extend_from_slice(&wire);
+
+    let mut partial = tokio::net::TcpStream::connect(address).await?;
+    partial.write_all(&[0]).await?;
+
+    let mut split = tokio::net::TcpStream::connect(address).await?;
+    split.write_all(&packet[..1]).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    split.write_all(&packet[1..]).await?;
+    let mut reply = vec![0; usize::from(split.read_u16().await?)];
+    split.read_exact(&mut reply).await?;
+    assert_eq!(Msg::unpack(&reply)?.id, request.id);
+
+    let mut empty = tokio::net::TcpStream::connect(address).await?;
+    empty.write_all(&[0, 0]).await?;
+    let mut rest = Vec::new();
+    let read = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        empty.read_to_end(&mut rest),
+    )
+    .await??;
+    assert_eq!(read, 0);
+    listeners.shutdown().await;
     Ok(())
 }

@@ -1,9 +1,9 @@
 //! QUIC-based DNS upstream transports.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::{Arc, OnceLock};
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use agh_dnsmsg::{MAX_MSG_SIZE, Msg};

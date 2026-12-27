@@ -2,6 +2,30 @@
 
 Implementasi dasar `dnsproxy` v0.87.1. Modul mencakup UDP/TCP, cache, route upstream, EDNS Client Subnet, rate limit, DNS64, pending/coalescing, dan seleksi fastest-address. ID upstream berasal dari OS RNG.
 
+## WIP 2026-12-27 (dihentikan karena batas pemakaian; menggantikan catatan lama yang bertentangan)
+
+Selesai:
+- Socket QUIC diikat saat koneksi pertama; tes jaringan QUIC (reuse, 0-RTT, ALPN) lulus di host ini.
+- `Config::messages` (`MessageConstructor`), `Request::connection` (`ConnectionInfo`: SNI, Host, path ter-encode), `Resolution::statistics` (`QueryStatistics`, termasuk upstream jawaban cache), `Config::trusted_proxies`, `Config::http_server_header`, `Proxy::doh_client_address`.
+- NXDOMAIN nama privat tanpa upstream kini di-scrub seperti Go (EDNS).
+- DoT dan DoH h1/h2 memakai ulang koneksi (commit terakhir).
+
+Belum:
+- Listener DNSCrypt di `ListenerConfig`: butuh handler `agh-dnscrypt::Resolver::start` yang bisa tidak membalas (`Result<Option<Msg>, Error>`), karena Go membuang klien DNSCrypt yang diblokir. Permintaan ke pemilik `agh-dnscrypt`.
+- Peta `GO-TEST-MAP.md` belum diperbarui; tes Go tersisa: quicTruncatedRequest, pool DoT race/deadline, bootstrapTimeout, DoTBootstrap, UpstreamsInvalidBootstrap.
+- `agh-dnsforward` (branch s1-os) perlu: isi `Request::connection` pada literalnya, pakai `Request::connection` untuk `Transport` (path ClientID di-unescape sendiri), `Resolution::statistics`, `Config::messages`; `refuse_any` proxy boleh dinyalakan.
+
+Belum diverifikasi:
+- `plain_proxy_go` sekali GAGAL (oracle.rs:989) pada `cargo test -p agh-dnsproxy` penuh, lalu lulus 3 kali berturut; penyebab belum dicari.
+- Fuzz 600 s belum dijalankan setelah perubahan ini (hanya 20 s: 703 script, 0 beda).
+- `cargo test --workspace`; aarch64 gagal karena `aarch64-linux-gnu-gcc` tidak ada.
+- IPv6 zone pada header real-IP dibuang (Go menyimpannya).
+
+Perintah berikutnya (dari `rust/`, `S=<akar>/rust/tools/slot.sh`, `TMPDIR=$PWD/target/tmp-s5`):
+1. `AGH_FUZZ_SECS=150 sh $S cargo test -p agh-dnsproxy --test oracle plain_proxy_go -- --nocapture` (tangkap kegagalan)
+2. `AGH_FUZZ_SECS=600 sh $S cargo test -p agh-dnsproxy --test oracle -- --nocapture`
+3. `sh $S cargo fmt --all -- --check && sh $S cargo clippy --workspace --all-targets -- -D warnings && sh $S cargo test -p agh-dnsproxy`
+
 ## Posisi terakhir
 
 - `Request::custom_upstream` memakai route dan cache per-request; cache custom terisolasi, dapat dinonaktifkan/dikosongkan, dan route tak cocok kembali ke route global. Request private tetap mengikuti perilaku Go.

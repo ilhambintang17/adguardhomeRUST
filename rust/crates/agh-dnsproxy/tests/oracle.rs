@@ -17,9 +17,7 @@ use agh_dnsmsg::{
     Edns0, Msg, RCODE_NAME_ERROR, RData, Record, Soa, Subnet, TYPE_A, TYPE_AAAA, TYPE_ANY,
     TYPE_CNAME, TYPE_PTR, TYPE_SOA,
 };
-use agh_dnsmsg::{
-    RCODE_FORMAT_ERROR, RCODE_NOT_IMPLEMENTED, RCODE_SERVER_FAILURE,
-};
+use agh_dnsmsg::{RCODE_FORMAT_ERROR, RCODE_NOT_IMPLEMENTED, RCODE_SERVER_FAILURE};
 use agh_dnsproxy::{
     BootstrapFuture, BootstrapResolver, Config, DohVersion, Handler, Handling, ListenerConfig,
     MessageConstructor, PlainUpstream, Proxy, QueryStatistics, RateLimitConfig, Request, Routes,
@@ -1323,6 +1321,9 @@ fn doh_client_address_matches_go() {
         output.read_line(&mut got).unwrap();
         let ours = proxy.doh_client_address(&headers, remote);
         let expected = format!("\"address\":\"{ours}\"");
-        assert!(got.contains(&expected), "{remote} {args:?}: {ours} != {got}");
+        assert!(
+            got.contains(&expected),
+            "{remote} {args:?}: {ours} != {got}"
+        );
     }
 }

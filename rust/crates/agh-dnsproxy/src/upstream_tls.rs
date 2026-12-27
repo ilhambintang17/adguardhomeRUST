@@ -1,7 +1,7 @@
 //! TLS and HTTPS DNS upstream transports.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use agh_dnsmsg::{MAX_MSG_SIZE, Msg};
@@ -10,12 +10,14 @@ use http::header::{ACCEPT, HOST};
 use http::{Method, Request as HttpRequest, Response as HttpResponse, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
+use hyper::client::conn::{http1, http2};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
 
 use crate::upstream::{read_frame, validate_question, write_frame};
 use crate::upstream_quic::encode_base64url;
@@ -31,6 +33,8 @@ pub struct DotUpstream {
     address: String,
     tls: Arc<ClientConfig>,
     deadline: Duration,
+    /// Idle connections, the most recently used last.
+    idle: Mutex<Vec<TlsStream<TcpStream>>>,
 }
 
 impl DotUpstream {
@@ -49,6 +53,7 @@ impl DotUpstream {
             server_name,
             tls: Arc::new(tls),
             deadline: effective_timeout(deadline),
+            idle: Mutex::default(),
         }
     }
 
@@ -58,31 +63,67 @@ impl DotUpstream {
             .map_err(|error| Error::new(error.to_string()))?;
         let random_id = random_id()?;
         wire[..2].copy_from_slice(&random_id.to_be_bytes());
+        let pooled = lock(&self.idle).pop();
+        if let Some(mut stream) = pooled {
+            let attempt = self.exchange_stream(&mut stream, request, &wire, random_id);
+            if let Ok(Ok(response)) = timeout(self.deadline, attempt).await {
+                lock(&self.idle).push(stream);
+                return Ok(response);
+            }
+            // The server may have closed it; dnsproxy dials a new one.
+        }
         timeout(self.deadline, async {
-            let stream = TcpStream::connect(self.target)
-                .await
-                .map_err(|error| Error::new(format!("dialing TLS upstream: {error}")))?;
-            stream
-                .set_nodelay(true)
-                .map_err(|error| Error::new(format!("setting TLS socket: {error}")))?;
-            let server_name = ServerName::try_from(self.server_name.clone())
-                .map_err(|error| Error::new(format!("invalid TLS server name: {error}")))?;
-            let mut stream = TlsConnector::from(self.tls.clone())
-                .connect(server_name, stream)
-                .await
-                .map_err(|error| Error::new(format!("TLS handshake: {error}")))?;
-            write_frame(&mut stream, &wire)
-                .await
-                .map_err(|error| Error::new(format!("writing TLS query: {error}")))?;
-            let mut packet = Vec::new();
-            read_frame(&mut stream, &mut packet)
-                .await
-                .map_err(|error| Error::new(format!("reading TLS response: {error}")))?;
-            validate_response(request, random_id, &packet, "tls")
+            let mut stream = connect(self.target, &self.server_name, &self.tls, "TLS").await?;
+            let response = self
+                .exchange_stream(&mut stream, request, &wire, random_id)
+                .await?;
+            lock(&self.idle).push(stream);
+            Ok(response)
         })
         .await
         .map_err(|_| Error::new("exchanging over tls: i/o timeout"))?
     }
+
+    async fn exchange_stream(
+        &self,
+        stream: &mut TlsStream<TcpStream>,
+        request: &Msg,
+        wire: &[u8],
+        random_id: u16,
+    ) -> Result<Msg, Error> {
+        write_frame(stream, wire)
+            .await
+            .map_err(|error| Error::new(format!("writing TLS query: {error}")))?;
+        let mut packet = Vec::new();
+        read_frame(stream, &mut packet)
+            .await
+            .map_err(|error| Error::new(format!("reading TLS response: {error}")))?;
+        validate_response(request, random_id, &packet, "tls")
+    }
+}
+
+async fn connect(
+    target: SocketAddr,
+    server_name: &str,
+    tls: &Arc<ClientConfig>,
+    protocol: &str,
+) -> Result<TlsStream<TcpStream>, Error> {
+    let stream = TcpStream::connect(target)
+        .await
+        .map_err(|error| Error::new(format!("dialing {protocol} upstream: {error}")))?;
+    stream
+        .set_nodelay(true)
+        .map_err(|error| Error::new(format!("setting {protocol} socket: {error}")))?;
+    let server_name = ServerName::try_from(server_name.to_owned())
+        .map_err(|error| Error::new(format!("invalid TLS server name: {error}")))?;
+    TlsConnector::from(tls.clone())
+        .connect(server_name, stream)
+        .await
+        .map_err(|error| Error::new(format!("TLS handshake: {error}")))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Upstream for DotUpstream {
@@ -105,6 +146,15 @@ pub enum DohVersion {
     RaceHttp3,
 }
 
+/// dnsproxy's `dohMaxIdleConns`.
+const DOH_MAX_IDLE: usize = 2;
+
+/// An established DoH connection.
+enum Client {
+    Http1(http1::SendRequest<Full<Bytes>>),
+    Http2(http2::SendRequest<Full<Bytes>>),
+}
+
 /// A DNS-over-HTTPS HTTP/1.1 or HTTP/2 upstream.
 pub struct DohUpstream {
     target: SocketAddr,
@@ -115,6 +165,8 @@ pub struct DohUpstream {
     tls: Arc<ClientConfig>,
     version: DohVersion,
     deadline: Duration,
+    /// Either one shared HTTP/2 connection or idle HTTP/1.1 ones.
+    idle: Mutex<Vec<Client>>,
 }
 
 impl DohUpstream {
@@ -156,6 +208,7 @@ impl DohUpstream {
             tls: Arc::new(tls),
             version,
             deadline: effective_timeout(deadline),
+            idle: Mutex::default(),
         }
     }
 
@@ -167,85 +220,122 @@ impl DohUpstream {
         let encoded = encode_base64url(&wire);
         let separator = if self.path.contains('?') { "&" } else { "?" };
         let target = format!("{}{separator}dns={encoded}", self.path);
-        timeout(self.deadline, async {
-            let stream = TcpStream::connect(self.target)
-                .await
-                .map_err(|error| Error::new(format!("dialing doh upstream: {error}")))?;
-            stream
-                .set_nodelay(true)
-                .map_err(|error| Error::new(format!("setting doh socket: {error}")))?;
-            let server_name = ServerName::try_from(self.server_name.clone())
-                .map_err(|error| Error::new(format!("invalid TLS server name: {error}")))?;
-            let stream = TlsConnector::from(self.tls.clone())
-                .connect(server_name, stream)
-                .await
-                .map_err(|error| Error::new(format!("TLS handshake: {error}")))?;
-            let version = match self.version {
-                DohVersion::Auto if stream.get_ref().1.alpn_protocol() == Some(b"h2") => {
-                    DohVersion::Http2
-                }
-                DohVersion::Auto => DohVersion::Http1,
-                version => version,
-            };
-            let response = match version {
-                DohVersion::Auto | DohVersion::Http1 | DohVersion::RaceHttp3 => {
-                    self.send_http1(stream, target).await?
-                }
-                DohVersion::Http2 => self.send_http2(stream, target).await?,
-            };
-            response_to_message(request, 0, response, "doh").await
+        if let Some(mut client) = self.take_client() {
+            let attempt = self.send(&mut client, &target);
+            if let Ok(Ok(answer)) = timeout(self.deadline, attempt).await {
+                self.keep_client(client);
+                return answer.into_message(request);
+            }
+            // As dnsproxy resets its HTTP client and tries once more.
+            lock(&self.idle).clear();
+        }
+        let answer = timeout(self.deadline, async {
+            let mut client = self.dial().await?;
+            let answer = self.send(&mut client, &target).await?;
+            self.keep_client(client);
+            Ok::<_, Error>(answer)
         })
         .await
-        .map_err(|_| Error::new("exchanging over doh: i/o timeout"))?
+        .map_err(|_| Error::new("exchanging over doh: i/o timeout"))??;
+        answer.into_message(request)
     }
 
-    async fn send_http1(
-        &self,
-        stream: tokio_rustls::client::TlsStream<TcpStream>,
-        target: String,
-    ) -> Result<HttpResponse<Incoming>, Error> {
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-            .await
-            .map_err(|error| Error::new(format!("starting HTTP/1 connection: {error}")))?;
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        let request = HttpRequest::builder()
-            .method(Method::GET)
-            .uri(target)
-            .header(HOST, &self.host)
-            .header(ACCEPT, DNS_MESSAGE)
-            .body(Full::new(Bytes::new()))
-            .map_err(|error| Error::new(format!("building doh request: {error}")))?;
-        sender
-            .send_request(request)
-            .await
-            .map_err(|error| Error::new(format!("sending doh request: {error}")))
+    /// An HTTP/2 connection stays shared; an HTTP/1.1 one is taken out.
+    fn take_client(&self) -> Option<Client> {
+        let mut idle = lock(&self.idle);
+        match idle.last()? {
+            Client::Http2(sender) => Some(Client::Http2(sender.clone())),
+            Client::Http1(_) => idle.pop(),
+        }
     }
 
-    async fn send_http2(
-        &self,
-        stream: tokio_rustls::client::TlsStream<TcpStream>,
-        target: String,
-    ) -> Result<HttpResponse<Incoming>, Error> {
-        let (mut sender, connection) =
-            hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
+    fn keep_client(&self, client: Client) {
+        let mut idle = lock(&self.idle);
+        let room = match client {
+            Client::Http1(_) => idle.len() < DOH_MAX_IDLE,
+            Client::Http2(_) => idle.is_empty(),
+        };
+        if room {
+            idle.push(client);
+        }
+    }
+
+    async fn dial(&self) -> Result<Client, Error> {
+        let stream = connect(self.target, &self.server_name, &self.tls, "doh").await?;
+        let h2 = match self.version {
+            DohVersion::Auto | DohVersion::RaceHttp3 => {
+                stream.get_ref().1.alpn_protocol() == Some(b"h2")
+            }
+            version => version == DohVersion::Http2,
+        };
+        if h2 {
+            let (sender, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
                 .await
                 .map_err(|error| Error::new(format!("starting HTTP/2 connection: {error}")))?;
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        let uri = format!("https://{}{target}", self.host);
-        let request = HttpRequest::builder()
+            tokio::spawn(async move {
+                let _ = connection.await;
+            });
+            Ok(Client::Http2(sender))
+        } else {
+            let (sender, connection) = http1::handshake(TokioIo::new(stream))
+                .await
+                .map_err(|error| Error::new(format!("starting HTTP/1 connection: {error}")))?;
+            tokio::spawn(async move {
+                let _ = connection.await;
+            });
+            Ok(Client::Http1(sender))
+        }
+    }
+
+    /// One request and its whole answer, after which the connection is free.
+    async fn send(&self, client: &mut Client, target: &str) -> Result<Answer, Error> {
+        let builder = HttpRequest::builder()
             .method(Method::GET)
-            .uri(uri)
-            .header(ACCEPT, DNS_MESSAGE)
+            .header(ACCEPT, DNS_MESSAGE);
+        let builder = match client {
+            Client::Http1(_) => builder.uri(target).header(HOST, &self.host),
+            Client::Http2(_) => builder.uri(format!("https://{}{target}", self.host)),
+        };
+        let request = builder
             .body(Full::new(Bytes::new()))
             .map_err(|error| Error::new(format!("building doh request: {error}")))?;
-        sender
-            .send_request(request)
-            .await
-            .map_err(|error| Error::new(format!("sending doh request: {error}")))
+        let response: Result<HttpResponse<Incoming>, hyper::Error> = match client {
+            Client::Http1(sender) => match sender.ready().await {
+                Ok(()) => sender.send_request(request).await,
+                Err(error) => Err(error),
+            },
+            Client::Http2(sender) => match sender.ready().await {
+                Ok(()) => sender.send_request(request).await,
+                Err(error) => Err(error),
+            },
+        };
+        let response =
+            response.map_err(|error| Error::new(format!("sending doh request: {error}")))?;
+        let status = response.status();
+        let packet = if status == StatusCode::OK {
+            Limited::new(response.into_body(), MAX_MSG_SIZE)
+                .collect()
+                .await
+                .map_err(|error| Error::new(format!("reading doh response body: {error}")))?
+                .to_bytes()
+        } else {
+            Bytes::new()
+        };
+        Ok(Answer { status, packet })
+    }
+}
+
+struct Answer {
+    status: StatusCode,
+    packet: Bytes,
+}
+
+impl Answer {
+    fn into_message(self, request: &Msg) -> Result<Msg, Error> {
+        if self.status != StatusCode::OK {
+            return Err(Error::new(format!("doh: status {}", self.status.as_u16())));
+        }
+        validate_response(request, 0, &self.packet, "doh")
     }
 }
 
@@ -257,26 +347,6 @@ impl Upstream for DohUpstream {
     fn exchange<'a>(&'a self, request: &'a Msg) -> Exchange<'a> {
         Box::pin(self.request(request))
     }
-}
-
-async fn response_to_message(
-    request: &Msg,
-    random_id: u16,
-    response: HttpResponse<Incoming>,
-    protocol: &str,
-) -> Result<Msg, Error> {
-    if response.status() != StatusCode::OK {
-        return Err(Error::new(format!(
-            "{protocol}: status {}",
-            response.status().as_u16()
-        )));
-    }
-    let packet = Limited::new(response.into_body(), MAX_MSG_SIZE)
-        .collect()
-        .await
-        .map_err(|error| Error::new(format!("reading {protocol} response body: {error}")))?
-        .to_bytes();
-    validate_response(request, random_id, &packet, protocol)
 }
 
 fn validate_response(

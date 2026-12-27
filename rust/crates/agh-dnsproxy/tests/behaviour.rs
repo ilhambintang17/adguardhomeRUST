@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use agh_base::netutil::is_locally_served;
 use agh_dnsmsg::{Msg, RData, Record, TYPE_A, TYPE_DS, TYPE_TXT};
-use agh_dnsproxy::{ConnectionInfo, 
-    Config, CustomUpstreamConfig, Error, Exchange, OptimisticCache, PlainUpstream, Protocol, Proxy,
-    Request, Routes, Upstream, UpstreamMode,
+use agh_dnsproxy::{
+    Config, ConnectionInfo, CustomUpstreamConfig, Error, Exchange, OptimisticCache, PlainUpstream,
+    Protocol, Proxy, Request, Routes, Upstream, UpstreamMode,
 };
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::time::{sleep, timeout};

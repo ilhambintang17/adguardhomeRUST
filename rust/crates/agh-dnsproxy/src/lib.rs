@@ -246,10 +246,7 @@ impl Proxy {
     }
 
     pub(crate) fn messages(&self) -> &dyn MessageConstructor {
-        self.config
-            .messages
-            .as_deref()
-            .unwrap_or(&DefaultMessages)
+        self.config.messages.as_deref().unwrap_or(&DefaultMessages)
     }
 
     /// The client address of a DoH request from `remote`: the one the headers
@@ -782,9 +779,12 @@ impl Proxy {
 /// Nothing is configured to resolve the name.
 struct NoUpstreams;
 
+/// A reply and the upstream that gave it.
+type Reply = (Msg, Arc<dyn Upstream>);
+
 struct Queried {
     /// The reply and its upstream; `None` if every exchange failed.
-    answered: Result<Option<(Msg, Arc<dyn Upstream>)>, NoUpstreams>,
+    answered: Result<Option<Reply>, NoUpstreams>,
     statistics: QueryStatistics,
 }
 
