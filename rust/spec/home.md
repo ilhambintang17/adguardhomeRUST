@@ -1,7 +1,7 @@
 # Scope 12: Home dan HTTP API
 
 Status: persiapan kontrak dan oracle Go route-level untuk profile, auth/sesi,
-dan client. Belum ada crate `agh-home` atau pembandingan rute Rust. Dokumen ini
+client, DNS/admin, safe browsing, parental, dan rewrite. Belum ada crate `agh-home` atau pembandingan rute Rust. Dokumen ini
 tidak menyatakan paritas Rust.
 
 ## Susunan aplikasi dan mode rute
@@ -159,6 +159,38 @@ servers; `signal.go` reloads client ARP/TLS state on SIGHUP and shuts services
 down on other signals; `log.go` and shared middleware affect responses/logging.
 `web.go` serves the embedded frontend. `internal/next` is outside this scope.
 
+## Cakupan oracle Go per route
+
+"Ada" berarti minimal satu request ke handler Go asli. Itu bukan cakupan penuh
+dan bukan paritas Rust. "Tidak" berarti belum ada kasus oracle.
+
+| Route | Kasus oracle | File kasus |
+|---|---|---|
+| `POST /control/login`, `GET /control/logout` | Ada | `auth_cases.jsonl` |
+| `GET /control/profile`, `PUT /control/profile/update` | Ada | `profile_cases.jsonl`, `auth_cases.jsonl` |
+| `GET /control/dns_info`, `POST /control/dns_config`, `POST /control/protection` | Ada | `dns_admin_cases.jsonl` |
+| `GET /control/access/list`, `POST /control/access/set` | Ada | `dns_admin_cases.jsonl` |
+| `POST /control/clients/{add,delete,update,search}` | Ada | `client_cases.jsonl` |
+| `PUT /control/safebrowsing`, `POST /control/safebrowsing/{enable,disable}`, `GET /control/safebrowsing/status` | Ada | `filtering_routes_cases.jsonl` |
+| `PUT /control/parental`, `POST /control/parental/{enable,disable}`, `GET /control/parental/status` | Ada | `filtering_routes_cases.jsonl` |
+| `GET /control/rewrite/{list,settings}`, `POST /control/rewrite/{add,delete}`, `PUT /control/rewrite/{update,settings/update}` | Ada | `filtering_routes_cases.jsonl` |
+| `GET /control/clients`, `POST /control/test_upstream_dns`, `POST /control/cache_clear` | Tidak | - |
+| `GET /control/safesearch/status`, `PUT /control/safesearch/settings` | Tidak | - |
+| `/control/blocked_services/{all,get,update}` | Tidak | - |
+| `/control/filtering/{status,config,add_url,remove_url,set_url,refresh,set_rules,check_host}` | Tidak | - |
+| `/control/querylog`, `/control/querylog_clear`, `/control/querylog/config[/update]` | Tidak | - |
+| `/control/stats`, `/control/stats_reset`, `/control/stats/config[/update]` | Tidak | - |
+| `/control/dhcp/*` (9 route) | Tidak | - (kasus modul di `oracle/dhcp`) |
+| `/control/tls/{status,configure,validate}` | Tidak | - |
+| `GET /control/status`, `/control/version.json`, `POST /control/update` | Tidak | - |
+| `/control/install/{get_addresses,check_config,configure}`, `/install.html`, `/` | Tidak | - |
+| `/apple/{doh,dot}.mobileconfig` | Tidak | - |
+| `GET`/`POST /dns-query[/{ClientID}]` (default `http.doh.routes`, dilayani sebelum auth) | Tidak | - |
+| pprof (listener terpisah di `127.0.0.1`, `internal/home/web.go`) | Tidak | - |
+
+Oracle DNS dan filtering memakai wrapper identitas: pemeriksaan metode, gzip,
+dan autentikasi tidak teruji di sana.
+
 ## Pure request/response cases and test boundary
 
 Start with deterministic handler semantics that can be exercised with in-memory
@@ -215,8 +247,9 @@ oracle or app replay:
 The profile oracle passed for userless GET, protected unauthenticated GET,
 valid and unchanged PUT, wrong-method and request-validation errors. The auth
 oracle passed nine request cases for login, session, Basic Auth, logout, and
-stale-cookie rejection with in-memory user/session state. The broader targeted
-runner remains nonzero only because the Go baseline status subtest returns 500.
+stale-cookie rejection with in-memory user/session state. The focused runner
+exits 0 and excludes `TestAuth_ServeHTTP_auth`, whose baseline status subtest
+returns 500.
 The rest of the route groups and all Rust comparisons are still open; see
 `rust/oracle/home/GO-TEST-MAP.md` for exact case IDs and status evidence.
 

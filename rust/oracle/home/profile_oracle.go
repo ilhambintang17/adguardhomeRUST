@@ -1,4 +1,4 @@
-// Command profile_oracle runs live Go home and DNS admin handlers through local
+// Command profile_oracle runs live Go home, DNS admin, and filtering handlers through local
 // test muxes, without changing files under internal/.
 package main
 
@@ -46,8 +46,8 @@ func run(ctx context.Context) (err error) {
 	overlayData, err := json.Marshal(struct {
 		Replace map[string]string `json:"Replace"`
 	}{Replace: map[string]string{
-		virtualTest:         replacement,
-		virtualDNSTest:      dnsReplacement,
+		virtualTest:          replacement,
+		virtualDNSTest:       dnsReplacement,
 		virtualFilteringTest: filteringReplacement,
 	}})
 	if err != nil {
@@ -67,7 +67,7 @@ func run(ctx context.Context) (err error) {
 		"-overlay",
 		overlayPath,
 		"-run",
-		"^(TestHomeProfileOracle|TestHomeAuthOracle|TestHomeClientsOracle|TestDNSAdminOracle|TestHomeFilteringRoutesOracle|TestWeb_HandleGetProfile|TestWeb_HandlePutProfile|TestAuthMiddlewareDefault|TestAuthMiddlewareDefault_public|TestAuth_ServeHTTP_logout|TestClientsContainer_HandleAddClient|TestClientsContainer_HandleDelClient|TestClientsContainer_HandleUpdateClient|TestClientsContainer_HandleSearchClient|TestDNSFilter_handleSettings|TestDNSFilter_handleSafeBrowsingStatus|TestDNSFilter_handleParentalStatus|TestDNSFilter_HandleRewriteSettings)$",
+		"^(TestHomeProfileOracle|TestHomeAuthOracle|TestHomeClientsOracle|TestDNSAdminOracle|TestHomeFilteringRoutesOracle|TestWeb_HandleGetProfile|TestWeb_HandlePutProfile|TestAuthMiddlewareDefault|TestAuthMiddlewareDefault_public|TestAuth_ServeHTTP_logout|TestClientsContainer_HandleAddClient|TestClientsContainer_HandleDelClient|TestClientsContainer_HandleUpdateClient|TestClientsContainer_HandleSearchClient|TestDNSFilter_handleSettings|TestDNSFilter_handleSafeBrowsingStatus|TestDNSFilter_handleParentalStatus|TestDNSFilter_HandleRewriteHTTP|TestDNSFilter_HandleRewriteHTTP_errors|TestDNSFilter_HandleRewriteSettings)$",
 		"./internal/home",
 		"./internal/dnsforward",
 		"./internal/filtering",

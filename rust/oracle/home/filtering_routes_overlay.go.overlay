@@ -1,0 +1,255 @@
+// This file is overlaid into internal/filtering for deterministic live filtering
+// route observations.  It never starts the filter and opens no sockets.
+package filtering
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/AdguardTeam/AdGuardHome/internal/aghhttp"
+	"github.com/AdguardTeam/AdGuardHome/internal/aghtest"
+	"github.com/stretchr/testify/require"
+)
+
+type filteringOracleRequest struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Body   string `json:"body"`
+}
+
+type filteringOracleCase struct {
+	ID       string                   `json:"id"`
+	GoCase   string                   `json:"go_case"`
+	Requests []filteringOracleRequest `json:"requests"`
+}
+
+type filteringOracleState struct {
+	SafeBrowsing    bool     `json:"safebrowsing"`
+	Parental        bool     `json:"parental"`
+	RewritesEnabled bool     `json:"rewrites_enabled"`
+	Rewrites        []string `json:"rewrites"`
+}
+
+type filteringOracleResponse struct {
+	Status  int         `json:"status"`
+	Headers http.Header `json:"headers"`
+	Body    string      `json:"body"`
+}
+
+type filteringOracleObservation struct {
+	ID          string                    `json:"id"`
+	GoCase      string                    `json:"go_case"`
+	Responses   []filteringOracleResponse `json:"responses"`
+	ApplyCalls  int                       `json:"apply_calls"`
+	StateBefore filteringOracleState      `json:"state_before"`
+	StateAfter  filteringOracleState      `json:"state_after"`
+}
+
+type filteringOracleExpected struct {
+	goCase string
+	// start is the initial value of the flag under test.
+	start      bool
+	statuses   []int
+	lastBody   string
+	applyCalls int
+	after      filteringOracleState
+}
+
+const (
+	oracleRewriteExample  = "example.local>example.rewrite:true"
+	oracleRewriteOne      = "one.local>one.rewrite:true"
+	oracleRewriteDisabled = "disabled.local>disabled.rewrite:false"
+
+	oracleDecodeError = "json.Decode: json: cannot unmarshal string into Go value of type filtering."
+)
+
+func filteringOracleExpectations() (want map[string]filteringOracleExpected) {
+	initial := []string{oracleRewriteExample, oracleRewriteOne, oracleRewriteDisabled}
+	flags := func(safe, parental bool) filteringOracleState {
+		return filteringOracleState{SafeBrowsing: safe, Parental: parental, Rewrites: initial}
+	}
+	list := func(rewrites ...string) filteringOracleState {
+		return filteringOracleState{Rewrites: rewrites}
+	}
+	added := func(enabled string) filteringOracleState {
+		return list(oracleRewriteExample, oracleRewriteOne, oracleRewriteDisabled, "add.local>add.rewrite:"+enabled)
+	}
+	updated := func(enabled string) filteringOracleState {
+		return list(oracleRewriteExample, "upd.local>upd.rewrite:"+enabled, oracleRewriteDisabled)
+	}
+
+	ok := []int{http.StatusOK}
+	okTwice := []int{http.StatusOK, http.StatusOK}
+	bad := []int{http.StatusBadRequest}
+
+	const (
+		on       = "{\"enabled\":true}\n"
+		off      = "{\"enabled\":false}\n"
+		required = "'enabled' is required\n"
+		handle   = "TestDNSFilter_handleSettings/"
+		safe     = "TestDNSFilter_handleSafeBrowsingStatus/"
+		parent   = "TestDNSFilter_handleParentalStatus/"
+		rewrite  = "TestDNSFilter_HandleRewriteHTTP/"
+		rwErr    = "TestDNSFilter_HandleRewriteHTTP_errors/"
+		listBody = `[{"domain":"example.local","answer":"example.rewrite","enabled":true},` +
+			`{"domain":"one.local","answer":"one.rewrite","enabled":true},` +
+			`{"domain":"disabled.local","answer":"disabled.rewrite","enabled":false}]` + "\n"
+		badCNAME = `normalizing: invalid CNAME target "invalid_domain": bad domain name ` +
+			`"invalid_domain": bad top-level domain name label "invalid_domain": ` +
+			`bad top-level domain name label rune '_'` + "\n"
+	)
+
+	rwSettings := list(initial...)
+	rwSettings.RewritesEnabled = true
+
+	return map[string]filteringOracleExpected{
+		"safe_settings_empty_request":     {handle + "safebrowsing_empty_request", false, bad, required, 0, flags(false, false)},
+		"safe_settings_enable":            {handle + "safebrowsing_enable", false, ok, on, 1, flags(true, false)},
+		"safe_settings_disable":           {handle + "safebrowsing_disable", true, ok, off, 1, flags(false, false)},
+		"parental_settings_empty_request": {handle + "parental_empty_request", false, bad, required, 0, flags(false, false)},
+		"parental_settings_enable":        {handle + "parental_enable", false, ok, on, 1, flags(false, true)},
+		"parental_settings_disable":       {handle + "parental_disable", true, ok, off, 1, flags(false, false)},
+		"safe_enable_off":                 {safe + "enable_off", false, okTwice, on, 1, flags(true, false)},
+		"safe_enable_on":                  {safe + "enable_on", true, okTwice, on, 1, flags(true, false)},
+		"safe_disable_on":                 {safe + "disable_on", true, okTwice, off, 1, flags(false, false)},
+		"safe_disable_off":                {safe + "disable_off", false, okTwice, off, 1, flags(false, false)},
+		"parental_enable_off":             {parent + "enable_off", false, okTwice, on, 1, flags(false, true)},
+		"parental_enable_on":              {parent + "enable_on", true, okTwice, on, 1, flags(false, true)},
+		"parental_disable_on":             {parent + "disable_on", true, okTwice, off, 1, flags(false, false)},
+		"parental_disable_off":            {parent + "disable_off", false, okTwice, off, 1, flags(false, false)},
+		"rewrite_list":                    {rewrite + "list", false, ok, listBody, 0, list(initial...)},
+		"rewrite_add_enabled_null":        {rewrite + "add_enabled_null", false, ok, "", 1, added("true")},
+		"rewrite_add_enabled_false":       {rewrite + "add_enabled_false", false, ok, "", 1, added("false")},
+		"rewrite_add_enabled_true":        {rewrite + "add_enabled_true", false, ok, "", 1, added("true")},
+		"rewrite_delete":                  {rewrite + "delete", false, ok, "", 1, list(oracleRewriteExample, oracleRewriteDisabled)},
+		"rewrite_update_enabled_null":     {rewrite + "update_enabled_null", false, ok, "", 1, updated("true")},
+		"rewrite_update_enabled_false":    {rewrite + "update_enabled_false", false, ok, "", 1, updated("false")},
+		"rewrite_update_enabled_true":     {rewrite + "update_enabled_true", false, ok, "", 1, updated("true")},
+		"rewrite_add_error":               {rwErr + "add_error", false, bad, oracleDecodeError + "rewriteEntryJSON\n", 0, list(initial...)},
+		"rewrite_add_invalid_cname":       {rwErr + "add_error_invalid_cname", false, bad, badCNAME, 0, list(initial...)},
+		"rewrite_delete_error":            {rwErr + "delete_error", false, bad, oracleDecodeError + "rewriteEntryJSON\n", 0, list(initial...)},
+		"rewrite_update_error":            {rwErr + "update_error", false, bad, oracleDecodeError + "rewriteUpdateJSON\n", 0, list(initial...)},
+		"rewrite_update_error_target":     {rwErr + "update_error_target", false, bad, "target rule not found\n", 0, list(initial...)},
+		"rewrite_settings": {
+			"TestDNSFilter_HandleRewriteSettings/register+update", false,
+			[]int{http.StatusOK, http.StatusOK, http.StatusOK}, on, 1, rwSettings,
+		},
+	}
+}
+
+func TestHomeFilteringRoutesOracle(t *testing.T) {
+	if os.Getenv("AGH_HOME_FILTERING_ROUTES_ORACLE") != "1" {
+		t.Skip("run through rust/oracle/home/profile_oracle.go")
+	}
+
+	casesPath := os.Getenv("AGH_HOME_FILTERING_ROUTES_CASES")
+	require.NotEmpty(t, casesPath)
+	casesFile, err := os.Open(casesPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, casesFile.Close()) })
+
+	want := filteringOracleExpectations()
+	require.Len(t, want, 28)
+
+	seen := map[string]struct{}{}
+	scanner := bufio.NewScanner(casesFile)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	for scanner.Scan() {
+		var oracleCase filteringOracleCase
+		require.NoError(t, json.Unmarshal(scanner.Bytes(), &oracleCase))
+
+		_, duplicate := seen[oracleCase.ID]
+		require.Falsef(t, duplicate, "duplicate filtering case %q", oracleCase.ID)
+		seen[oracleCase.ID] = struct{}{}
+
+		wantCase, ok := want[oracleCase.ID]
+		require.Truef(t, ok, "unknown filtering case %q", oracleCase.ID)
+		require.Equal(t, wantCase.goCase, oracleCase.GoCase)
+
+		runFilteringOracleCase(t, oracleCase, wantCase)
+	}
+	require.NoError(t, scanner.Err())
+	require.Len(t, seen, len(want))
+}
+
+// runFilteringOracleCase sends the requests of one case to a fresh filter.
+func runFilteringOracleCase(t *testing.T, c filteringOracleCase, want filteringOracleExpected) {
+	t.Helper()
+
+	applyCalls := 0
+	mux := http.NewServeMux()
+	d, err := New(&Config{
+		Logger: testLogger,
+		ConfModifier: &aghtest.ConfigModifier{OnApply: func(_ context.Context) {
+			applyCalls++
+		}},
+		HTTPReg: aghhttp.NewDefaultRegistrar(mux, func(_ string, h http.HandlerFunc) http.Handler {
+			return h
+		}),
+		DataDir:             t.TempDir(),
+		SafeBrowsingEnabled: want.start && strings.HasPrefix(c.ID, "safe_"),
+		ParentalEnabled:     want.start && strings.HasPrefix(c.ID, "parental_"),
+		Rewrites: []*LegacyRewrite{
+			{Domain: "example.local", Answer: "example.rewrite", Enabled: true},
+			{Domain: "one.local", Answer: "one.rewrite", Enabled: true},
+			{Domain: "disabled.local", Answer: "disabled.rewrite", Enabled: false},
+		},
+	}, nil)
+	require.NoError(t, err)
+	t.Cleanup(d.Close)
+
+	d.RegisterFilteringHandlers()
+
+	observation := filteringOracleObservation{
+		ID:          c.ID,
+		GoCase:      c.GoCase,
+		StateBefore: filteringOracleSnapshot(d),
+	}
+
+	var statuses []int
+	for _, request := range c.Requests {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(request.Method, request.Path, strings.NewReader(request.Body)))
+
+		statuses = append(statuses, w.Code)
+		observation.Responses = append(observation.Responses, filteringOracleResponse{
+			Status:  w.Code,
+			Headers: w.Header().Clone(),
+			Body:    w.Body.String(),
+		})
+	}
+	observation.ApplyCalls = applyCalls
+	observation.StateAfter = filteringOracleSnapshot(d)
+
+	line, err := json.Marshal(observation)
+	require.NoError(t, err)
+	fmt.Printf("AGH_HOME_FILTERING_ROUTES_ORACLE\t%s\n", line)
+
+	require.Equalf(t, want.statuses, statuses, "case %q", c.ID)
+	require.Equalf(t, want.lastBody, observation.Responses[len(statuses)-1].Body, "case %q", c.ID)
+	require.Equalf(t, want.applyCalls, applyCalls, "case %q", c.ID)
+	require.Equalf(t, want.after, observation.StateAfter, "case %q", c.ID)
+}
+
+func filteringOracleSnapshot(d *DNSFilter) (state filteringOracleState) {
+	d.confMu.RLock()
+	defer d.confMu.RUnlock()
+
+	state = filteringOracleState{
+		SafeBrowsing:    d.conf.SafeBrowsingEnabled,
+		Parental:        d.conf.ParentalEnabled,
+		RewritesEnabled: d.conf.RewritesEnabled,
+	}
+	for _, rw := range d.conf.Rewrites {
+		state.Rewrites = append(state.Rewrites, fmt.Sprintf("%s>%s:%t", rw.Domain, rw.Answer, rw.Enabled))
+	}
+
+	return state
+}
