@@ -23,9 +23,11 @@ Status: WIP. This crate currently ports the first runtime `CheckHost` slice.
   `rust/oracle/filtering` cases with their Go goldens.
 - `cargo fmt --manifest-path rust/Cargo.toml --all -- --check` — PASS.
 - `cargo clippy --manifest-path rust/Cargo.toml -p agh-filtering --all-targets -- -D warnings` — PASS.
+- `cargo check --manifest-path rust/Cargo.toml -p agh-filtering --target aarch64-unknown-linux-gnu` — PASS.
 
-Cargo test and clippy were run through `sh rust/tools/slot.sh cargo ...` with
-`RUSTUP_TOOLCHAIN=1.97` and `CARGO_BUILD_JOBS=2`.
+Cargo test, clippy, and the aarch64 check were run through
+`sh rust/tools/slot.sh cargo ...` with `RUSTUP_TOOLCHAIN=1.97` and
+`CARGO_BUILD_JOBS=2`.
 
 ## Remaining work
 
@@ -41,7 +43,7 @@ Cargo test and clippy were run through `sh rust/tools/slot.sh cargo ...` with
   cases and error-path coverage.
 - Port legacy rewrite precedence/exceptions and rule-list update/storage cases.
 - Run full Go-test mapping, differential fuzz for 600 seconds, `fmt --check`,
-  workspace tests, workspace clippy, and the aarch64 check.
+  workspace tests, and workspace clippy.
 - Independent review is pending.
 
 This handoff does not claim scope 7 parity or completion.
