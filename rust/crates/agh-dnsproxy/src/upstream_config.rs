@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use agh_dnscrypt::{Stamp, StampProtocol, Transport as DnsCryptTransport};
@@ -316,6 +317,30 @@ pub async fn upstream_from_address_with_bootstrap(
         dnscrypt_udp_size,
         deadline,
         Some(bootstrap),
+    )
+    .await
+}
+
+/// Builds an upstream from an owned resolver.  This compatibility scaffold
+/// currently delegates to the eager borrowed constructor; lazy lookup during
+/// exchange is pending test-first implementation.
+pub async fn upstream_from_address_with_owned_bootstrap(
+    address: &str,
+    tls: ClientConfig,
+    doh_version: DohVersion,
+    dnscrypt_transport: DnsCryptTransport,
+    dnscrypt_udp_size: usize,
+    deadline: Duration,
+    bootstrap: Arc<dyn BootstrapResolver>,
+) -> Result<Box<dyn Upstream>, Error> {
+    upstream_from_address_with_bootstrap(
+        address,
+        tls,
+        doh_version,
+        dnscrypt_transport,
+        dnscrypt_udp_size,
+        deadline,
+        bootstrap.as_ref(),
     )
     .await
 }

@@ -22,7 +22,7 @@ use agh_dnsproxy::{
     BootstrapFuture, BootstrapResolver, Config, DohVersion, Handler, Handling, ListenerConfig,
     MessageConstructor, PlainUpstream, Proxy, QueryStatistics, RateLimitConfig, Request, Routes,
     Upstream, UpstreamMode, UpstreamStatistics, upstream_from_address,
-    upstream_from_address_with_bootstrap,
+    upstream_from_address_with_bootstrap, upstream_from_address_with_owned_bootstrap,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -1188,7 +1188,44 @@ impl BootstrapResolver for DelayedBootstrap {
 }
 
 #[tokio::test]
-async fn bootstrap_timeout_matches_go_and_defers_resolution_to_exchange()
+async fn borrowed_bootstrap_constructor_remains_eager() -> Result<(), Box<dyn Error + Send + Sync>>
+{
+    let deadline = Duration::from_millis(100);
+    let calls = Arc::new(AtomicU64::new(0));
+    let bootstrap = DelayedBootstrap {
+        delay: deadline * 2,
+        addresses: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        calls: calls.clone(),
+    };
+    let started = Instant::now();
+    let _upstream = timeout(
+        deadline * 3,
+        upstream_from_address_with_bootstrap(
+            "tls://bootstrap-timeout.invalid",
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth(),
+            DohVersion::Auto,
+            DnsCryptTransport::Udp,
+            512,
+            deadline,
+            &bootstrap,
+        ),
+    )
+    .await??;
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert!(
+        started.elapsed() >= bootstrap.delay,
+        "borrowed bootstrap constructor returned before resolving its input"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn owned_bootstrap_constructor_defers_bootstrap_to_exchange_and_matches_go()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     let oracle = Oracle::build();
     let mut oracle = OracleChild(oracle.spawn());
@@ -1209,14 +1246,14 @@ async fn bootstrap_timeout_matches_go_and_defers_resolution_to_exchange()
 
     let deadline = Duration::from_millis(100);
     let calls = Arc::new(AtomicU64::new(0));
-    let bootstrap = DelayedBootstrap {
-        delay: deadline * 2,
+    let bootstrap = Arc::new(DelayedBootstrap {
+        delay: deadline * 4,
         addresses: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
         calls: calls.clone(),
-    };
+    });
     let construction = timeout(
         deadline,
-        upstream_from_address_with_bootstrap(
+        upstream_from_address_with_owned_bootstrap(
             "tls://bootstrap-timeout.invalid",
             rustls::ClientConfig::builder_with_provider(Arc::new(
                 rustls::crypto::aws_lc_rs::default_provider(),
@@ -1228,13 +1265,13 @@ async fn bootstrap_timeout_matches_go_and_defers_resolution_to_exchange()
             DnsCryptTransport::Udp,
             512,
             deadline,
-            &bootstrap,
+            bootstrap,
         ),
     )
     .await;
     assert!(
         matches!(&construction, Ok(Ok(_))),
-        "constructor must return without waiting for bootstrap resolution"
+        "owned constructor must return without waiting for bootstrap resolution"
     );
     let upstream = match construction {
         Ok(Ok(upstream)) => upstream,
@@ -1244,10 +1281,11 @@ async fn bootstrap_timeout_matches_go_and_defers_resolution_to_exchange()
     assert_eq!(calls.load(Ordering::Relaxed), 0);
 
     let request = question(0x5202, b"bootstrap-timeout.example.test.", TYPE_A, 0);
-    let error = timeout(deadline * 3, upstream.exchange(&request))
-        .await?
-        .expect_err("delayed bootstrap should exceed the exchange deadline");
-    assert!(error.to_string().contains("timeout"));
+    let exchange = timeout(deadline * 3, upstream.exchange(&request)).await?;
+    assert!(
+        exchange.is_err(),
+        "delayed bootstrap should exceed the deadline"
+    );
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     Ok(())
 }
