@@ -30,7 +30,7 @@ pub struct LogEntry {
 }
 
 /// Search parameters for query log memory records.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchParams {
     /// Case insensitive substring in host, client ID, or client IP.
     pub term: Option<String>,
@@ -42,6 +42,18 @@ pub struct SearchParams {
     pub offset: usize,
     /// Maximum number of records to return.  Zero returns no entries.
     pub limit: usize,
+}
+
+impl Default for SearchParams {
+    fn default() -> Self {
+        Self {
+            term: None,
+            reason: None,
+            older_than: None,
+            offset: 0,
+            limit: 500,
+        }
+    }
 }
 
 /// A search page and its oldest returned timestamp.

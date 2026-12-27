@@ -96,3 +96,26 @@ fn ignored_hosts_and_client_ids_suppress_logging() {
     assert!(!log.should_log("public.example", &ids, &[], &["private-client".to_owned()]));
     assert!(log.should_log("public.example", &[], &[], &[]));
 }
+
+#[test]
+fn default_search_limit_matches_go_default() {
+    let mut log = QueryLog::new(QueryLogConfig {
+        enabled: true,
+        file_enabled: false,
+        mem_size: 501,
+    });
+    for time in 0..501 {
+        log.add(
+            format!("host-{time}.example"),
+            "192.0.2.1",
+            "",
+            "NotFilteredNotFound",
+            time,
+        );
+    }
+
+    let result = log.search(&SearchParams::default());
+    assert_eq!(result.entries.len(), 500);
+    assert_eq!(result.entries[0].time, 500);
+    assert_eq!(result.oldest, Some(1));
+}
