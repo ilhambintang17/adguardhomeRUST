@@ -16,7 +16,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 
 use crate::{Protocol, Proxy, Request};
@@ -24,6 +24,7 @@ use crate::{Protocol, Proxy, Request};
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Go sets no limit; this one only drops clients that never finish a request.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(60);
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 const DNS_MESSAGE: &str = "application/dns-message";
 
 pub(crate) async fn serve_https(proxy: Arc<Proxy>, listener: TcpListener, tls: TlsAcceptor) {
@@ -32,9 +33,13 @@ pub(crate) async fn serve_https(proxy: Arc<Proxy>, listener: TcpListener, tls: T
         tokio::select! {
             biased;
             _ = children.join_next(), if !children.is_empty() => {}
-            incoming = listener.accept() => {
-                let Ok((stream, peer)) = incoming else { return };
-                children.spawn(connection(proxy.clone(), stream, peer, tls.clone()));
+            incoming = listener.accept() => match incoming {
+                Ok((stream, peer)) => {
+                    children.spawn(connection(proxy.clone(), stream, peer, tls.clone()));
+                }
+                // Such as running out of descriptors. Go's server waits and
+                // tries again.
+                Err(_) => sleep(ACCEPT_RETRY).await,
             }
         }
     }
