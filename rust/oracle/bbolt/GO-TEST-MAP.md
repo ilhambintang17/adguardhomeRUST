@@ -46,8 +46,9 @@ passes. Rust RED on `4144539c` aborted at the 256 MiB limit trying to allocate
 only bucket headers for disk-backed buckets and only inline descriptor tables
 and nested bucket headers for inline buckets. Package all-targets passes (9
 unit, 21 DB, 4 gob, 1 ignored), as do fmt check, Clippy `-D warnings`, and
-AArch64 check. A fresh 600-second file-script differential fuzz run on this
-source is in progress and is not yet evidence of PASS.
+AArch64 check. Fresh file-script differential fuzz on source commit `fab1f33a`
+passes in 609.43 s: seed `2026122601`, 503 files, 1,061,441 script lines,
+0 differences/errors.
 
 The disk lookup compares only branch/leaf key ranges needed for binary search,
 then reads the selected key and value. Checked arithmetic and logical

@@ -305,6 +305,10 @@ GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validat
   `--all-targets` passes (9 unit, 21 DB, 4 gob; 1 ignored), fmt check passes,
   Clippy `-D warnings` passes, and the package AArch64 check passes. All Rust
   commands used `rust/tools/slot.sh`, toolchain 1.97, and two build jobs.
-- Fresh post-fix file-script differential fuzz with seed `2026122601` and
-  `AGH_FUZZ_SECS=600` is running on the current source. Do not mark it PASS
-  until the process exits and exact duration/counters are recorded.
+- Fresh post-fix file-script differential fuzz on source commit `fab1f33a`
+  passes: 609.43 s, seed `2026122601`, 503 files, 1,061,441 script lines,
+  0 differences/errors. Exact command:
+
+  ```sh
+  rtk env AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-bucket-p2-tmp GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-bucket-p2-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
+  ```
