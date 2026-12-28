@@ -488,6 +488,14 @@ Differential fuzz against Go, 0 differences:
   loopback binds are denied; `unshare -Urnm` and `rootlesskit unshare -nm`
   also failed with `Operation not permitted`. The historical successful
   namespace baseline above is not a fresh run.
+- A possible nondeterminism path is unproven: mutating Go handlers enqueue
+  `EnableFilters(true)` (for example `http.go:169`, `254`, `336`, `358`,
+  `484`), while the oracle later calls `EnableFilters(false)`. Both paths build
+  in `initFiltering`; construction occurs before `engineLock` is acquired for
+  publication (`internal/filtering/filtering.go:870–893`). An older queued
+  snapshot could therefore publish after the synchronous rebuild if its build
+  finishes later. Do not attribute the missing sequence-185 mismatch to this
+  path without a reproducible exact replay.
 - Exact fresh baseline attempt:
   `rtk env TMPDIR=/tmp/agh-filtering-s7-resume-tmp GOCACHE=/tmp/agh-filtering-s7-resume-gocache go test -count=1 ./rust/oracle/filtering ./internal/filtering/...`
   exited 1. `hashprefix`, `rewrite`, and `safesearch` passed; filtering,
