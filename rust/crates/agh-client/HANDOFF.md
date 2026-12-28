@@ -97,8 +97,10 @@ DHCP panic-path ordering follow-up:
 - Added test-only regression
   `storage::tests::update_dhcp_clears_stale_source_before_panicking_lease_provider`.
   It catches the provider panic and checks that stale DHCP data is gone while a
-  separate ARP source survives. The expected RED run has not happened; no
-  production change has been made.
+  separate ARP source survives. An independent review flagged that the first
+  version called the private helper directly; it now installs a panicking
+  `ClientDhcp` provider and exercises public `Storage::update_dhcp()` instead.
+  The expected RED run has not happened; no production change has been made.
 - The coordinator's DHCP fuzz campaign owns the Cargo lane. After release, run
   the focused test RED, move `clear_source` before the provider call without
   changing lock order, rerun focused GREEN and package gates. The 600-second

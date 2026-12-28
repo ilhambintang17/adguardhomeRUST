@@ -775,6 +775,22 @@ mod tests {
         fn clear_cache(&self, _config: &Opaque) {}
     }
 
+    struct PanickingDhcp;
+
+    impl ClientDhcp for PanickingDhcp {
+        fn leases(&self) -> Vec<(Addr, String)> {
+            panic!("DHCP lease provider panicked")
+        }
+
+        fn host_by_ip(&self, _ip: &Addr) -> Option<String> {
+            None
+        }
+
+        fn mac_by_ip(&self, _ip: &Addr) -> Option<Vec<u8>> {
+            None
+        }
+    }
+
     #[test]
     fn update_dhcp_holds_state_lock_while_reading_leases() {
         let mut config = StorageConfig::new(Arc::new(TestUpstreams));
@@ -801,6 +817,7 @@ mod tests {
     #[test]
     fn update_dhcp_clears_stale_source_before_panicking_lease_provider() {
         let mut config = StorageConfig::new(Arc::new(TestUpstreams));
+        config.dhcp = Arc::new(PanickingDhcp);
         config.runtime_source_dhcp = true;
         let Ok(storage) = Storage::new(config) else {
             panic!("creating storage failed");
@@ -827,7 +844,7 @@ mod tests {
         }
 
         let panic = catch_unwind(AssertUnwindSafe(|| {
-            storage.update_dhcp_with(|| panic!("DHCP lease provider panicked"));
+            storage.update_dhcp();
         }));
         assert!(panic.is_err(), "lease-provider panic should propagate");
 
