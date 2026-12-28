@@ -5,11 +5,13 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/aghtest"
 	"github.com/AdguardTeam/AdGuardHome/internal/client"
+	"github.com/AdguardTeam/AdGuardHome/internal/dhcpsvc"
 	"github.com/AdguardTeam/AdGuardHome/internal/whois"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
 	"github.com/AdguardTeam/golibs/netutil"
@@ -160,5 +162,104 @@ func TestClientARPRefreshOracle(t *testing.T) {
 		t.Fatal("refreshed ARP neighbor is missing")
 	} else if source, host := got.Info(); source != client.SourceARP || host != "second-host" {
 		t.Fatalf("refreshed ARP info = %v, %q", source, host)
+	}
+}
+
+type serializedLeaseDHCP struct {
+	ip            netip.Addr
+	calls         atomic.Uint32
+	firstStarted  chan struct{}
+	releaseFirst  chan struct{}
+	secondStarted chan struct{}
+}
+
+func (d *serializedLeaseDHCP) Leases() []*dhcpsvc.Lease {
+	switch d.calls.Add(1) {
+	case 1:
+		close(d.firstStarted)
+		<-d.releaseFirst
+		return []*dhcpsvc.Lease{{IP: d.ip, Hostname: "first-snapshot"}}
+	case 2:
+		close(d.secondStarted)
+		return []*dhcpsvc.Lease{{IP: d.ip, Hostname: "second-snapshot"}}
+	default:
+		panic("unexpected DHCP lease read")
+	}
+}
+
+func (d *serializedLeaseDHCP) HostByIP(netip.Addr) string          { return "" }
+func (d *serializedLeaseDHCP) MACByIP(netip.Addr) net.HardwareAddr { return nil }
+
+func TestClientUpdateDHCPSerializesLeaseReads(t *testing.T) {
+	ctx := context.Background()
+	ip := netip.MustParseAddr("192.0.2.12")
+	dhcp := &serializedLeaseDHCP{
+		ip:            ip,
+		firstStarted:  make(chan struct{}),
+		releaseFirst:  make(chan struct{}),
+		secondStarted: make(chan struct{}),
+	}
+	s, err := client.NewStorage(ctx, &client.StorageConfig{
+		BaseLogger:        slogutil.NewDiscardLogger(),
+		Logger:            slogutil.NewDiscardLogger(),
+		Clock:             timeutil.SystemClock{},
+		DHCP:              dhcp,
+		RuntimeSourceDHCP: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := s.Shutdown(ctx); err != nil {
+			t.Errorf("shutting down client storage: %v", err)
+		}
+	}()
+
+	firstDone := make(chan struct{})
+	go func() {
+		s.UpdateDHCP(ctx)
+		close(firstDone)
+	}()
+	select {
+	case <-dhcp.firstStarted:
+	case <-time.After(time.Second):
+		t.Fatal("first DHCP refresh did not read leases")
+	}
+
+	secondReady := make(chan struct{})
+	startSecond := make(chan struct{})
+	secondDone := make(chan struct{})
+	go func() {
+		close(secondReady)
+		<-startSecond
+		s.UpdateDHCP(ctx)
+		close(secondDone)
+	}()
+	<-secondReady
+	// The worker waits at this gate until the first refresh is blocked in Leases.
+	close(startSecond)
+
+	readOverlapped := false
+	select {
+	case <-dhcp.secondStarted:
+		readOverlapped = true
+	case <-time.After(2 * time.Second):
+	}
+	close(dhcp.releaseFirst)
+
+	for name, done := range map[string]<-chan struct{}{"first": firstDone, "second": secondDone} {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("%s DHCP refresh did not finish", name)
+		}
+	}
+	if readOverlapped {
+		t.Fatal("second DHCP refresh read leases before the first refresh finished")
+	}
+	if got := s.ClientRuntime(ip); got == nil {
+		t.Fatal("runtime client is missing")
+	} else if source, host := got.Info(); source != client.SourceDHCP || host != "second-snapshot" {
+		t.Fatalf("final DHCP runtime info = %v, %q", source, host)
 	}
 }

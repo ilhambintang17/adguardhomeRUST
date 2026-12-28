@@ -59,6 +59,36 @@ address processor uses cache size 10000, TTL 1 h, WHOIS defaults
 - `fmt --check`, `clippy -p agh-client --all-targets -- -D warnings`,
   `cargo test -p agh-client`, aarch64 `cargo check -p agh-client`: passed.
 
+DHCP refresh serialization follow-up:
+
+- Go `Storage.UpdateDHCP` reads `DHCP.Leases()` while holding the storage
+  mutex. Rust now holds its state mutex before reading the lease snapshot too,
+  so concurrent refreshes cannot apply older data after newer data.
+- `rust/oracle/client/address_processing_test.go::TestClientUpdateDHCPSerializesLeaseReads`
+  uses a start gate for the second refresh while the first is blocked in
+  `Leases`; it passed three focused runs and the full Go oracle package.
+- `storage::tests::update_dhcp_holds_state_lock_while_reading_leases` uses a
+  private snapshot closure and `try_lock` to verify lock ownership without a
+  scheduling window. It failed RED when the closure ran before the state lock
+  and passed GREEN after restoring the Go-compatible lock order.
+- Exact Rust commands: `cargo test -p agh-client --lib
+  storage::tests::update_dhcp_holds_state_lock_while_reading_leases -- --exact
+  --nocapture` (RED: 0 passed, 1 failed; GREEN: 1 passed).
+- Final package gates passed after the regression change: `GOCACHE=/tmp/agh-client-gocache
+  RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh rust/tools/slot.sh cargo test
+  --manifest-path rust/Cargo.toml -p agh-client --all-targets` (26 unit, 1
+  short fuzz, 1 Go cases, 6 identity, 5 IPSET, 1 oracle, 9 storage tests);
+  `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh rust/tools/slot.sh cargo fmt
+  --manifest-path rust/Cargo.toml -p agh-client -- --check`,
+  `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh rust/tools/slot.sh cargo
+  clippy --manifest-path rust/Cargo.toml -p agh-client --all-targets --
+  -D warnings`, and `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh
+  rust/tools/slot.sh cargo check --manifest-path rust/Cargo.toml -p agh-client
+  --target aarch64-unknown-linux-gnu` passed. The initial all-targets run without
+  a temporary `GOCACHE` could not write the host Go cache; the rerun above passed.
+- The final 600-second differential fuzz run is still pending independent
+  review of this change.
+
 The upstream parser in the tests is a fake that only rejects `bad://`; the real
 parser's error texts are not covered.
 
@@ -68,6 +98,8 @@ parser's error texts are not covered.
 - Threaded shutdown under load, the TCP WHOIS dialer against a live socket, and
   any integration with dnsforward, DHCP or filtering.
 - Workspace-wide test and clippy.
+- The post-change 600-second differential fuzz run is pending independent
+  review of the deterministic lock-order regression.
 
 ## IPSET notes (unchanged)
 

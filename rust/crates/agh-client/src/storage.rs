@@ -606,12 +606,17 @@ impl Storage {
 
     /// Reads the DHCP leases into the runtime clients, if they are a source.
     pub fn update_dhcp(&self) {
+        self.update_dhcp_with(|| self.shared.dhcp.leases());
+    }
+
+    fn update_dhcp_with(&self, leases: impl FnOnce() -> Vec<(Addr, String)>) {
         if !self.shared.runtime_source_dhcp {
             return;
         }
 
-        let leases = self.shared.dhcp.leases();
         let mut state = self.state();
+        // Go serializes reading the snapshot with replacing runtime DHCP data.
+        let leases = leases();
         state.runtime.clear_source(Source::Dhcp);
         for (ip, host) in leases {
             state.runtime.set_info(ip, Source::Dhcp, vec![host]);
@@ -737,5 +742,56 @@ impl AddressUpdater for Storage {
         }
 
         state.runtime.set_whois(ip.clone(), info.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::TryLockError;
+
+    use super::*;
+
+    struct TestUpstreams;
+
+    impl ClientUpstreams for TestUpstreams {
+        fn validate(&self, _upstreams: &[String]) -> Result<(), Error> {
+            Ok(())
+        }
+
+        fn build(
+            &self,
+            _upstreams: &[String],
+            _common: &CommonUpstreamConfig,
+            _cache_enabled: bool,
+            _cache_size: u32,
+            _client_name: &str,
+        ) -> Option<Opaque> {
+            None
+        }
+
+        fn clear_cache(&self, _config: &Opaque) {}
+    }
+
+    #[test]
+    fn update_dhcp_holds_state_lock_while_reading_leases() {
+        let mut config = StorageConfig::new(Arc::new(TestUpstreams));
+        config.runtime_source_dhcp = true;
+        let Ok(storage) = Storage::new(config) else {
+            panic!("creating storage failed");
+        };
+
+        let mut observed_locked_state = false;
+        storage.update_dhcp_with(|| {
+            observed_locked_state = matches!(
+                storage.shared.state.try_lock(),
+                Err(TryLockError::WouldBlock)
+            );
+            Vec::new()
+        });
+
+        assert!(
+            observed_locked_state,
+            "DHCP leases were read outside the state lock"
+        );
     }
 }

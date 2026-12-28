@@ -41,4 +41,12 @@ Fixed input cases are in `cases.jsonl`; `cases_test.go` asserts persistent add/u
 `gotests_test.go` records one case per line in `gotests.golden.jsonl`
 (`go_test`, `case`, ordered `ops` with arguments and `out`). Client UID `n` is
 `00000000-0000-7000-8000-%012d`.
+
+`address_processing_test.go::TestClientUpdateDHCPSerializesLeaseReads` is a
+direct live-Go concurrency check: a gated second refresh cannot read its lease
+snapshot until the first refresh has updated runtime state. Rust verifies the
+same lock ordering deterministically in
+`agh-client/src/storage.rs::storage::tests::update_dhcp_holds_state_lock_while_reading_leases`;
+the injected lease-snapshot closure asserts that the state mutex is already
+held.
 Run: `go test ./rust/oracle/client` (`ORACLE_REGEN=1` rewrites the file).
