@@ -182,6 +182,10 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Independent bbolt review found a second P2: `NO_FREELIST` traversal allocates full bucket values although Go reads only the bucket header (and inline node when needed). Coordinator stopped its candidate fuzz at exit 130 after the finding; no PASS is claimed. The lane is back with bbolt for a Go-readable bucket-valued large/sparse regression and bounded fix, then fresh author/coordinator fuzz and review.
 - Three subagents are active: bbolt bucket-value fix author; Scope 8 client panic-order fix author; Scope 4 config legacy-file test author. Root keeps the sole Cargo lane serialized and updates the mirror after commits.
 
+### Update 2026-12-28 23:40 +07
+
+- Coordinator reproduced the bucket-value RED on `4144539c`: Go oracle PASS; bounded Rust child aborts trying to allocate 536,870,912 bytes. The author now owns the Cargo lane for the fix. Do not reuse the earlier 600.65 s fuzz as final evidence; new source requires a fresh 600 s differential run.
+
 ## Stop checkpoint 2026-12-28 20:05 +07
 
 - All three subagents were stopped on user request. No Cargo/Rust/Go process remained. Root `rust-rewrite` is clean at `6a44f365`; bbolt is merged at `d06edfb2`.
