@@ -177,6 +177,11 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - bbolt descriptor validation changed after its first 601.15 s fuzz. Author has a fresh 600 s campaign running on `bb49e98a`; coordinator must rerun the final source gates and fuzz after it completes.
 - Scope 6 DHCP fuzz is PASS (603.97 s, 11,400 sequences, 396,106 steps, 193,525 writes, zero panics/differences). Scope 5 Go IPv6 oracle also passes in an isolated rootless namespace.
 
+### Update 2026-12-28 23:34 +07
+
+- Independent bbolt review found a second P2: `NO_FREELIST` traversal allocates full bucket values although Go reads only the bucket header (and inline node when needed). Coordinator stopped its candidate fuzz at exit 130 after the finding; no PASS is claimed. The lane is back with bbolt for a Go-readable bucket-valued large/sparse regression and bounded fix, then fresh author/coordinator fuzz and review.
+- Three subagents are active: bbolt bucket-value fix author; Scope 8 client panic-order fix author; Scope 4 config legacy-file test author. Root keeps the sole Cargo lane serialized and updates the mirror after commits.
+
 ## Stop checkpoint 2026-12-28 20:05 +07
 
 - All three subagents were stopped on user request. No Cargo/Rust/Go process remained. Root `rust-rewrite` is clean at `6a44f365`; bbolt is merged at `d06edfb2`.
