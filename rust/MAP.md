@@ -198,3 +198,27 @@ Three active agent roles: Scope 8 author, Scope 5 author, Scope 7 author/reviewe
 | 5 DNSCrypt | `977b5d10` | Go wildcard-safety RED/GREEN passes in isolated loopback namespace. | Independent review, Rust regression/gates, 600 s fuzz. |
 | 7 filtering | `aaf394a7` | Static audit only; sequence-185 mismatch remains unproven, with no payload. | Replay/fuzz/gates when Cargo is released. |
 | 4 config | `47f95c4` | Go baseline and review MERGE. | Exact Rust RED/GREEN and gates after Scope 8. |
+
+## Latest stop checkpoint (after agents stopped)
+
+| Scope | Current worktree / commit | Current status | Next action |
+|---|---|---|---|
+| 0 harness | root `rust-rewrite` `c6ace9d0` | `features.py` is 1/447; bbolt proof is merged. | Keep feature rows tied to concrete current tests; update as coordinator proves each row. |
+| 1, 1b, 11 | main branch; existing crates | Previously merged foundations. | Read each crate HANDOFF; revalidate only stale/post-change claims. |
+| 2 | `.worktrees/s2-urlfilter` `78a58ce7` | URLFilter work shares this branch with Scope4 config. | Inspect `agh-urlfilter/HANDOFF.md`; finish open review, memory, fuzz and performance proofs. |
+| 3 | `.worktrees/s3-dnsproxy` `b54f68e8` | Unmerged DNSProxy base; full integration/gates remain open. | Read crate HANDOFF, then complete coordinator checks and independent review. |
+| 3b | merged `e66b4bc5` | Coordinator bbolt tests and 603.75 s fuzz PASS. | Preserve evidence; AArch64/workspace blockers are recorded. |
+| 4 | `.worktrees/s2-urlfilter` `78a58ce7`; `.worktrees/prep-config` `4ca78466` | Config mapping/oracle work; current Rust RED/GREEN not done. | Run exact historical-helper RED, restore current source, prove GREEN, then gates/fuzz. |
+| 5 | `.worktrees/s5-dnscrypt` `d5cc21bf`; DNSProxy `s3-dnsproxy` | DNSCrypt FQDN fixture WIP saved. Agent's package/workspace/lint/AArch64 claims are not coordinator-verified; 600 s fuzz stopped at ~5 min, exit 130. | Coordinator rerun claimed passes and fresh full 600 s UDP/TCP fuzz; review independently. Continue encrypted transports. |
+| 6, 8 | `.worktrees/prep-dhcp` `c36863ac` | Intentional RED-order WIP; no test on current commit. Last committed source fix is `ae1b4875`. | Prove exact RED, restore Go ordering, prove GREEN, coordinator gates/fuzz. DHCP namespace/veth remains open. |
+| 7 | `.worktrees/prep-runtime` `068a3630` | New unload test/map only, unrun; sequence 185 unresolved. | Verify test when Cargo lane opens; resolve replay from evidence, no speculative source fix. |
+| 9 | `.worktrees/s1-json` `160f1eaf` | Querylog/stats work exists but current gates/fuzz remain open. | Use each crate HANDOFF and coordinator-rerun current commit. |
+| 10 | `.worktrees/s1-os` `87ee56ec` | Custom ClientID route fix reviewed; outer-router wiring remains open. | Wire matched-route info in Scope12, then rerun listener/package/fuzz gates. |
+| 12 | `.worktrees/s-sys` `5b05a280` | Root WIP HTTP foundation. Go oracle passed; current Rust tests after final changes unrun. | Continue the full home/auth/API/runtime/app rewrite and close review findings in crate HANDOFF. |
+| 13 | all scopes | Open. | Finish replay, protocol million-query diff, Playwright, DHCP, 1-hour parser fuzz, 2-hour soak, audits, and performance per §9. |
+
+### CodeGraph map status
+
+CodeGraph was used to trace Scope12 Go middleware/handler flow and to inspect key DHCP, client/querylog, DNSForward and filtering symbols. This is not yet a complete inventory of every in-scope Go file or test. The Go→Rust mapping remains partial: `internal/home:web.initHandlers` maps partly to `agh-home::{web, http::mux, http::files}`; body-limit functions map to `web::body_limit` and `http::server::convert`; `internal/aghhttp` maps to `agh-home::aghhttp`; DHCP `Interface`/`DHCPServer`, client `Storage`, querylog `QueryLog`, and filtering `DNSFilter` have candidate Rust crates, but each still needs full symbol/test mapping and current branch verification. See [PROMPT-NEXT-AI.md](PROMPT-NEXT-AI.md) for the required complete CodeGraph inventory procedure.
+
+All previous snapshots above are historical. Recheck every worktree with Git before using any older branch tip or active-agent assignment.

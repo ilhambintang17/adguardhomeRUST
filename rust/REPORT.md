@@ -439,3 +439,20 @@ Review independen `39b9c25f`: tanpa P1, tak ada jalan pintas sepihak antara `gos
 - Scope 8 author now owns the Cargo lane on `.worktrees/prep-dhcp` `ae1b4875`; test-first RED/GREEN and package gates are in progress, not yet reported.
 - Scope 5 `.worktrees/s5-dnscrypt` commit `977b5d10` adds a guarded Go-backed IPv6 wildcard-source regression. Go test-first run with the prior oracle failed at the wildcard safety guard; the guard and source/wire test pass in the isolated loopback namespace (0.005 s). Rust test, package gates, 600 s fuzz, and independent re-review are pending.
 - Scope 7 `.worktrees/prep-runtime` is clean at docs commit `aaf394a7`; static audit records the sequence-185 race as an unproven hypothesis only. Replay and parser/host/operations fuzz remain open. Scope 4 author has resumed waiting for the Cargo lane after Go baseline and independent review MERGE.
+
+## Stop checkpoint: latest root and agent work
+
+All subagents stopped at the user's request. Agent PASS claims below are author reports unless explicitly marked coordinator verified. No overall §9 claim is made.
+
+| Worktree / commit | Latest work and evidence | Unverified / next |
+|---|---|---|
+| root `rust-rewrite` `c6ace9d0` | Clean before this documentation update; `features.py` returned 1/447. | 446 feature rows are not marked proven. This is not a LOC percentage. |
+| `s-sys` `5b05a280` Scope12 | Root added HTTP/Web foundation and `rust/oracle/home`. Go oracle latest run PASS at 0.005 s, including 404/416 and handler cache override. An earlier Rust 404 test passed before later code/test edits. | Current 404/416/override tests are unrun. Review found `serveError` also clears `Content-Encoding`, `Etag`, and `Last-Modified`; Rust currently clears only `Cache-Control`. Encoded-slash test absent; Hyper frame-read errors still become EOF. All APIs/app/runtime/frontend and crate gates remain open. |
+| `s5-dnscrypt` `d5cc21bf` Scope5 | Agent fixed the FQDN in the IPv6 wildcard test and reports focused 1/1, all-targets 33 unit + 8 oracle, workspace test exit 0 via a no-skip namespace adapter, package fmt, Clippy and AArch64 PASS. | These are not coordinator reruns. Workspace fmt reported an unrelated formatting diff at `agh-user/tests/users.rs:222`. Fresh hostile UDP/TCP fuzz (`seed=1879181995`, exact test `hostile::hostile_packets_same_as_go`) was stopped at ~5 minutes, exit 130, with no final counters; no fuzz PASS. |
+| `prep-dhcp` `c36863ac` Scope8 client | Stop WIP intentionally moved `leases()` before `clear_source(Source::Dhcp)` to stage RED. | No test ran on this WIP. Last committed Go-compatible fix is `ae1b4875`/docs `8d7d7eeb`. Run exact RED, restore fixed order, prove GREEN, coordinator gates and fresh post-change fuzz. |
+| `prep-runtime` `068a3630` Scope7 | Added unload-derived-state Rust test and map/HANDOFF. Go `TestDNSFilter_Update/load_unload` has no assertions; Go source clears `RulesCount` and checksum. | Focused Go attempt was blocked before test startup by namespace permissions; Rust test unrun. Sequence 185 mismatch remains unresolved, original author output was lost; possible async race is only a hypothesis. |
+| `s2-urlfilter` `78a58ce7` Scope4 | Static config audit maps adjacent schema transitions 0→1 through 34→35, including 30→31 using v30 output. Worktree clean. | Historical Go baseline exists; no current Rust RED/GREEN or parser fuzz. Follow crate HANDOFF command after Cargo lane. |
+
+Other current worktree tips at stop: `s-bbolt` `da33b383` (already merged into root at `e66b4bc5`), `s3-dnsproxy` `b54f68e8`, `s1-os` `87ee56ec`, `s1-json` `160f1eaf`, `prep-config` `4ca78466`, `s1-base` `a500c4df`, and `harness` `8f492791`. Recheck all with Git; older entries in this report are historical.
+
+The prompt for the next AI, with exact restart rules, branch tips, priorities, resource limits and §9 requirements, is [PROMPT-NEXT-AI.md](PROMPT-NEXT-AI.md). The mirror push of current WIP commits remains pending; the user previously authorized pushing to the `mirror` remote without force.
