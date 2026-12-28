@@ -4,7 +4,7 @@
 
 - Hourly units, Go's `stats.db` (bbolt and gob through `agh-bbolt`), aggregation, the four routes, flush and clear.
 - `tests/oracle.rs` against Go (`rust/oracle/stats/diff`): command scripts over the routes, and database files read across both programs. `tests/core.rs`.
-- Added a Go-backed case that opens statistics with a nil ignored list and immediately GETs config. The current Rust behavior is expected to be RED until initial `ignored_nil` is fixed; the comparison and explicit assertion have not run because the Cargo lane is held.
+- Added a Go-backed case that opens statistics with a nil ignored list and immediately GETs config. The current WIP preserves that nil state and returns `ignored:null`; existing PUT cases preserve an explicit empty `ignored:[]`.
 - Go test map: `rust/oracle/stats/GO-TEST-MAP.md`.
 - 600 s differential fuzz of the route scripts: 16200 random cases, seed 1798395417, 0 differences. The file exchange test ran only for its default few seconds.
 - Passed: fmt check, workspace clippy `-D warnings`, crate tests, aarch64 check.
@@ -29,11 +29,18 @@
 
 - The hourly flush against a running Go process (read from the source only).
 - File errors of `tick`, `close` and `clear` (full disk, locked file).
-- A test seam and injected `tick` transaction-begin failure regression are now present; it has not run, and `tick` currently moves `state.current` before the injected begin callback returns.
+- An injected `tick` transaction-begin failure regression and seam are present. The test was RED before the fix (`current.id` changed from 500000 to 500001 on begin failure) and GREEN 1/1 after beginning the transaction before rotating current state.
 - A second process holding the lock on `stats.db`.
-- P2 pending: initial GET config still serializes `ignored` as `[]`; the live Go oracle returns `null` for the nil list.
+- The initial nil-versus-empty config mismatch is fixed in the current WIP by carrying `ignored_nil` in the public `Config`. Scope12 must pass the original parsed nil-versus-empty state when it constructs this crate.
 
 ## Author checkpoint 2026-12-28
 
 - Before the Rust lane opened, the Go baseline passed: `go test -count=1 ./rust/oracle/querylog ./internal/querylog ./rust/oracle/stats ./internal/stats` (19.107 s, 0.917 s, 3.205 s, 0.152 s respectively); matching `go vet` exited 0 with no diagnostics.
-- Direct Go differential oracle outputs confirm both wire states: initial nil `ignored` is JSON `null`; PUT with explicit `ignored: []` then GET returns `[]`. New Rust regression has not run yet; do not infer Rust parity from these Go results.
+- Coordinator reran the unchanged Go baseline at `af21d7a`: four packages PASS (`querylog oracle` 26.095 s, querylog 1.292 s, stats oracle 5.004 s, stats 0.086 s); matching `go vet` exited 0 with no diagnostics. Direct Go outputs are `null` on initial nil and `[]` after explicit empty PUT.
+
+## Current author verification after `7f9409e` (2026-12-28)
+
+- RED before the fix: `initial_ignored_config_is_null` returned `ignored:[]`; GREEN after `ignored_nil` wiring: 1/1.
+- RED before the fix: `tests::begin_failure_keeps_current_unit` changed current id to 500001 on failed begin; GREEN after reordering begin and rotate: 1/1.
+- Combined `cargo test -p agh-querylog -p agh-stats --all-targets -- --test-threads=1` → PASS, exit 0: querylog 3 unit + 9 core + 1 oracle; stats 1 unit + 5 core + 3 oracle; example target 0 tests.
+- These are author-run focused/package results. Coordinator reruns, final 600 s stats-route differential fuzz on this source, fmt/clippy/AArch64 checks after the API change, and independent review remain pending.

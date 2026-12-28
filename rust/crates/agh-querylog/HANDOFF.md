@@ -4,7 +4,7 @@
 
 - Entry writing and the token decoder of `querylog.json`, the file seek of `qLogFile`/`qLogReader`, search over memory and files, rotation, clear, anonymizing, and the four routes.
 - `tests/oracle.rs` against Go (`rust/oracle/querylog/diff`): search (also the fuzzer of the line parser), add, should_log, config. `tests/core.rs` and the unit tests of `file.rs`.
-- Added a first-call GET of `/control/querylog/config` to the Go differential oracle. Go returns `ignored: null` for the initial nil list; the Rust regression is present but has not run because the Cargo lane is held.
+- Added a first-call GET of `/control/querylog/config` and an explicit-empty-list case to the Go differential oracle. At current WIP HEAD, the focused oracle passes with Go's initial `ignored: null` and preserves `[]` after an explicit empty PUT.
 - Go test map: `rust/oracle/querylog/GO-TEST-MAP.md`.
 - 600 s differential fuzz: 217600 random cases, seed 1798394810, 0 differences.
 - Passed: fmt check, workspace clippy `-D warnings`, crate tests, aarch64 check.
@@ -32,9 +32,15 @@
 - Rule text or `CanonName` that is not UTF-8 is written as a literal U+FFFD; Go writes the `\ufffd` escape. Both read back the same.
 - Entries read from a file keep only the `Result` members that are shown or searched.
 - Not tested: the number of client lookups, concurrent add/search/clear, write errors of a full disk, WHOIS members of `client_info` against Go.
-- P2 pending: initial GET config still serializes `ignored` as `[]`; the live Go oracle returns `null`. The RED comparison is queued; the production fix and all Rust gates remain pending.
+- The initial nil-versus-empty config mismatch is fixed in the current WIP by carrying `ignored_nil` in the public `Config`. Scope12 must pass the original parsed nil-versus-empty state when it constructs this crate.
 
 ## Author checkpoint 2026-12-28
 
 - Before the Rust lane opened, the Go baseline passed: `go test -count=1 ./rust/oracle/querylog ./internal/querylog ./rust/oracle/stats ./internal/stats` (19.107 s, 0.917 s, 3.205 s, 0.152 s respectively); matching `go vet` exited 0 with no diagnostics.
-- Direct Go differential oracle outputs confirm both wire states: initial nil `ignored` is JSON `null`; PUT with explicit `ignored: []` then GET returns `[]`. New Rust regression has not run yet; do not infer Rust parity from these Go results.
+
+## Current author verification after `7f9409e` (2026-12-28)
+
+- RED before the fix: `matches_go` reported 92 fixed cases, 0 random, seed 1, exactly one difference at `initial_config` (`ignored:null` in Go, `ignored:[]` in Rust).
+- GREEN after the fix: `cargo test -p agh-querylog --test oracle matches_go -- --exact --nocapture` → 92 fixed + 2,000 random cases, seed 1, 0 differences (7.55 s).
+- Combined `cargo test -p agh-querylog -p agh-stats --all-targets -- --test-threads=1` → PASS, exit 0: querylog 3 unit + 9 core + 1 oracle; stats 1 unit + 5 core + 3 oracle; example target 0 tests.
+- These are author-run focused/package results. Coordinator reruns, final 600 s differential fuzz on this source, fmt/clippy/AArch64 checks after the API change, and independent review remain pending.
