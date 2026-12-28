@@ -172,6 +172,73 @@ fn synthetic_certificate_fixed_fields_match_go_wire_offsets() {
 }
 
 #[tokio::test]
+async fn ipv6_udp_certificate_source_matches_go() {
+    let mut go = Oracle::start();
+    let config = ResolverConfig::from_signing_seed(
+        PROVIDER,
+        [0x23; 32],
+        Construction::XSalsa20Poly1305,
+        Duration::from_secs(3600),
+    )
+    .unwrap();
+    let certificate = config.new_certificate().unwrap();
+    let go_address: SocketAddr = go
+        .ok(json!({
+            "op": "serve_shared",
+            "transport": "udp",
+            "certificate": hex(&certificate.encode()),
+            "secret": hex(&config.resolver_secret),
+            "bind_address": "[::1]:0"
+        }))
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(go_address.ip().is_loopback());
+    assert!(go_address.ip().is_ipv6());
+    assert!(go_address.port() >= 1024);
+
+    let rust_server = Resolver::new(PROVIDER, certificate, config.resolver_secret)
+        .unwrap()
+        .start("[::1]:0".parse().unwrap(), Transport::Udp, |_, _| async {
+            Ok(None)
+        })
+        .await
+        .unwrap();
+    let rust_address = rust_server.local_addr();
+    assert!(rust_address.ip().is_loopback());
+    assert!(rust_address.ip().is_ipv6());
+    assert!(rust_address.port() >= 1024);
+
+    let mut query = Msg::default();
+    query.set_question(PROVIDER.as_bytes().to_vec(), agh_dnsmsg::TYPE_TXT);
+    query.id = 0x4d31;
+    let wire = query.pack().unwrap();
+    let socket = UdpSocket::bind("[::1]:0").await.unwrap();
+    let mut replies = Vec::new();
+    for target in [go_address, rust_address] {
+        socket.send_to(&wire, target).await.unwrap();
+        let mut response = [0; 2048];
+        let (size, source) = tokio::time::timeout(TIMEOUT, socket.recv_from(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(source, target, "reply source for {target}");
+        let message = Msg::unpack(&response[..size]).unwrap();
+        assert_eq!(message.id, query.id);
+        assert_eq!(message.question, query.question);
+        assert_eq!(message.answer.len(), 1);
+        replies.push(response[..size].to_vec());
+    }
+    assert_eq!(
+        replies[0], replies[1],
+        "Go and Rust IPv6 UDP handshake wire"
+    );
+
+    rust_server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn refused_certificate_fetch_matches_go() {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let address = socket.local_addr().unwrap();

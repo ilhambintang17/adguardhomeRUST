@@ -3,7 +3,7 @@
 Scope 5 DNSCrypt is implemented in worktree `s5-dnscrypt`, pending independent
 review and merge. The crate includes certificate/config, client, packet crypto,
 padding/TCP framing, UDP/TCP resolver, and DNS stamp handling. The Go JSONL
-oracle is unchanged.
+oracle includes a loopback-only bind option for IPv6 UDP source-address tests.
 
 ## Evidence
 
@@ -252,3 +252,22 @@ gate or workspace result is implied by this test.
 - These commands were rerun by the coordinator with a worktree-local Go cache
   and temporary directory. The new Rust synthetic-wire test, Cargo gates,
   independent review of the new test, and post-change timed fuzz remain open.
+
+## IPv6 UDP loopback regression follow-up
+
+- Added a Go oracle `bind_address` input restricted to loopback and port 0 or a
+  high port. The Rust integration case `ipv6_udp_certificate_source_matches_go`
+  binds both servers to `[::1]:0`, sends the same certificate query, and checks
+  source address, response ID/question, and exact reply wire equality.
+- Added `udp::tests::ipv6_packet_info_roundtrip_keeps_loopback_source` to cover
+  IPv6 packet-info receive and send with a loopback-only socket. No production
+  code changed.
+- `gofmt -d` is empty, `go vet ./rust/oracle/dnscrypt` passes, and the
+  non-network `TestSyntheticCertificateFixedFieldsMatchGoWireOffsets` passes.
+  Full `go test -count=1 ./rust/oracle/dnscrypt` compiles but the new live IPv6
+  bind fails before serving because this sandbox denies socket creation
+  (`listen udp [::1]:0: operation not permitted`). `rootlesskit unshare -nm
+  true` and `unshare -Urnm true` are also blocked by sandbox process
+  permissions. This is an environment block, not a Go/Rust behavior result.
+- Rust test execution, `cargo fmt`, crate gates, and the post-change 600-second
+  hostile UDP/TCP campaign remain pending the coordinator's Cargo lane.

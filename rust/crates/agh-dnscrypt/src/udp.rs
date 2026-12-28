@@ -131,3 +131,52 @@ pub(crate) async fn send(
         })
         .await
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn ipv6_packet_info_roundtrip_keeps_loopback_source() {
+        let server = UdpSocket::bind("[::1]:0").await.unwrap();
+        let local = server.local_addr().unwrap();
+        keep_destination(&server, local).unwrap();
+
+        let client = UdpSocket::bind("[::1]:0").await.unwrap();
+        client.send_to(b"request", local).await.unwrap();
+
+        let mut request = [0; 16];
+        // Exercise the ancillary path without binding a non-loopback address.
+        let (size, peer, source) =
+            tokio::time::timeout(Duration::from_secs(1), receive(&server, &mut request, true))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(&request[..size], b"request");
+        let Some(Source::V6(source_ip, interface)) = source else {
+            panic!("expected IPv6 packet info, got {source:?}");
+        };
+        assert_eq!(source_ip, Ipv6Addr::LOCALHOST);
+        assert_eq!(interface, 0);
+
+        send(
+            &server,
+            b"response",
+            peer,
+            Some(Source::V6(source_ip, interface)),
+        )
+        .await
+        .unwrap();
+        let mut response = [0; 16];
+        let (size, reply_source) =
+            tokio::time::timeout(Duration::from_secs(1), client.recv_from(&mut response))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(&response[..size], b"response");
+        assert_eq!(reply_source.ip(), local.ip());
+    }
+}

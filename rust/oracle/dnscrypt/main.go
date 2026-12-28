@@ -41,6 +41,7 @@ type request struct {
 	Certificate  string   `json:"certificate"`
 	UDPSize      int      `json:"udp_size"`
 	Secret       string   `json:"secret"`
+	BindAddress  string   `json:"bind_address"`
 }
 
 type response struct {
@@ -145,6 +146,15 @@ func startServer(
 	transport string,
 	cert *dnscrypt.Certificate,
 ) (srv *dnscrypt.Server, err error) {
+	return startServerAt(ctx, transport, cert, netip.MustParseAddrPort("127.0.0.1:0"))
+}
+
+func startServerAt(
+	ctx context.Context,
+	transport string,
+	cert *dnscrypt.Certificate,
+	addr netip.AddrPort,
+) (srv *dnscrypt.Server, err error) {
 	proto, err := dnscrypt.ProtoFromString(transport)
 	if err != nil {
 		return nil, err
@@ -153,7 +163,7 @@ func startServer(
 		Logger:       logger,
 		ProviderName: provider,
 		ResolverCert: cert,
-		Addr:         netip.MustParseAddrPort("127.0.0.1:0"),
+		Addr:         addr,
 		Proto:        proto,
 		Handler:      dnscrypt.HandlerFunc(serveDNS),
 	})
@@ -180,7 +190,17 @@ func startShared(ctx context.Context, req request) (addr string, srv *dnscrypt.S
 		return "", nil, err
 	}
 	copy(cert.ResolverSk[:], secret)
-	srv, err = startServer(ctx, req.Transport, cert)
+	bindAddr := netip.MustParseAddrPort("127.0.0.1:0")
+	if req.BindAddress != "" {
+		bindAddr, err = netip.ParseAddrPort(req.BindAddress)
+		if err != nil {
+			return "", nil, err
+		}
+		if !bindAddr.Addr().IsLoopback() || (bindAddr.Port() != 0 && bindAddr.Port() < 1024) {
+			return "", nil, errors.New("oracle requires a loopback address and a high port")
+		}
+	}
+	srv, err = startServerAt(ctx, req.Transport, cert, bindAddr)
 	if err != nil {
 		return "", nil, err
 	}

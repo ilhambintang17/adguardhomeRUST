@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/AdguardTeam/dnscrypt"
 )
@@ -42,5 +45,45 @@ func TestSyntheticCertificateFixedFieldsMatchGoWireOffsets(t *testing.T) {
 	}
 	if encoded != hex.EncodeToString(wire) {
 		t.Fatalf("oracle round-trip differs from synthetic wire")
+	}
+}
+
+func TestSharedServerBindsIPv6Loopback(t *testing.T) {
+	rc, cert, err := makeFixture(uint16(dnscrypt.XSalsa20Poly1305))
+	if err != nil {
+		t.Fatalf("make DNSCrypt fixture: %v", err)
+	}
+	wire, err := cert.MarshalBinary()
+	if err != nil {
+		t.Fatalf("marshal DNSCrypt certificate: %v", err)
+	}
+	secret, err := hex.DecodeString(rc.ResolverSk)
+	if err != nil {
+		t.Fatalf("decode resolver secret: %v", err)
+	}
+
+	address, server, err := startShared(context.Background(), request{
+		Transport:   string(dnscrypt.ProtoUDP),
+		Certificate: hex.EncodeToString(wire),
+		Secret:      hex.EncodeToString(secret),
+		BindAddress: "[::1]:0",
+	})
+	if err != nil {
+		t.Fatalf("start IPv6 loopback DNSCrypt server: %v", err)
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	defer func() {
+		if err := server.Shutdown(shutdown); err != nil {
+			t.Errorf("shutdown IPv6 loopback DNSCrypt server: %v", err)
+		}
+	}()
+
+	addr, err := netip.ParseAddrPort(address)
+	if err != nil {
+		t.Fatalf("parse server address %q: %v", address, err)
+	}
+	if !addr.Addr().Is6() || !addr.Addr().IsLoopback() || addr.Port() < 1024 {
+		t.Fatalf("server bound outside IPv6 loopback/high port: %s", addr)
 	}
 }
