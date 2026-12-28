@@ -92,6 +92,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "agh-home"
+version = "0.108.0"
+dependencies = [
+ "agh-base",
+ "agh-config",
+ "agh-json",
+ "agh-net",
+ "agh-os",
+ "agh-user",
+ "bytes",
+ "flate2",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jiff",
+ "parking_lot",
+ "tokio",
+]
+
+[[package]]
 name = "agh-json"
 version = "0.108.0"
 dependencies = [
@@ -886,6 +907,7 @@ dependencies = [
  "hyper",
  "pin-project-lite",
  "tokio",
+ "tower-service",
 ]
 
 [[package]]
@@ -1877,6 +1899,12 @@ dependencies = [
  "pin-project-lite",
  "tokio",
 ]
+
+[[package]]
+name = "tower-service"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "tracing"

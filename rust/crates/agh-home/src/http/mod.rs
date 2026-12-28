@@ -7,6 +7,9 @@ pub mod mux;
 pub mod server;
 pub mod url;
 
+pub use files::Files;
+pub use mux::Mux;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -87,6 +90,8 @@ pub struct Response {
     pub status: u16,
     pub headers: http::HeaderMap,
     pub body: Vec<u8>,
+    /// `http.FileServer` clears Cache-Control on its error path.
+    pub clear_cache_control: bool,
     /// Work to do once the response has been handed to the connection.
     pub after: Option<After>,
 }
@@ -104,6 +109,7 @@ impl Default for Response {
             status: 200,
             headers: http::HeaderMap::new(),
             body: Vec::new(),
+            clear_cache_control: false,
             after: None,
         }
     }

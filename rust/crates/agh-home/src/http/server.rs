@@ -61,19 +61,21 @@ async fn convert(
         .unwrap_or(-1);
 
     let limit = crate::web::body_limit(parts.method.as_str(), &path);
+    let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut data = Vec::new();
     let mut over_limit = None;
     let read = async {
         while let Some(frame) = body.frame().await {
             let Ok(frame) = frame else { break };
             if let Some(chunk) = frame.data_ref() {
-                data.extend_from_slice(chunk);
-                if data.len() as u64 > limit {
-                    data.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+                let remaining = limit_usize.saturating_sub(data.len());
+                if chunk.len() > remaining {
+                    data.extend_from_slice(&chunk[..remaining]);
                     over_limit = Some(limit);
 
                     break;
                 }
+                data.extend_from_slice(chunk);
             }
         }
     };

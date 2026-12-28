@@ -1,50 +1,36 @@
-# agh-home (Scope 12) - WIP, stopped early at the coordinator's request
+# agh-home (Scope 12) — active WIP
 
-Nothing here has been compiled or tested.  `lib.rs` declares no module and the
-`[[bin]]` section is left out, so that the drafts cannot break the workspace.
+Branch: `s-sys`, originally at `e566d994`. Root is authoring this slice in the existing worktree.
 
-## Drafted
+## Current implementation
 
-- `build.rs`: embeds `build/static` (or `AGH_FRONTEND_DIR`); empty table if absent.
-- `http/mod.rs`: Request/Response/Handler, `http.Error`, `http.Redirect`.
-- `http/url.rs`, `http/mux.rs` (Go 1.27 ServeMux: 307 redirects, 405/Allow).
-- `http/files.rs` (FileServer over embed.FS, ranges, mime table).
-- `http/gzip.rs` (NYTimes gziphandler, content sniffing), `http/cookie.rs`.
-- `http/server.rs` (hyper, timeouts, graceful shutdown, restart after install).
-- `aghhttp.rs` (ok, error_and_log, json).
+- `src/http/` is now declared and compiled as a library module. It contains the request/response types, Go-like URL and ServeMux helpers, embedded file serving, gzip and cookie helpers, and the Hyper server draft.
+- `src/web.rs` now wires a catch-all embedded frontend through `Mux`, supports route registration, applies the 64 KiB request limit (4 MiB for POST `/control/access/set` and `/control/filtering/set_rules`), and applies cache headers on `/control/` and `/apple/` paths.
+- `Response::clear_cache_control` models part of Go `net/http.serveError`. Missing-file, invalid-range, and encoded-slash FileServer errors mark this flag. A route-provided `Cache-Control` header is preserved. Independent review found Go `serveError` also clears `Content-Encoding`, `Etag`, and `Last-Modified`; the Rust response marker does not yet clear these fields.
+- `src/aghhttp.rs` uses the actual `agh_os::log::Attr` tuple alias. `http_time` uses Jiff's current `Timestamp::strftime` API.
+- The request converter copies at most the configured body limit into the Rust buffer. Hyper body-frame read errors are still treated as EOF and need an error-path model and test.
 
-Known to be wrong before the first build:
-- `aghhttp.rs`: `agh_os::log::Attr` is a tuple `(&str, Value)`, there is no `Attr::new`.
-- `server.rs` needs `web::Web::serve` and `web::body_limit`, not written yet.
-- `files.rs`: a 404 under `/control/` must drop `Cache-Control` (Go `serveError`);
-  add a flag on `Response` for the no-cache middleware.
+## Evidence on current source
 
-## Not written
+- Go baseline: `rtk proxy env TMPDIR=/tmp go test -count=1 ./rust/oracle/home` — PASS, 2 test functions including missing-file, 416, and handler-override cases (0.005 s).
+- Rust focused test: `rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo test --manifest-path rust/crates/agh-home/Cargo.toml web::tests::file_server_error_clears_no_cache_header -- --exact --nocapture` — PASS, 1 test on the earlier draft. The source changed afterward to cover range errors and handler overrides, so this is not evidence for the current WIP. The test build emitted dead-code warnings because API modules do not exist yet.
+- Current tests for 404, 416, and handler `Cache-Control` override have not run. No Rust encoded-slash regression test exists yet, although that path sets the current clear flag.
+- `fmt`, Clippy, full crate `--all-targets`, workspace tests, AArch64, fuzz, and app replay have not run on this source.
 
-`web.rs`, `runtime.rs`, `auth/`, `api/`, `app.rs`, `main.rs`, the Go oracle,
-tests, ADR-007 update routes, mobileconfig, `options.go`.
+## CodeGraph mapping and remaining Scope 12 work
 
-## Planned layout
+Mapped Go flow: `internal/home/web.go:initHandlers` → `Web::new`/`Mux`/`Files` (partial); `wrapMux` and `wrapDoHRoutes` → not ported; `internal/home/middlewares.go:expectsLargerRequests`/`limitRequestBody` → `body_limit`/`server::convert`/`Request::BodyReader` (body-frame error behavior open); `noCacheHeaders` → `Web::serve` + `Response::clear_cache_control` (tested for missing/range errors, not full FileServer semantics); `internal/aghhttp` → `aghhttp.rs` (compile-level use only); cookie formatting → `http::cookie` (not fully tested).
 
-- `web.rs`: `Web` = config (`Arc<RwLock<agh_config::Config>>`), auth, `RwLock<Mux>`,
-  first-run flag, async control lock, `Arc<dyn Runtime>`.  Chain, outermost first:
-  DoH hook, auth, log, body limit (64 KiB; 4 MiB for POST `/control/access/set`
-  and `/control/filtering/set_rules`), no-cache for `/control/` and `/apple/`, mux.
-  `register(method, path, h)` = postInstall(gzip(ensure(method, h))) on a
-  path-only pattern; "/" = postInstall(gzip(files)).
-- `runtime.rs`: trait `Runtime` (protection status, running, DHCP available,
-  start modules, write disk config, DoH, shutdown) and trait `System` (port
-  checks, interfaces, static IP, DNSStubListener) so tests never touch the machine.
-  Later modules add one file each and call `Web::register`.
-- `auth/`: rate limiter, default and GLiNet middleware over `agh-user`.
-- `api/`: auth, install, profile, status, update, one file each.
+Not written or not wired: DoH hook; auth and auth rate limiting; request logging; first-run/post-install and HTTPS redirect middleware; control/auth/install/profile/status/update route handlers; runtime/system traits; mobileconfig; application/config startup; signal handling; CLI flags; embedded frontend replay. Go test inventory and Rust cases are far from complete.
 
-Go sources: `internal/home/{web,auth,authhttp,authratelimiter,authglinet,
-middlewares,control,controlinstall,profilehttp,home,signal}.go`, `internal/aghhttp`.
-Go oracle to extend: `git show s1-os:rust/oracle/home/...` (commit 272a9ffd).
+Relevant Go sources: `internal/home/{web,auth,authhttp,authratelimiter,authglinet,middlewares,control,controlinstall,profilehttp,home,signal}.go`, `internal/aghhttp`.
 
-## Next commands
+## Next work
 
-    git merge rust-rewrite
-    # declare the modules in src/lib.rs, then:
-    sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh env CARGO_BUILD_JOBS=2 cargo check -p agh-home
+1. Finish and test the `Response`/FileServer/cache behavior, including encoded-slash and range error cases and all four headers cleared by Go `serveError` (`Cache-Control`, `Content-Encoding`, `Etag`, `Last-Modified`).
+2. Model Hyper request-body read errors instead of treating a frame error as EOF; add an oracle-backed regression.
+3. Implement middleware and route registration in Go order: DoH → auth → log → body limit → no-cache → mux; route handlers wrap post-install/gzip/ensure as Go does.
+4. Port the Go home/auth/install/profile/control/update/mobileconfig/runtime surface and add Go-backed cases before claiming parity.
+5. Continue with crate fmt, Clippy `-D warnings`, `--all-targets`, workspace test, 600 s per-parser fuzz as applicable, and AArch64 check.
+
+No project-level completion claim is made. Do not alter Go fixtures to make Rust pass.

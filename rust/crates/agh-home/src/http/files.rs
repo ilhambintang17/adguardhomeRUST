@@ -59,7 +59,7 @@ impl Files {
         let file = self.files.get(name);
         let dir = self.is_dir(name);
         if file.is_none() && !dir {
-            return not_found();
+            return file_error(not_found());
         }
 
         let base = url::path_clean(&upath)
@@ -158,7 +158,7 @@ impl Files {
         let ranges = match parse_range(range, size) {
             Ok(v) => v,
             Err(err) => {
-                let mut resp = crate::http::error(err.text(), 416);
+                let mut resp = file_error(crate::http::error(err.text(), 416));
                 if err == RangeError::NoOverlap {
                     if size == 0 {
                         return full(r, &ctype, data);
@@ -443,7 +443,7 @@ impl MimeTypes {
 
 fn local_redirect(r: &Request, target: &str) -> Response {
     if r.escaped_path.contains("%2f") || r.escaped_path.contains("%2F") {
-        return not_found();
+        return file_error(not_found());
     }
 
     let mut location = target.to_owned();
@@ -453,6 +453,14 @@ fn local_redirect(r: &Request, target: &str) -> Response {
     }
     let mut resp = Response::status(301);
     resp.set("location", &location);
+
+    resp
+}
+
+/// Marks a `FileServer` error so the outer no-cache middleware can preserve
+/// Go's `serveError` behavior when it clears `Cache-Control`.
+fn file_error(mut resp: Response) -> Response {
+    resp.clear_cache_control = true;
 
     resp
 }

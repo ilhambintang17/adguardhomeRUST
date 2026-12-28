@@ -42,11 +42,7 @@ pub fn cookie(r: &Request, name: &str) -> Option<String> {
 /// `time.Time.UTC().Format(http.TimeFormat)`.
 pub fn http_time(t: SystemTime) -> String {
     jiff::Timestamp::try_from(t)
-        .map(|ts| {
-            ts.to_zoned(jiff::tz::TimeZone::UTC)
-                .strftime("%a, %d %b %Y %H:%M:%S GMT")
-                .to_string()
-        })
+        .map(|ts| ts.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string())
         .unwrap_or_default()
 }
 

@@ -1,6 +1,6 @@
 //! `internal/aghhttp`: the helpers of the handlers.
 
-use agh_os::log::{Attr, Level, Logger};
+use agh_os::log::{Level, Logger, Value};
 
 use crate::http::{Request, Response, error};
 
@@ -24,12 +24,12 @@ pub fn error_and_log(l: &Logger, r: &Request, status: u16, text: &str) -> Respon
         Level::Warn,
         "http error",
         &[
-            Attr::new("host", r.host.as_str()),
-            Attr::new("method", r.method.as_str()),
-            Attr::new("raddr", r.remote_addr.as_str()),
-            Attr::new("request_uri", r.uri.as_str()),
-            Attr::new("status", status_text.as_str()),
-            Attr::new("err", text),
+            ("host", Value::Str(r.host.as_str())),
+            ("method", Value::Str(r.method.as_str())),
+            ("raddr", Value::Str(r.remote_addr.as_str())),
+            ("request_uri", Value::Str(r.uri.as_str())),
+            ("status", Value::Str(status_text.as_str())),
+            ("err", Value::Str(text)),
         ],
     );
 
@@ -51,7 +51,7 @@ pub fn json<T: agh_json::Encode>(l: &Logger, status: u16, v: &T) -> Response {
             l.log(
                 Level::Error,
                 "writing json response",
-                &[Attr::new("err", text.as_str())],
+                &[("err", Value::Str(text.as_str()))],
             );
         }
     }
