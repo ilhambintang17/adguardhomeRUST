@@ -31,3 +31,14 @@ func TestOverlappingLeafEntryRanges(t *testing.T) {
 		t.Fatalf("overlapping oracle result = %q", got)
 	}
 }
+
+func TestOverlappingLargeLeafEntryRanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "overlapping-large.db")
+	got, err := dbOverlappingAmplification([]string{hex.EncodeToString([]byte(path))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "k 1048576 120\n" {
+		t.Fatalf("large overlapping oracle result = %q", got)
+	}
+}

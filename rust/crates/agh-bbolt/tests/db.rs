@@ -407,6 +407,50 @@ fn reads_go_leaf_with_overlapping_entry_ranges() {
     assert_eq!(tx.get(b"c", b"k").unwrap(), Some(b"w".to_vec()));
 }
 
+/// Repeated overlapping values must share page backing instead of copying the
+/// same large byte range once per descriptor.
+#[test]
+fn repeated_large_overlap_opens_under_a_bounded_address_space() {
+    const CHILD_PATH: &str = "AGH_BBOLT_REPEATED_OVERLAP_CHILD_PATH";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let mut db = common::open(Path::new(&path)).unwrap();
+        let tx = db.begin().unwrap();
+        assert!(tx.buckets().unwrap().is_empty());
+        return;
+    }
+
+    let dir = TempDir::new("repeated-overlap");
+    let path = dir.file("go-repeated-overlap.db");
+    let mut go = Oracle::start();
+    assert_eq!(
+        go.call("amplify", &[path.as_os_str().as_encoded_bytes()])
+            .unwrap(),
+        b"k 1048576 120\n"
+    );
+    drop(go);
+
+    // 65,535 descriptors reference the same 1 MiB value; Go reads it from the
+    // mapped page while a per-descriptor Rust copy exceeds this 256 MiB limit.
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 262144 || exit 97; exec \"$@\"")
+        .arg("sh")
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "repeated_large_overlap_opens_under_a_bounded_address_space",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(CHILD_PATH, &path)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "bounded repeated-overlap child exited {status}"
+    );
+}
+
 #[test]
 fn open_errors() {
     let dir = TempDir::new("open");

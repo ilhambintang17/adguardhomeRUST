@@ -7,6 +7,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
 use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
 use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -268,17 +269,51 @@ impl Db {
             return Err(BAD);
         }
         let table = self.read_page_prefix(&span, table_len)?;
-        let node = page::parse_ranges(&table, span.len, |from, len| {
-            let offset = span
-                .offset
-                .checked_add(u64::try_from(from).map_err(|_| BAD)?)
-                .ok_or(BAD)?;
-            let mut data = vec![0; len];
-            if len > 0 {
+        let node = page::parse_ranges(&table, span.len, |ranges| {
+            let mut values: Vec<Option<page::Bytes>> =
+                std::iter::repeat_with(|| None).take(ranges.len()).collect();
+            let mut intervals = Vec::with_capacity(ranges.len());
+            for (index, &(from, len)) in ranges.iter().enumerate() {
+                let end = from.checked_add(len).ok_or(BAD)?;
+                if u64::try_from(end).map_err(|_| BAD)? > span.len {
+                    return Err(BAD);
+                }
+                if len == 0 {
+                    values[index] = Some(page::Bytes::owned(Vec::new()));
+                } else {
+                    intervals.push((from, end, index));
+                }
+            }
+            intervals.sort_unstable_by_key(|&(from, end, _)| (from, end));
+
+            let mut first = 0;
+            while first < intervals.len() {
+                let start = intervals[first].0;
+                let mut end = intervals[first].1;
+                let mut after = first + 1;
+                while after < intervals.len() && intervals[after].0 <= end {
+                    end = end.max(intervals[after].1);
+                    after += 1;
+                }
+
+                let mut data = vec![0; end.checked_sub(start).ok_or(BAD)?];
+                let offset = span
+                    .offset
+                    .checked_add(u64::try_from(start).map_err(|_| BAD)?)
+                    .ok_or(BAD)?;
                 self.disk.file.read_exact_at(&mut data, offset)?;
+                let backing: Arc<[u8]> = Arc::from(data);
+                for &(from, to, index) in &intervals[first..after] {
+                    values[index] = Some(page::Bytes::shared(
+                        Arc::clone(&backing),
+                        from - start..to - start,
+                    )?);
+                }
+
+                first = after;
             }
 
-            Ok(data)
+            values.into_iter().map(|value| value.ok_or(BAD)).collect()
         })?;
 
         Ok((node, span.pages))
@@ -360,7 +395,7 @@ impl Db {
             }
             Node::Leaf(entries) => {
                 for e in entries.iter().filter(|e| e.flags & BUCKET != 0) {
-                    let bucket = Bucket::parse(&e.value)?;
+                    let bucket = Bucket::parse(e.value.as_slice())?;
                     self.walk_pages(&bucket.root, used, depth + 1)?;
                 }
             }
@@ -388,7 +423,7 @@ impl Db {
 
                 Ok(found
                     .ok()
-                    .map(|i| (entries[i].flags, entries[i].value.clone())))
+                    .map(|i| (entries[i].flags, entries[i].value.to_vec())))
             }
             Node::Branch(items) => self.find(&items[position(items, key)].child, key, depth + 1),
         }
@@ -638,7 +673,7 @@ impl Tx<'_> {
         self.db
             .walk(&self.root, &mut BTreeSet::new(), 0, &mut |e| {
                 if e.flags & BUCKET != 0 {
-                    names.push(e.key.clone());
+                    names.push(e.key.to_vec());
                 }
             })?;
 
@@ -650,8 +685,8 @@ impl Tx<'_> {
         let mut entries = Vec::new();
         self.with_bucket(bucket, |tree| {
             self.db.walk(tree, &mut BTreeSet::new(), 0, &mut |e| {
-                let value = (e.flags & BUCKET == 0).then(|| e.value.clone());
-                entries.push((e.key.clone(), value));
+                let value = (e.flags & BUCKET == 0).then(|| e.value.to_vec());
+                entries.push((e.key.to_vec(), value));
             })
         })?;
 
@@ -682,8 +717,8 @@ impl Tx<'_> {
 
         let entry = page::Entry {
             flags: 0,
-            key: key.to_vec(),
-            value: value.to_vec(),
+            key: key.to_vec().into(),
+            value: value.to_vec().into(),
         };
         self.change(|db, pages, root, buckets| {
             let bucket = open_bucket(db, root, buckets, bucket)?;
@@ -715,9 +750,9 @@ impl Tx<'_> {
 
         let entry = page::Entry {
             flags: BUCKET,
-            key: name.to_vec(),
+            key: name.to_vec().into(),
             // Replaced at commit.
-            value: inline(0, &[]),
+            value: inline(0, &[]).into(),
         };
         self.change(|db, pages, root, buckets| {
             insert(db, pages, root, entry, 0)?;
@@ -788,8 +823,8 @@ impl Tx<'_> {
             };
             let entry = page::Entry {
                 flags: BUCKET,
-                key: name,
-                value,
+                key: name.into(),
+                value: value.into(),
             };
             insert(self.db, &mut self.pages, &mut self.root, entry, 0)?;
         }
@@ -909,12 +944,14 @@ fn insert(
         return Err(Error::Corrupt("tree too deep"));
     }
     match load(db, pages, tree)? {
-        Node::Leaf(entries) => match entries.binary_search_by(|e| e.key.cmp(&entry.key)) {
-            Ok(i) => entries[i] = entry,
-            Err(i) => entries.insert(i, entry),
-        },
+        Node::Leaf(entries) => {
+            match entries.binary_search_by(|e| e.key.as_slice().cmp(entry.key.as_slice())) {
+                Ok(i) => entries[i] = entry,
+                Err(i) => entries.insert(i, entry),
+            }
+        }
         Node::Branch(items) => {
-            let i = position(items, &entry.key);
+            let i = position(items, entry.key.as_slice());
             insert(db, pages, &mut items[i].child, entry, depth + 1)?;
         }
     }
@@ -1051,7 +1088,7 @@ fn spill(pages: &mut Pages, page_size: usize, node: Node) -> Vec<(Vec<u8>, u64)>
                 let id = pages.write(page_size, size, |b, id, overflow| {
                     page::write_leaf(b, id, overflow, part);
                 });
-                out.push((part.first().map(|e| e.key.clone()).unwrap_or_default(), id));
+                out.push((part.first().map(|e| e.key.to_vec()).unwrap_or_default(), id));
             }
         }
         Node::Branch(items) => {
@@ -1066,7 +1103,7 @@ fn spill(pages: &mut Pages, page_size: usize, node: Node) -> Vec<(Vec<u8>, u64)>
                         spill(pages, page_size, *child)
                             .into_iter()
                             .map(|(key, id)| Branch {
-                                key,
+                                key: key.into(),
                                 child: Child::Disk(id),
                             }),
                     ),
@@ -1080,7 +1117,7 @@ fn spill(pages: &mut Pages, page_size: usize, node: Node) -> Vec<(Vec<u8>, u64)>
                 let part: Vec<_> = part
                     .iter()
                     .filter_map(|b| match b.child {
-                        Child::Disk(id) => Some((b.key.clone(), id)),
+                        Child::Disk(id) => Some((b.key.to_vec(), id)),
                         Child::Mem(_) => None,
                     })
                     .collect();
@@ -1102,7 +1139,7 @@ fn spill_root(pages: &mut Pages, page_size: usize, node: Node) -> u64 {
         let items = level
             .into_iter()
             .map(|(key, id)| Branch {
-                key,
+                key: key.into(),
                 child: Child::Disk(id),
             })
             .collect();

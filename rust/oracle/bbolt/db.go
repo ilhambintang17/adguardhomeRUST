@@ -400,6 +400,99 @@ func writeOverlappingRanges(path string) error {
 	return f.Sync()
 }
 
+// dbOverlappingAmplification writes the same large key/value range into every
+// leaf descriptor.  Go keeps each result as a mapped slice instead of copying
+// the shared bytes once per descriptor.
+func dbOverlappingAmplification(a []string) (res []byte, err error) {
+	path := string(unhex(a[0]))
+	if err := writeOverlappingAmplification(path); err != nil {
+		return nil, err
+	}
+
+	db, err := bbolt.Open(path, 0o600, &bbolt.Options{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := db.Close(); err == nil && closeErr != nil {
+			err = closeErr
+		}
+	}()
+
+	err = db.View(func(tx *bbolt.Tx) error {
+		key, value := tx.Cursor().First()
+		if string(key) != "k" || len(value) != 1<<20 || value[0] != 'x' || value[len(value)-1] != 'x' {
+			return fmt.Errorf("first entry: key %q, value len %d", key, len(value))
+		}
+		return nil
+	})
+
+	return []byte("k 1048576 120\n"), err
+}
+
+func writeOverlappingAmplification(path string) error {
+	const pageSize = uint64(4096)
+	const rootID = uint64(2)
+	const count = uint64(1<<16 - 1)
+	const valueSize = uint64(1 << 20)
+
+	tableEnd := uint64(16) + count*16
+	spanBytes := tableEnd + 1 + valueSize
+	spanPages := (spanBytes + pageSize - 1) / pageSize
+	pgid := rootID + spanPages
+
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Truncate(int64(pgid * pageSize)); err != nil {
+		return err
+	}
+
+	root := make([]byte, spanPages*pageSize)
+	binary.LittleEndian.PutUint64(root[0:], rootID)
+	binary.LittleEndian.PutUint16(root[8:], 0x02) // Leaf page.
+	binary.LittleEndian.PutUint16(root[10:], uint16(count))
+	binary.LittleEndian.PutUint32(root[12:], uint32(spanPages-1))
+	keyAt := int(tableEnd)
+	for i := uint64(0); i < count; i++ {
+		at := 16 + int(i*16)
+		binary.LittleEndian.PutUint32(root[at+4:], uint32(keyAt-at))
+		binary.LittleEndian.PutUint32(root[at+8:], 1)
+		binary.LittleEndian.PutUint32(root[at+12:], uint32(valueSize))
+	}
+	root[keyAt] = 'k'
+	for i := keyAt + 1; i < keyAt+1+int(valueSize); i++ {
+		root[i] = 'x'
+	}
+	if _, err := f.WriteAt(root, int64(rootID*pageSize)); err != nil {
+		return err
+	}
+
+	for id := uint64(0); id < 2; id++ {
+		page := make([]byte, pageSize)
+		binary.LittleEndian.PutUint64(page[0:], id)
+		binary.LittleEndian.PutUint16(page[8:], 0x04) // Meta page.
+		meta := page[16:]
+		binary.LittleEndian.PutUint32(meta[0:], 0xED0CDAED)
+		binary.LittleEndian.PutUint32(meta[4:], 2)
+		binary.LittleEndian.PutUint32(meta[8:], uint32(pageSize))
+		binary.LittleEndian.PutUint64(meta[16:], rootID)
+		binary.LittleEndian.PutUint64(meta[32:], ^uint64(0)) // No freelist.
+		binary.LittleEndian.PutUint64(meta[40:], pgid)
+		binary.LittleEndian.PutUint64(meta[48:], id)
+		h := fnv.New64a()
+		_, _ = h.Write(meta[:56])
+		binary.LittleEndian.PutUint64(meta[56:], h.Sum64())
+		if _, err := f.WriteAt(page, int64(id*pageSize)); err != nil {
+			return err
+		}
+	}
+
+	return f.Sync()
+}
+
 func writeSparseOverflow(path string, pageSize, rootPageID, overflow, pgid, keyOffset uint64) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
 	if err != nil {
