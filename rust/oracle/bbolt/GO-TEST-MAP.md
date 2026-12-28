@@ -40,8 +40,14 @@ with bucket-flagged root entries `b` and `z`. The value for `z` is sparse and
 the file and reads `b/k = v` without materializing the unrelated trailing
 bytes. The Rust counterpart,
 `agh-bbolt/tests/db.rs::sparse_bucket_value_no_freelist_opens_under_a_bounded_address_space`,
-checks both bucket names and the same value in a 256 MiB child. The Go fixture
-passes; Rust RED/GREEN and post-change gates are pending.
+checks both bucket names and the same value in a 256 MiB child. Go fixture
+passes. Rust RED on `4144539c` aborted at the 256 MiB limit trying to allocate
+536,870,912 bytes; the exact GREEN passes after changing `walk_pages` to read
+only bucket headers for disk-backed buckets and only inline descriptor tables
+and nested bucket headers for inline buckets. Package all-targets passes (9
+unit, 21 DB, 4 gob, 1 ignored), as do fmt check, Clippy `-D warnings`, and
+AArch64 check. A fresh 600-second file-script differential fuzz run on this
+source is in progress and is not yet evidence of PASS.
 
 The disk lookup compares only branch/leaf key ranges needed for binary search,
 then reads the selected key and value. Checked arithmetic and logical

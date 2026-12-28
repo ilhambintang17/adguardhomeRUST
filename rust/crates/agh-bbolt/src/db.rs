@@ -517,14 +517,97 @@ impl Db {
                             usize::try_from(page::u32_at(&table, at + 12)).map_err(|_| BAD)?;
                         self.validate_page_range(&span, value_from, value_len)?;
                         if page::u32_at(&table, at) & BUCKET != 0 {
-                            let value = self.read_page_range(&span, value_from, value_len)?;
-                            let bucket = Bucket::parse(&value)?;
-                            self.walk_pages(&bucket.root, used, depth + 1)?;
+                            self.walk_bucket_value(&span, value_from, value_len, used, depth + 1)?;
                         }
                     }
                 } else {
                     return Err(Error::Corrupt("unexpected page type"));
                 }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Marks a bucket's pages without reading its unrelated value tail.
+    fn walk_bucket_value(
+        &self,
+        span: &PageSpan,
+        from: usize,
+        len: usize,
+        used: &mut BTreeSet<u64>,
+        depth: usize,
+    ) -> Result<()> {
+        if depth > MAX_DEPTH {
+            return Err(Error::Corrupt("tree too deep"));
+        }
+        if len < BUCKET_HEADER {
+            return Err(Error::Corrupt("short bucket"));
+        }
+
+        let header = self.read_page_range(span, from, BUCKET_HEADER)?;
+        let root = page::u64_at(&header, 0);
+        if root != 0 {
+            return self.walk_pages(&Child::Disk(root), used, depth);
+        }
+
+        let inline_from = from
+            .checked_add(BUCKET_HEADER)
+            .ok_or(Error::Corrupt("element out of its page"))?;
+        self.walk_inline_bucket(span, inline_from, len - BUCKET_HEADER, used, depth)
+    }
+
+    /// Marks bucket children in an inline leaf while leaving ordinary values unread.
+    fn walk_inline_bucket(
+        &self,
+        span: &PageSpan,
+        from: usize,
+        len: usize,
+        used: &mut BTreeSet<u64>,
+        depth: usize,
+    ) -> Result<()> {
+        const BAD: Error = Error::Corrupt("element out of its page");
+
+        if depth > MAX_DEPTH {
+            return Err(Error::Corrupt("tree too deep"));
+        }
+        if len < page::HEADER {
+            return Err(Error::Corrupt("short page"));
+        }
+
+        let header = self.read_page_range(span, from, page::HEADER)?;
+        let table_len = page::element_table_len(&header)?;
+        if table_len > len {
+            return Err(BAD);
+        }
+        let table = self.read_page_range(span, from, table_len)?;
+        let flags = page::u16_at(&table, 8);
+        if flags == page::BRANCH {
+            return Err(Error::Corrupt("inline branch"));
+        }
+        if flags != page::LEAF {
+            return Err(Error::Corrupt("unexpected page type"));
+        }
+
+        let count = usize::from(page::u16_at(&table, 10));
+        for index in 0..count {
+            let at = page::HEADER + index * page::ELEMENT;
+            let (key_from, key_len) = element_key_range(&table, flags, index)?;
+            let value_from = key_from.checked_add(key_len).ok_or(BAD)?;
+            let value_len = usize::try_from(page::u32_at(&table, at + 12)).map_err(|_| BAD)?;
+            if value_from
+                .checked_add(value_len)
+                .is_none_or(|end| end > len)
+            {
+                return Err(BAD);
+            }
+
+            let key_from = from.checked_add(key_from).ok_or(BAD)?;
+            self.validate_page_range(span, key_from, key_len)?;
+            let absolute_value_from = from.checked_add(value_from).ok_or(BAD)?;
+            self.validate_page_range(span, absolute_value_from, value_len)?;
+            if page::u32_at(&table, at) & BUCKET != 0 {
+                self.walk_bucket_value(span, absolute_value_from, value_len, used, depth + 1)?;
             }
         }
 

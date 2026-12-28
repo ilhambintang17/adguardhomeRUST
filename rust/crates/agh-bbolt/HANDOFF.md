@@ -294,5 +294,17 @@ GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validat
 - Rust regression:
   `sparse_bucket_value_no_freelist_opens_under_a_bounded_address_space`
   opens the fixture in a 256 MiB child, checks bucket names `b,z`, and reads
-  `b/k = v`. Rust RED is pending; do not change `walk_pages` until it is
-  recorded. Source fix and all post-change Cargo gates/fuzz remain pending.
+  `b/k = v`. Test-first RED on `4144539c` aborted while allocating 536,870,912
+  bytes; the outer test exited 101. The Go oracle passed first.
+- `walk_pages` now reads only the 16-byte header for non-inline bucket values.
+  For inline buckets it reads the inline page header and descriptor table,
+  validates every key/value range against both inline and page spans, and
+  reads only nested bucket headers needed for page traversal. Ordinary values
+  remain unread during freelist rebuild.
+- Exact bounded-child GREEN passes (outer and 256 MiB child). Package
+  `--all-targets` passes (9 unit, 21 DB, 4 gob; 1 ignored), fmt check passes,
+  Clippy `-D warnings` passes, and the package AArch64 check passes. All Rust
+  commands used `rust/tools/slot.sh`, toolchain 1.97, and two build jobs.
+- Fresh post-fix file-script differential fuzz with seed `2026122601` and
+  `AGH_FUZZ_SECS=600` is running on the current source. Do not mark it PASS
+  until the process exits and exact duration/counters are recorded.
