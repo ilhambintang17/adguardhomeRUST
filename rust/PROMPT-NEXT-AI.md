@@ -9,7 +9,7 @@ Rewrite the AdGuard Home core from Go to Rust until every applicable requirement
 ## Repository and current checkpoint
 
 - Worktree root: `/home/atomic/Documents/Tools/adguardrust/adguardhome-rs`
-- Main branch: `rust-rewrite`, HEAD `4cef4f4b` after this handoff documentation commit.
+- Main branch: `rust-rewrite`, HEAD `d0df5daf` (`docs: record mirror push status`), clean. The handoff checkpoint itself is `4cef4f4b`; `c6ace9d0` is the preceding stop-report commit.
 - Remote mirror: `mirror` → `https://github.com/ilhambintang17/adguardhomeRUST.git`. The user previously authorized pushing all commits to this mirror. Never force-push.
 - No new worktrees. Reuse the existing worktrees below. Do not recreate or rewrite crates that already exist.
 - All subagents were stopped at the user's request. The last active DNSCrypt fuzz was stopped deliberately; it is not a pass. Start fresh assignments after checking the current Git state.
@@ -21,7 +21,7 @@ Run `git status`, `git worktree list`, and `git log --oneline -5` again before r
 
 | Worktree | Branch / latest commit | State at stop |
 |---|---|---|
-| root | `rust-rewrite` / `c6ace9d0` | Clean before this prompt/report checkpoint. bbolt is merged at `e66b4bc5`. |
+| root | `rust-rewrite` / `d0df5daf` | Clean. Handoff checkpoint `4cef4f4b`; bbolt is merged at `e66b4bc5`. |
 | `.worktrees/s-sys` | `s-sys` / `5b05a280` | WIP Scope12 HTTP foundation, clean after WIP commit. Crate gates are not complete. |
 | `.worktrees/prep-dhcp` | `prep-dhcp` / `c36863ac` | WIP commit intentionally restores old DHCP refresh order to prepare RED; no test was run on this WIP. Restore the fixed order after proving RED. |
 | `.worktrees/prep-runtime` | `prep-runtime` / `068a3630` | Scope7 test/map/HANDOFF only; no Go or Cargo test was run for the new unload test. |
