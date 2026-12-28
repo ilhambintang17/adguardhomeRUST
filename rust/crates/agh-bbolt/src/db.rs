@@ -466,30 +466,64 @@ impl Db {
         if depth > MAX_DEPTH {
             return Err(Error::Corrupt("tree too deep"));
         }
-        let read;
-        let node = match tree {
-            Child::Mem(node) => node,
+        match tree {
+            Child::Mem(node) => match &**node {
+                Node::Branch(items) => {
+                    for item in items {
+                        self.walk_pages(&item.child, used, depth + 1)?;
+                    }
+                }
+                Node::Leaf(entries) => {
+                    for entry in entries.iter().filter(|entry| entry.flags & BUCKET != 0) {
+                        let bucket = Bucket::parse(entry.value.as_slice())?;
+                        self.walk_pages(&bucket.root, used, depth + 1)?;
+                    }
+                }
+            },
             Child::Disk(id) => {
-                let (node, pages) = self.read_node(*id)?;
-                for p in *id..*id + pages {
-                    if !used.insert(p) {
+                let span = self.read_page_span(*id)?;
+                let span_end = id
+                    .checked_add(span.pages)
+                    .ok_or(Error::Corrupt("page out of bounds"))?;
+                for page_id in *id..span_end {
+                    if !used.insert(page_id) {
                         return Err(Error::Corrupt("page used twice"));
                     }
                 }
-                read = node;
-                &read
-            }
-        };
-        match node {
-            Node::Branch(items) => {
-                for item in items {
-                    self.walk_pages(&item.child, used, depth + 1)?;
+
+                const BAD: Error = Error::Corrupt("element out of its page");
+                let table_len = page::element_table_len(&span.header)?;
+                if u64::try_from(table_len).map_err(|_| BAD)? > span.len {
+                    return Err(BAD);
                 }
-            }
-            Node::Leaf(entries) => {
-                for e in entries.iter().filter(|e| e.flags & BUCKET != 0) {
-                    let bucket = Bucket::parse(e.value.as_slice())?;
-                    self.walk_pages(&bucket.root, used, depth + 1)?;
+                let table = self.read_page_prefix(&span, table_len)?;
+                let flags = page::u16_at(&table, 8);
+                let count = usize::from(page::u16_at(&table, 10));
+                if flags == page::BRANCH && count > 0 {
+                    for index in 0..count {
+                        let at = page::HEADER + index * page::ELEMENT;
+                        let (key_from, key_len) = element_key_range(&table, flags, index)?;
+                        self.validate_page_range(&span, key_from, key_len)?;
+                        let child = page::u64_at(&table, at + 8);
+                        self.walk_pages(&Child::Disk(child), used, depth + 1)?;
+                    }
+                } else if flags == page::LEAF {
+                    for index in 0..count {
+                        let at = page::HEADER + index * page::ELEMENT;
+                        let (key_from, key_len) = element_key_range(&table, flags, index)?;
+                        self.validate_page_range(&span, key_from, key_len)?;
+                        let value_from = key_from.checked_add(key_len).ok_or(BAD)?;
+                        let value_len =
+                            usize::try_from(page::u32_at(&table, at + 12)).map_err(|_| BAD)?;
+                        self.validate_page_range(&span, value_from, value_len)?;
+                        if page::u32_at(&table, at) & BUCKET != 0 {
+                            let value = self.read_page_range(&span, value_from, value_len)?;
+                            let bucket = Bucket::parse(&value)?;
+                            self.walk_pages(&bucket.root, used, depth + 1)?;
+                        }
+                    }
+                } else {
+                    return Err(Error::Corrupt("unexpected page type"));
                 }
             }
         }

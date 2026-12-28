@@ -24,10 +24,15 @@ including the bounded child. The Rust assertion covers both `tx.buckets()` and
 meta freelist set to `NO_FREELIST`. The Go test verifies that Go reads
 `b/k = v`; it passed with `go test -count=1 ./rust/oracle/bbolt`. Rust's
 `sparse_unrelated_large_value_no_freelist_opens_under_a_bounded_address_space`
-is prepared to check the same result in a 256 MiB child. This exercises
-`Db::open`'s free-page rebuild as well as bucket listing and lookup, without
-allocating the unrelated 512 MiB value. Its Rust RED run and source fix are
-pending a Cargo lane.
+checks the same result in a 256 MiB child. This exercises `Db::open`'s free-page
+rebuild as well as bucket listing and lookup, without allocating the unrelated
+512 MiB value. RED evidence: before the open-time traversal fix, the child
+aborted trying to allocate 536,870,930 bytes. After the fix, the exact test and
+the all-targets suite passed. The traversal checks every branch-key and leaf
+key/value range against the logical page span while reading contents only for
+bucket values. The 601.15-second fuzz result preceded this final validation
+change; fresh post-validation fuzz is in progress and does not count as PASS
+until its full-duration result is recorded.
 
 The disk lookup compares only branch/leaf key ranges needed for binary search,
 then reads the selected key and value. Checked arithmetic and logical

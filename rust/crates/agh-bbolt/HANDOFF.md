@@ -258,7 +258,29 @@ GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validat
   stores `NO_FREELIST`, plus a Go oracle test and a Rust bounded-child test.
 - Go oracle verified with
   `GOCACHE="$PWD/rust/target/bbolt-nofreelist-gocache" go test -count=1
-  ./rust/oracle/bbolt`: PASS (`ok`, 0.007 s).
-- The Rust RED test, open-time lazy traversal fix, post-fix fuzz, and package
-  gates are pending the coordinator's Cargo lane. No Rust build or test has
-  been run for this follow-up.
+  ./rust/oracle/bbolt`: PASS (`ok`, 0.008 s after the source fix).
+- Test-first RED on the prior source: the child aborted at the 256 MiB limit
+  trying to allocate 536,870,930 bytes; the exact outer test failed on child
+  SIGABRT. Before the source change, the first attempt lacked the worktree-local
+  GOCACHE and failed to build its Go oracle; the recorded RED is the rerun with
+  the local cache.
+- `walk_pages` now reads the page descriptor table directly. It checks every
+  branch key and leaf key/value range against the logical page span without
+  reading those contents. It follows branch child IDs and reads only
+  bucket-entry values needed to recurse; ordinary values are not materialized
+  while rebuilding the freelist.
+- The exact Rust bounded-child test passes after the change (outer and child
+  each 1/1). `cargo test -p agh-bbolt --all-targets -- --nocapture` passes (9
+  unit, 20 DB, 4 gob; 1 ignored). `cargo fmt -p agh-bbolt -- --check`, Clippy
+  `-D warnings`, and `cargo check -p agh-bbolt --target
+  aarch64-unknown-linux-gnu` pass. These Rust commands ran through the
+  root-worktree `rust/tools/slot.sh` with toolchain 1.97 and two build jobs;
+  `.worktrees/s-bbolt` predates `rust/tools/slot.sh`.
+- The 601.15-second fuzz result above was run before the final all-descriptor
+  range-validation change and does not cover the current source. Fresh
+  post-validation differential fuzz is IN PROGRESS; do not treat it as PASS
+  until the process exits and records its counters. Exact command:
+
+  ```sh
+  GOCACHE="$PWD/rust/target/bbolt-nofreelist-gocache" TMPDIR="$PWD/rust/target/bbolt-nofreelist-tmp" AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
+  ```
