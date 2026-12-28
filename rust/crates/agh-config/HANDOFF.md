@@ -16,11 +16,10 @@ nilai default, validasi, dan tulis ulang dengan urutan kunci dan format yang sam
 
 ## YAML
 
-Tidak memakai crate YAML. `src/yaml` adalah port `go.yaml.in/yaml/v4` v4.0.0
-(reader, scanner, parser, composer, resolver, constructor, emitter). Ini
-menyimpang dari ADR-016 (saphyr): parser lain berbeda dalam masukan yang
-diterima, teks error, dan nomor baris. `libyaml-safer` sempat dicoba dan ditolak
-karena berbeda dari Go pada scanner.
+Sesuai ADR-016, tidak memakai crate YAML. `src/yaml` adalah port tulisan tangan
+`go.yaml.in/yaml/v4` v4.0.0 (reader, scanner, parser, composer, resolver,
+constructor, emitter). `saphyr` dan `libyaml-safer` berbeda dari Go pada masukan
+yang diterima, teks error, dan nomor baris.
 
 Komentar tidak disimpan, seperti Go saat decode ke struct.
 
@@ -54,10 +53,19 @@ Lihat `rust/KNOWN_BUGS.md`, bagian "Perilaku Go yang tidak ditiru". Selain itu:
   `-D warnings`, `cargo check` aarch64: lulus.
 - Fuzz 600 s seed `2026122601`: 486.487 dokumen, 0 beda.
 - Fuzz 600 s seed `7319045521`: 465.076 dokumen, 0 beda.
-- Oracle test yang menerima urutan acak Go tidak bisa menutupi beda: keluaran
-  Rust harus sama byte demi byte dengan salah satu keluaran Go (256 run). Diuji
-  oleh `only_an_order_of_go_is_accepted`. Batasnya: urutan yang jarang diberikan
-  Go tetap diterima, dan itu memang perilaku Go.
+- Oracle test yang menerima urutan acak Go membandingkan keluaran Rust byte demi
+  byte dengan salah satu dari 256 keluaran Go. Diuji oleh
+  `only_an_order_of_go_is_accepted`. Sampel terbatas ini dapat menolak urutan Go
+  yang mungkin tetapi tidak muncul dalam 256 run; ia tidak membuktikan semua
+  permutasi acak Go sudah tercakup.
+- Go baseline legacy-file cleanup: `go test -v -count=1 -run
+  '^TestMigrations/(1|2)$' ./rust/oracle/config` lulus (0,027 s), dengan
+  `GOCACHE` di `rust/target/gocache-scope4` dan `TMPDIR` di
+  `rust/target/tmp/scope4-go`. Pemilihan subtest juga mencakup 11, 12, 21, 22,
+  31, dan 32. Oracle Go menegaskan migrasi schema 0→1 menyisakan hanya
+  `Corefile`, dan 1→2 menyisakan hanya `dnsfilter.txt`. Test Rust
+  `legacy_files_removed_by_v1_and_v2` ada di commit `d79f74f`; RED/GREEN dan
+  pemeliharaan field `remaining_legacy_files` masih menunggu lane Cargo.
 - urlfilter diukur ulang (3 run Rust, 100 ribu aturan sintetis): 157,45-158,11
   B/rule, klaim 158,02 cocok. Go 1 run: 6828,69 B/rule sesudah hit pass (hampir
   semuanya regexp terkompilasi; index saja sekitar 420 B/rule).
@@ -74,20 +82,6 @@ Lihat `rust/KNOWN_BUGS.md`, bagian "Perilaku Go yang tidak ditiru". Selain itu:
 - Key waktu meniru pointer lokasi Go (`Timestamp::go_key`). Urutan key waktu
   acak di Go, jadi fixture hanya memakai nilai yang tidak bergantung urutan.
 
-### Usulan teks ADR untuk koordinator (mengganti ADR-016)
-
-## ADR-016: Parser/emitter YAML adalah port `go.yaml.in/yaml/v4`
-Konteks: `AdGuardHome.yaml` dan 35 migrasi memakai `go.yaml.in/yaml/v4` v4.0.0;
-masukan yang diterima, teks error, dan nomor baris terlihat pengguna. `saphyr`
-dan `libyaml-safer` berbeda dari Go pada ketiganya.
-Keputusan: tidak memakai crate YAML. `agh-config/src/yaml/` adalah port tulisan
-tangan (reader, scanner, parser, composer, resolver, constructor, emitter),
-diuji diferensial dengan `rust/oracle/config`. Rekursi atas dokumen yang dalam
-berjalan di thread dengan stack sebanding kedalamannya (`yaml::with_stack`),
-pengganti stack goroutine yang tumbuh.
-Akibat: perbaikan upstream harus di-port manual saat versi yaml di `go.mod`
-naik; fixture dan fuzz tanpa suppression wajib tetap 0 beda.
-
 ### Catatan untuk `KNOWN_BUGS.md` (diisi koordinator)
 
 - Pesan key ganda dibatasi: sesudah 1000 laporan, tiap key berikutnya hanya
@@ -95,8 +89,10 @@ naik; fixture dan fuzz tanpa suppression wajib tetap 0 beda.
   93301 byte, Rust 54558 byte). Batas dipertahankan supaya memori linear.
 - Urutan key waktu dan NaN terhadap angka acak di Go.
 - Ditiru dari Go: key NaN tidak pernah sama, dan nilainya ditulis `null`.
-- Dokumen yang butuh stack di atas 1 GiB ditolak dengan `exceeded max depth`;
-  Go mati pada batas yang sama.
+- Go yaml/v4 dan Rust sama-sama menolak kedalaman YAML di atas 10.000 dengan
+  `exceeded max depth`. Batas stack 1 GiB di `yaml::with_stack` adalah batas
+  alokasi stack thread, bukan batas parser YAML; scanner membatasi kedalaman
+  sebelum batas alokasi tersebut tercapai.
 
 ## Belum
 

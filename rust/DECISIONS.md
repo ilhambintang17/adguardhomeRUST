@@ -65,10 +65,10 @@ Konteks: `aghtls` memeriksa rantai X.509, SAN (DNS & IP), masa berlaku, key type
 Keputusan: memakai `x509-parser = "=0.18.1"`, `rustls-pemfile = "=2.2.0"`, `rustls-pki-types = "=1.16.0"`, `pkcs1 = "=0.8.0"`, `pkcs8 = "=0.11.0"`, `sec1 = "=0.8.1"`, dan `rustls-webpki` / `rustls-platform-verifier` (serta `rcgen = "=0.14.12"` hanya untuk tes).
 Akibat: verifikasi rantai memakai CA sistem Linux dan pesan error `aghtls` dipertahankan.
 
-## ADR-016: Parser/emitter YAML memakai saphyr
-Konteks: `AdGuardHome.yaml` dan seluruh 35 skema migrasi memakai `go.yaml.in/yaml/v4`, dengan aturan khusus seperti petunjuk IP berakhiran titik dua (`logIPHint`) dan pesan error baris/kolom.
-Keputusan: memakai `saphyr = "=0.4.1"` untuk parsing/emitting YAML 1.2 beserta lapisan konversi bertipe di `agh-config` yang meniru semantik dan pesan error `go.yaml.in/yaml/v4`.
-Akibat: tanpa `serde_yaml` yang sudah deprecated, dan dukungan migrasi pohon YAML utuh untuk skema 1..35.
+## ADR-016: Port parser/emitter YAML Go secara langsung
+Konteks: `AdGuardHome.yaml` dan seluruh 35 migrasi memakai `go.yaml.in/yaml/v4` v4.0.0. Masukan yang diterima, teks error, dan nomor baris terlihat pengguna; `saphyr` dan `libyaml-safer` berbeda dari Go pada perilaku tersebut.
+Keputusan: `agh-config/src/yaml/` adalah port tulisan tangan dari reader, scanner, parser, composer, resolver, constructor, dan emitter `go.yaml.in/yaml/v4` v4.0.0, dengan konversi bertipe yang diperlukan config dan migrator. Tidak memakai crate parser/emitter YAML.
+Akibat: perubahan upstream yaml/v4 harus di-port manual. Fixture dan fuzz diferensial tanpa suppression wajib tetap menghasilkan nol perbedaan. Dokumen dalam diproses di thread dengan stack sebanding kedalamannya (`yaml::with_stack`).
 
 ## ADR-017: Kripto DNSCrypt memakai ekosistem dalek dan RustCrypto
 Konteks: server DNSCrypt v2 dari `AdguardTeam/dnscrypt` membutuhkan X25519, Ed25519, XChaCha20-Poly1305, dan XSalsa20-Poly1305 (NaCl `secretbox`).
