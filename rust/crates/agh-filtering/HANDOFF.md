@@ -1,5 +1,43 @@
 # agh-filtering handoff
 
+## Coordinator verification queue at `9b50959e` (2026-12-28)
+
+- The latest commit adds test assertions for Go hash-prefix cache entry/hit
+  counters and exact generated rewrite text. It changes no production code; the
+  added assertions have no pre-fix RED claim.
+- Coordinator Go-only baseline command:
+  `GOCACHE=/tmp/agh-filtering-s7-coord-gocache TMPDIR=/tmp/agh-filtering-s7-coord-tmp go test -count=1 ./rust/oracle/filtering ./internal/filtering/...`
+  first exited 1 because the host sandbox denied loopback binds (`listen tcp6
+  [::1]:0` and `listen tcp :0: socket: operation not permitted`). A
+  `rootlesskit unshare -nm` retry could bind but the isolated loopback was down,
+  so local HTTP requests failed with `network is unreachable`. The successful
+  baseline was:
+  `unshare -Urnm sh -c 'ip link set lo up && export GOCACHE=/tmp/agh-filtering-s7-coord-gocache TMPDIR=/tmp/agh-filtering-s7-coord-tmp; exec go test -count=1 ./rust/oracle/filtering ./internal/filtering/...'`
+  → all six packages PASS. Only the loopback interface inside this ephemeral
+  namespace was enabled; no host interfaces were changed.
+- Fresh post-final-change differential campaigns are still required for all
+  three distinct targets: parser (`download::tests::differential_parser_fuzz`),
+  DNS `check_host` (`tests/oracle.rs::differential_filtering_fuzz`), and
+  filtering operations (`tests/ops.rs::differential_operations`). Each is to
+  run for 600 seconds with seeds `2026122801`, `2026122802`, and `2026122803`,
+  respectively. Historical parser runs and the historical 300-second
+  operations run below are not current proof.
+- Exact Rust commands from this worktree root (all Cargo invocations go
+  through `slot.sh`):
+
+```sh
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-s7-coord-tmp GOCACHE=/tmp/agh-filtering-s7-coord-gocache AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122801 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-filtering --lib download::tests::differential_parser_fuzz -- --exact --nocapture
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-s7-coord-tmp GOCACHE=/tmp/agh-filtering-s7-coord-gocache AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122802 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-filtering --test oracle differential_filtering_fuzz -- --exact --nocapture
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-s7-coord-tmp GOCACHE=/tmp/agh-filtering-s7-coord-gocache AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122803 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-filtering --test ops differential_operations -- --exact --nocapture
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-s7-coord-tmp GOCACHE=/tmp/agh-filtering-s7-coord-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline -p agh-filtering --all-targets
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-s7-coord-tmp GOCACHE=/tmp/agh-filtering-s7-coord-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo fmt --manifest-path rust/Cargo.toml -p agh-filtering -- --check
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-s7-coord-tmp GOCACHE=/tmp/agh-filtering-s7-coord-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo clippy --offline --manifest-path rust/Cargo.toml -p agh-filtering --all-targets -- -D warnings
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/tmp/agh-filtering-s7-coord-tmp GOCACHE=/tmp/agh-filtering-s7-coord-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo check --offline --manifest-path rust/Cargo.toml -p agh-filtering --all-targets --target aarch64-unknown-linux-gnu
+```
+
+- The Cargo lane is pending coordinator release. No Rust gates or RSS
+  measurements are claimed by this checkpoint.
+
 ## Author validation at `508b9f06` (2026-12-28)
 
 - Closed two Go-test-map assertion gaps without changing production code:

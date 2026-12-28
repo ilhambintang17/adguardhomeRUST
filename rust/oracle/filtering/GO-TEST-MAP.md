@@ -44,6 +44,19 @@ Go source: `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`,
 randomized tests. `cases.jsonl`, `golden.jsonl`, `cases_test.go` and
 `refresh_test.go` here are the earlier fixed cases.
 
+Coordinator campaign targets (each needs a fresh 600-second run after the
+final source change; historical runs do not satisfy this checkpoint):
+
+| Rust target | Go oracle | Required invocation suffix |
+|---|---|---|
+| `--lib download::tests::differential_parser_fuzz -- --exact --nocapture` | `rust/oracle/filtering/parser` | `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122801` |
+| `--test oracle differential_filtering_fuzz -- --exact --nocapture` | `rust/oracle/runtime` (`filter_check`) | `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122802` |
+| `--test ops differential_operations -- --exact --nocapture` | `rust/oracle/filtering/ops` | `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122803` |
+
+All three invocations use `cargo test --offline -p agh-filtering` through
+`rust/tools/slot.sh`. The older 300-second operations campaign is not a PASS
+for this requirement.
+
 Concurrency coverage: Go `filter_internal_test.go::TestDNSFilter_Update`
 (`download`, `refresh_idle`, `refresh_actually`, `load_unload`),
 `http_internal_test.go::TestDNSFilter_handleFilteringSetURL`
