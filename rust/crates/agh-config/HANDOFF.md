@@ -58,14 +58,20 @@ Lihat `rust/KNOWN_BUGS.md`, bagian "Perilaku Go yang tidak ditiru". Selain itu:
   `only_an_order_of_go_is_accepted`. Sampel terbatas ini dapat menolak urutan Go
   yang mungkin tetapi tidak muncul dalam 256 run; ia tidak membuktikan semua
   permutasi acak Go sudah tercakup.
-- Go baseline legacy-file cleanup: `go test -v -count=1 -run
-  '^TestMigrations/(1|2)$' ./rust/oracle/config` lulus (0,027 s), dengan
-  `GOCACHE` di `rust/target/gocache-scope4` dan `TMPDIR` di
-  `rust/target/tmp/scope4-go`. Pemilihan subtest juga mencakup 11, 12, 21, 22,
-  31, dan 32. Oracle Go menegaskan migrasi schema 0→1 menyisakan hanya
-  `Corefile`, dan 1→2 menyisakan hanya `dnsfilter.txt`. Test Rust
-  `legacy_files_removed_by_v1_and_v2` ada di commit `d79f74f`; RED/GREEN dan
-  pemeliharaan field `remaining_legacy_files` masih menunggu lane Cargo.
+- Go baseline legacy-file cleanup: PASS (0,027 s). Regex memilih subtest 1, 2,
+  11, 12, 21, 22, 31, dan 32; v1→v2 assertions memberi Corefile-only untuk 1
+  dan dnsfilter-only untuk 2. Exact command from the worktree root:
+
+  ```sh
+  rtk env GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/gocache-scope4 \
+    TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s2-urlfilter/rust/target/tmp/scope4-go \
+    go test -v -count=1 -run '^TestMigrations/(1|2)$' ./rust/oracle/config
+  ```
+
+  Oracle Go menegaskan migrasi schema 0→1 menyisakan hanya `Corefile`, dan 1→2
+  menyisakan hanya `dnsfilter.txt`. Test Rust `legacy_files_removed_by_v1_and_v2`
+  ada di commit `d79f74f`; RED/GREEN dan pemeliharaan field
+  `remaining_legacy_files` masih menunggu lane Cargo.
 - urlfilter diukur ulang (3 run Rust, 100 ribu aturan sintetis): 157,45-158,11
   B/rule, klaim 158,02 cocok. Go 1 run: 6828,69 B/rule sesudah hit pass (hampir
   semuanya regexp terkompilasi; index saja sekitar 420 B/rule).
