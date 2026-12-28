@@ -93,3 +93,13 @@ The scope remains unmerged until independent review and integrated workspace ver
 | 4 `agh-user` | Two test-only changes are uncommitted in `s5-dnscrypt`; bbolt P2 work temporarily has priority. Cargo.lock remains coordinator-owned. |
 
 Current active slots: bbolt allocation fix author, DNSProxy read-only reviewer, DNSForward author. Workspace gate and remaining PROMPT.md §9 items remain open.
+
+## Live coordinator status 2026-12-28
+
+| Item | Verified now |
+|---|---|
+| bbolt `a4048752` | All-targets 9 unit + 18 DB + 4 gob; 1 ignored. New repeated-overlap bounded memory test PASS. fmt/clippy/AArch64 PASS. Coordinator’s required final 600s fuzz is still running. |
+| DNSProxy `b54f68e8` | Independent review PASS. Coordinator isolated all-targets: 14 lib, 10 behaviour, 10 oracle, 42 transports; 113 oracle scripts/0 diff. fmt/clippy PASS; AArch64 blocked on missing compiler. |
+| Workspace gate log | Current retained log has seven DNSCrypt loopback permission failures and no `agh-slice`. Older ENOENT report is not reproduced in this log; exact historical source is under read-only investigation. |
+
+Three active agents: Scope4 user author, Scope10 DNSForward author, and gate-log investigator. Do not start another Cargo task until the coordinator bbolt campaign exits.

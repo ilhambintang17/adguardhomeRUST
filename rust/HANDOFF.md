@@ -122,3 +122,9 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - A separate bbolt review found P2 allocation amplification: individually copied overlapping values can make retained vectors exceed file-span memory by orders of magnitude. The author is preparing a many-overlap Go-valid fixture and shared/lazy data representation. The prior c55 603.90s fuzz result is recorded but must be rerun after this source change.
 - DNSForward author works on existing `.worktrees/s1-os`; route parity has been checked against Go. Scope4 user parity has two uncommitted tests only; no Cargo.lock edit has been made.
 - Exactly three active tasks: bbolt amplification fix author, DNSProxy wrapper review, DNSForward author. Cargo lane is reserved for bbolt until it finishes focused tests; other authors hold builds.
+
+## Coordinator follow-up 2026-12-28
+
+- Final bbolt source is `a4048752`. Coordinator all-targets, fmt, clippy and AArch64 checks pass; final coordinator DB fuzz is running and not yet reportable.
+- DNSProxy `b54f68e8` has reviewer PASS and coordinator package/oracle, fmt and clippy PASS. AArch64 is blocked by missing cross GCC; full d63 DNSCrypt integration still needs merge and test.
+- Retained `rust/target/coord/test.log` contains only seven DNSCrypt socket denials and no `agh-slice`. The old report of an `agh-slice` ENOENT is not corroborated by this log; preserve it as unresolved historical evidence until a fresh gate reproduces it.
