@@ -110,3 +110,5 @@ Three active agents: Scope4 user author, Scope10 DNSForward author, and gate-log
 - Scope 10 `agh-dnsforward`: source `a05fff52`, coordinator all-targets and short fixed/random Go differential pass; fmt/clippy pass; AArch64 is blocked on missing cross GCC. Independent review pending.
 - Scope 9 `agh-querylog`/`agh-stats`: reviewer found two P2 parity issues at `750ab4dc` in `s1-json` (transaction-open ordering can drop the previous stats unit; initial ignored-config JSON is `[]` versus Go `null`). Worktree was clean and fixes are not started.
 - Active subagents: Scope4 user author, Scope8 client author, and read-only DNSForward reviewer. Cargo lane is released to Scope4; do not overlap other heavy builds. All top-level §9 criteria remain unproven.
+
+- Scope10 follow-up review on `a05fff52` found P2 default-route mismatch: `/dns-query/kid/` reaches Rust DoH but is unmatched by Go's default `/dns-query/{ClientID}` route. Add route-aware handling and listener differential coverage. Fix is queued after Scope8. Scope2 review is active; Scope4 has the Cargo lane.
