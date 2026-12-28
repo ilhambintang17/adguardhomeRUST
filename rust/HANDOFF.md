@@ -128,3 +128,10 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Final bbolt source is `a4048752`. Coordinator all-targets, fmt, clippy and AArch64 checks pass; final coordinator DB fuzz is running and not yet reportable.
 - DNSProxy `b54f68e8` has reviewer PASS and coordinator package/oracle, fmt and clippy PASS. AArch64 is blocked by missing cross GCC; full d63 DNSCrypt integration still needs merge and test.
 - Retained `rust/target/coord/test.log` contains only seven DNSCrypt socket denials and no `agh-slice`. The old report of an `agh-slice` ENOENT is not corroborated by this log; preserve it as unresolved historical evidence until a fresh gate reproduces it.
+
+## Resume checkpoint: current coordinator state
+
+- `s-bbolt` at `a4048752` has coordinator PASS for all-targets, fmt, clippy, AArch64, and final 604.41 s DB fuzz (551 files, 1,174,905 script lines, 0 diffs). Independent review found no source defect. Before merge, close the test-evidence gap by asserting the 1 MiB repeated-overlap value length and first/last bytes in the bounded 65,535-descriptor Rust child; its Go oracle already checks content.
+- `s1-os` at `a05fff52`: coordinator all-targets PASS (1 unit, 28 behaviour, 4 listeners, 4 oracle), fixed/random differential smoke PASS (11 cases/47 queries; 908 random cases/5,980 queries/10 s; 0 diffs), fmt and clippy PASS. AArch64 check is blocked by absent `aarch64-linux-gnu-gcc`. Independent read-only review is underway.
+- Scope9 `s1-json` HEAD `750ab4dc` is clean. Independent review reported two P2s: stats counter unit is swapped out before DB transaction open succeeds; initial querylog/stats ignored-config routes return `[]` where Go returns `null`. Test-first fixes and coordinator verification remain outstanding.
+- Three active assignments: Scope4 user parity (Cargo lane released), Scope8 client implementation (static phase), and DNSForward review. Serialize Cargo work and keep the shared Cargo lock coordinator-owned.

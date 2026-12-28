@@ -103,3 +103,10 @@ Current active slots: bbolt allocation fix author, DNSProxy read-only reviewer, 
 | Workspace gate log | Current retained log has seven DNSCrypt loopback permission failures and no `agh-slice`. Older ENOENT report is not reproduced in this log; exact historical source is under read-only investigation. |
 
 Three active agents: Scope4 user author, Scope10 DNSForward author, and gate-log investigator. Do not start another Cargo task until the coordinator bbolt campaign exits.
+
+## Latest verified resume state
+
+- Scope 3b `agh-bbolt`: source `a4048752`, all-targets/fmt/clippy/AArch64 and 604.41 s differential fuzz verified by coordinator. Independent review has one remaining test-evidence request for actual repeated-overlap value bytes; not yet merged.
+- Scope 10 `agh-dnsforward`: source `a05fff52`, coordinator all-targets and short fixed/random Go differential pass; fmt/clippy pass; AArch64 is blocked on missing cross GCC. Independent review pending.
+- Scope 9 `agh-querylog`/`agh-stats`: reviewer found two P2 parity issues at `750ab4dc` in `s1-json` (transaction-open ordering can drop the previous stats unit; initial ignored-config JSON is `[]` versus Go `null`). Worktree was clean and fixes are not started.
+- Active subagents: Scope4 user author, Scope8 client author, and read-only DNSForward reviewer. Cargo lane is released to Scope4; do not overlap other heavy builds. All top-level §9 criteria remain unproven.
