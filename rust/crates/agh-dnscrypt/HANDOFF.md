@@ -271,3 +271,14 @@ gate or workspace result is implied by this test.
   permissions. This is an environment block, not a Go/Rust behavior result.
 - Rust test execution, `cargo fmt`, crate gates, and the post-change 600-second
   hostile UDP/TCP campaign remain pending the coordinator's Cargo lane.
+- Focused commands for the released Cargo lane:
+
+  ```sh
+  RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --lib udp::tests::ipv6_packet_info_roundtrip_keeps_loopback_source -- --exact
+  RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --test oracle ipv6_udp_certificate_source_matches_go -- --exact --nocapture
+  RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --all-targets -- --nocapture
+  AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=1879181995 sh rust/tools/slot.sh env CARGO_BUILD_JOBS=2 cargo test -p agh-dnscrypt --test oracle hostile_packets_same_as_go -- --nocapture
+  ```
+
+  After focused and all-target tests pass, rerun fmt/clippy/AArch64 and then
+  the 600-second hostile UDP/TCP campaign before claiming closure.
