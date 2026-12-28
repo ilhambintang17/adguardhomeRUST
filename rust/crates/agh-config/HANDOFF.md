@@ -58,7 +58,7 @@ Lihat `rust/KNOWN_BUGS.md`, bagian "Perilaku Go yang tidak ditiru". Selain itu:
   `only_an_order_of_go_is_accepted`. Sampel terbatas ini dapat menolak urutan Go
   yang mungkin tetapi tidak muncul dalam 256 run; ia tidak membuktikan semua
   permutasi acak Go sudah tercakup.
-- Go baseline legacy-file cleanup: PASS (0,027 s). Regex memilih subtest 1, 2,
+- Go baseline legacy-file cleanup: PASS (0,023 s). Regex memilih subtest 1, 2,
   11, 12, 21, 22, 31, dan 32. Subtest 1 (schema 0→1) menyisakan hanya
   `Corefile`; subtest 2 (schema 1→2) menyisakan hanya `dnsfilter.txt`. Exact
   command from the worktree root:
