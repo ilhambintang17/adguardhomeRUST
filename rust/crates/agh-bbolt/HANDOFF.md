@@ -218,7 +218,30 @@ GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validat
   `sparse_unrelated_large_value_lookup_uses_bounded_memory` Rust regression.
   The Rust regression runs in a child with a 256 MiB address-space limit and
   checks bucket listing and `get(b, k)`.
-- Rust RED has not yet run because the only Cargo lane is occupied. Production
-  source is unchanged. Next: run the exact bounded test through `slot.sh` to
-  record RED, then add lazy/on-demand value reads and rerun the same test for
-  GREEN before package gates and the final 600-second file fuzz.
+- Test-first evidence on `59b86762`: the Rust child aborted while allocating
+  `536870930` bytes (SIGABRT); the parent test failed on child status. The Go
+  oracle passed. This reproduced the unrelated-value allocation without
+  weakening the test.
+- `find_page` now binary-searches by reading only the key ranges Go's cursor
+  compares, then reads the selected key/value ranges. Checked addition and
+  logical page-span bounds remain in place for every range it reads. It does
+  not reject values by size; any selected value whose descriptor fits its
+  Go-readable page span remains supported. `walk_bucket_names` reads bucket
+  names without materializing ordinary values and records every page in each
+  overflow span so duplicate/overlapping page use remains an error.
+- Corrupt descriptors extending beyond their logical page span are rejected
+  by Rust as `Corrupt`. bbolt v1.5.1's `UnsafeByteSlice` does not itself check
+  page bounds and can address adjacent mapped bytes for malformed files; that
+  unsafe malformed-file behavior is not treated as a stable Go parity case.
+  The differential fixture remains a valid Go-readable database with all
+  ranges inside the declared root span.
+- Focused Rust GREEN after the source fix: exact
+  `sparse_unrelated_large_value_lookup_uses_bounded_memory` passes in 0.34 s,
+  including its 256 MiB child. Go oracle `go test -count=1
+  ./rust/oracle/bbolt` passes (4 tests). Package gates after the final source
+  change: `cargo clippy -p agh-bbolt --all-targets -- -D warnings` passes;
+  `cargo test -p agh-bbolt --all-targets -- --nocapture` passes (9 unit, 19
+  DB, 4 gob; 1 ignored); `cargo fmt -p agh-bbolt -- --check` passes after
+  formatting; `cargo check -p agh-bbolt --target aarch64-unknown-linux-gnu`
+  passes. All were run through `rust/tools/slot.sh` with toolchain 1.97 and
+  two build jobs. The post-fix 600-second file-script fuzz is pending.

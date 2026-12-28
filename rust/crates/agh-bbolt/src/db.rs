@@ -258,6 +258,36 @@ impl Db {
         Ok(data)
     }
 
+    /// Reads one key or value range without materializing the gaps.
+    fn read_page_range(&self, span: &PageSpan, from: usize, len: usize) -> Result<Vec<u8>> {
+        const BAD: Error = Error::Corrupt("element out of its page");
+
+        self.validate_page_range(span, from, len)?;
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        let offset = span
+            .offset
+            .checked_add(u64::try_from(from).map_err(|_| BAD)?)
+            .ok_or(BAD)?;
+        let mut data = vec![0; len];
+        self.disk.file.read_exact_at(&mut data, offset)?;
+
+        Ok(data)
+    }
+
+    /// Checks a descriptor range without loading its contents.
+    fn validate_page_range(&self, span: &PageSpan, from: usize, len: usize) -> Result<()> {
+        const BAD: Error = Error::Corrupt("element out of its page");
+
+        let end = from.checked_add(len).ok_or(BAD)?;
+        if u64::try_from(end).map_err(|_| BAD)? > span.len {
+            return Err(BAD);
+        }
+
+        Ok(())
+    }
+
     /// Returns the node and the number of its pages.
     pub(crate) fn read_node(&self, id: u64) -> Result<(Node, u64)> {
         const BAD: Error = Error::Corrupt("element out of its page");
@@ -317,6 +347,69 @@ impl Db {
         })?;
 
         Ok((node, span.pages))
+    }
+
+    /// Finds one key without reading unrelated values from its leaf page.
+    fn find_page(&self, id: u64, key: &[u8], depth: usize) -> Result<Option<(u32, Vec<u8>)>> {
+        const BAD: Error = Error::Corrupt("element out of its page");
+
+        if depth > MAX_DEPTH {
+            return Err(Error::Corrupt("tree too deep"));
+        }
+        let span = self.read_page_span(id)?;
+        let table_len = page::element_table_len(&span.header)?;
+        if u64::try_from(table_len).map_err(|_| BAD)? > span.len {
+            return Err(BAD);
+        }
+        let table = self.read_page_prefix(&span, table_len)?;
+        let flags = page::u16_at(&table, 8);
+        let count = usize::from(page::u16_at(&table, 10));
+
+        if flags == page::LEAF {
+            let mut low = 0;
+            let mut high = count;
+            while low < high {
+                let middle = low + (high - low) / 2;
+                let (from, len) = element_key_range(&table, flags, middle)?;
+                if self.read_page_range(&span, from, len)?.as_slice() < key {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            if low == count {
+                return Ok(None);
+            }
+            let at = page::HEADER + low * page::ELEMENT;
+            let (key_from, key_len) = element_key_range(&table, flags, low)?;
+            if self.read_page_range(&span, key_from, key_len)?.as_slice() != key {
+                return Ok(None);
+            }
+            let value_from = key_from.checked_add(key_len).ok_or(BAD)?;
+            let value_len = usize::try_from(page::u32_at(&table, at + 12)).map_err(|_| BAD)?;
+            let value = self.read_page_range(&span, value_from, value_len)?;
+
+            return Ok(Some((page::u32_at(&table, at), value)));
+        }
+
+        if flags != page::BRANCH || count == 0 {
+            return Err(Error::Corrupt("unexpected page type"));
+        }
+        let mut low = 0;
+        let mut high = count;
+        while low < high {
+            let middle = low + (high - low) / 2;
+            let (from, len) = element_key_range(&table, flags, middle)?;
+            if self.read_page_range(&span, from, len)?.as_slice() <= key {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        let at = page::HEADER + low.saturating_sub(1) * page::ELEMENT;
+        let child = page::u64_at(&table, at + 8);
+
+        self.find(&Child::Disk(child), key, depth + 1)
     }
 
     fn read_freelist(&self) -> Result<BTreeSet<u64>> {
@@ -409,24 +502,87 @@ impl Db {
         if depth > MAX_DEPTH {
             return Err(Error::Corrupt("tree too deep"));
         }
-        let read;
-        let node = match tree {
-            Child::Mem(node) => node,
-            Child::Disk(id) => {
-                read = self.read_node(*id)?.0;
-                &read
-            }
-        };
-        match node {
-            Node::Leaf(entries) => {
-                let found = entries.binary_search_by(|e| e.key.as_slice().cmp(key));
+        match tree {
+            Child::Disk(id) => self.find_page(*id, key, depth),
+            Child::Mem(node) => match &**node {
+                Node::Leaf(entries) => {
+                    let found = entries.binary_search_by(|e| e.key.as_slice().cmp(key));
 
-                Ok(found
-                    .ok()
-                    .map(|i| (entries[i].flags, entries[i].value.to_vec())))
-            }
-            Node::Branch(items) => self.find(&items[position(items, key)].child, key, depth + 1),
+                    Ok(found
+                        .ok()
+                        .map(|i| (entries[i].flags, entries[i].value.to_vec())))
+                }
+                Node::Branch(items) => {
+                    self.find(&items[position(items, key)].child, key, depth + 1)
+                }
+            },
         }
+    }
+
+    /// Collects bucket names without loading ordinary values in leaf pages.
+    fn walk_bucket_names(
+        &self,
+        tree: &Child,
+        seen: &mut BTreeSet<u64>,
+        depth: usize,
+        names: &mut Vec<Vec<u8>>,
+    ) -> Result<()> {
+        const BAD: Error = Error::Corrupt("element out of its page");
+
+        if depth > MAX_DEPTH {
+            return Err(Error::Corrupt("tree too deep"));
+        }
+        match tree {
+            Child::Mem(node) => match &**node {
+                Node::Leaf(entries) => {
+                    for entry in entries.iter().filter(|entry| entry.flags & BUCKET != 0) {
+                        names.push(entry.key.to_vec());
+                    }
+                }
+                Node::Branch(items) => {
+                    for item in items {
+                        self.walk_bucket_names(&item.child, seen, depth + 1, names)?;
+                    }
+                }
+            },
+            Child::Disk(id) => {
+                let span = self.read_page_span(*id)?;
+                let span_end = id
+                    .checked_add(span.pages)
+                    .ok_or(Error::Corrupt("page out of bounds"))?;
+                for page_id in *id..span_end {
+                    if !seen.insert(page_id) {
+                        return Err(Error::Corrupt("page used twice"));
+                    }
+                }
+                let table_len = page::element_table_len(&span.header)?;
+                if u64::try_from(table_len).map_err(|_| BAD)? > span.len {
+                    return Err(BAD);
+                }
+                let table = self.read_page_prefix(&span, table_len)?;
+                let flags = page::u16_at(&table, 8);
+                let count = usize::from(page::u16_at(&table, 10));
+                if flags == page::LEAF {
+                    for index in 0..count {
+                        let at = page::HEADER + index * page::ELEMENT;
+                        if page::u32_at(&table, at) & BUCKET != 0 {
+                            let (from, len) = element_key_range(&table, flags, index)?;
+                            names.push(self.read_page_range(&span, from, len)?);
+                        }
+                    }
+                } else if flags == page::BRANCH && count > 0 {
+                    for index in 0..count {
+                        let at = page::HEADER + index * page::ELEMENT;
+                        let child = page::u64_at(&table, at + 8);
+                        self.walk_bucket_names(&Child::Disk(child), seen, depth + 1, names)?;
+                    }
+                } else {
+                    return Err(Error::Corrupt("unexpected page type"));
+                }
+            }
+        }
+
+        Ok(())
     }
 
     /// Calls `f` for every key of a tree, in order.
@@ -469,6 +625,26 @@ fn position(items: &[Branch], key: &[u8]) -> usize {
     items
         .partition_point(|b| b.key.as_slice() <= key)
         .saturating_sub(1)
+}
+
+/// Returns the byte range of one key in a leaf or branch descriptor.
+fn element_key_range(data: &[u8], flags: u16, index: usize) -> Result<(usize, usize)> {
+    const BAD: Error = Error::Corrupt("element out of its page");
+
+    let at = page::HEADER
+        .checked_add(index.checked_mul(page::ELEMENT).ok_or(BAD)?)
+        .ok_or(BAD)?;
+    let (offset_at, size_at) = match flags {
+        page::LEAF => (at + 4, at + 8),
+        page::BRANCH => (at, at + 4),
+        _ => return Err(Error::Corrupt("unexpected page type")),
+    };
+    let from = at
+        .checked_add(usize::try_from(page::u32_at(data, offset_at)).map_err(|_| BAD)?)
+        .ok_or(BAD)?;
+    let len = usize::try_from(page::u32_at(data, size_at)).map_err(|_| BAD)?;
+
+    Ok((from, len))
 }
 
 fn lock(file: &File, timeout: Option<Duration>) -> Result<()> {
@@ -671,11 +847,7 @@ impl Tx<'_> {
     pub fn buckets(&self) -> Result<Vec<Vec<u8>>> {
         let mut names = Vec::new();
         self.db
-            .walk(&self.root, &mut BTreeSet::new(), 0, &mut |e| {
-                if e.flags & BUCKET != 0 {
-                    names.push(e.key.to_vec());
-                }
-            })?;
+            .walk_bucket_names(&self.root, &mut BTreeSet::new(), 0, &mut names)?;
 
         Ok(names)
     }

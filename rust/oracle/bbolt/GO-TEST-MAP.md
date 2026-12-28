@@ -14,8 +14,25 @@ bytes. This verifies the returned data as well as bounded database opening.
 `dbSparseUnrelatedValue` adds a sparse root leaf with bucket `b` and an
 unrelated 512 MiB value under key `z`. Go reads `b/k = v`; Rust's
 `sparse_unrelated_large_value_lookup_uses_bounded_memory` performs the same
-lookup in a 256 MiB child. The Go oracle case passes; the focused Rust RED/GREEN
-run is pending a Cargo lane.
+lookup in a 256 MiB child. Test-first evidence: the Go oracle passes, while
+the Rust test on `59b86762` aborted when it attempted a 536,870,930-byte
+allocation. After the lazy lookup fix, the exact test passes in 0.34 s,
+including the bounded child. The Rust assertion covers both `tx.buckets()` and
+`tx.get(b, k)`, so bucket listing also avoids loading the ordinary value.
+
+The disk lookup compares only branch/leaf key ranges needed for binary search,
+then reads the selected key and value. Checked arithmetic and logical
+page-span bounds remain for those accessed ranges, with no maximum value-size
+cap. Bucket-name traversal avoids reading ordinary values and marks every page
+in each overflow span for duplicate-page detection. bbolt v1.5.1's
+`UnsafeByteSlice` does not check logical page bounds for malformed descriptors;
+out-of-span corrupt files are rejected by Rust and are not treated as a
+stable Go parity case.
+
+Verification after the fix: `go test -count=1 ./rust/oracle/bbolt` passes (4
+tests); `cargo test -p agh-bbolt --all-targets -- --nocapture` passes (9 unit,
+19 DB, 4 gob, 1 ignored); Clippy with `-D warnings` and the aarch64 package
+check pass. The post-fix 600-second file-script fuzz remains pending.
 
 Run the oracle with `go test -count=1 ./rust/oracle/bbolt`. Run the Rust
 regression with
