@@ -1,5 +1,23 @@
 # agh-filtering handoff
 
+## `TestDNSFilter_Update` unload coverage checkpoint (2026-12-28)
+
+- CodeGraph/source mapping: Go `TestDNSFilter_Update/load_unload` at
+  `internal/filtering/filter_internal_test.go:136-141` calls `dnsFilter.load`
+  and `f.unload()` but asserts no state. Go `FilterYAML.unload` at
+  `internal/filtering/filter.go:52-55` clears only `RulesCount` and `checksum`.
+- Added Rust unit coverage in `src/lists.rs::tests::unload_clears_derived_state_only`:
+  it asserts those two fields reset and the rest of `FilterYaml` is unchanged.
+  `tests/updates.rs::set_url` already covers the separate disabled-list path and
+  asserts `enabled == false` and `rules_count == 0`.
+- Focused Go oracle attempt:
+  `unshare -Urnm ... go test -count=1 -run '^TestDNSFilter_Update$' ./internal/filtering`
+  failed before startup (`unshare failed: Operation not permitted`). The
+  `rootlesskit unshare -nm` retry also failed before startup
+  (`fork/exec /proc/self/exe: operation not permitted`). No Go test result is
+  claimed. Cargo is still held by DNSCrypt; the new Rust test and current
+  filtering gates have not been run.
+
 ## Coordinator verification queue at `9b50959e` (2026-12-28)
 
 - The latest commit adds test assertions for Go hash-prefix cache entry/hit

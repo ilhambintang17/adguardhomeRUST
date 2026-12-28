@@ -940,6 +940,23 @@ mod tests {
     }
 
     #[test]
+    fn unload_clears_derived_state_only() {
+        let mut filter = FilterYaml::new("https://lists.example/test", "test", 5, true);
+        filter.rules_count = 3;
+        filter.last_updated = Some(SystemTime::UNIX_EPOCH);
+        filter.checksum = 0x1234_5678;
+        filter.white = true;
+
+        let mut want = filter.clone();
+        want.rules_count = 0;
+        want.checksum = 0;
+
+        filter.unload();
+
+        assert_eq!(filter, want);
+    }
+
+    #[test]
     fn identifiers_are_fixed() {
         let dir = std::env::temp_dir().join(format!("agh-filtering-ids-{}", std::process::id()));
         let filter = DnsFilter::new(Config::new(&dir, Arc::new(NoClient))).unwrap();
