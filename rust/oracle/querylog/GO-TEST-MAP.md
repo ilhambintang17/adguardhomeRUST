@@ -12,6 +12,7 @@
 | `TestQLogFile_SeekTS_bad`, `TestQLog_Seek`, `TestQLogReader_Seek` | unit `reports_where_a_missing_time_is`; oracle `older_than` on and between every row, one file and two. The search depth is not observed. |
 | `TestQLogReader`, `TestQLogReader_ReadNext` | unit `reads_every_line_of_every_file` |
 | `TestQueryLog` | oracle `add` and `search`; core `memory_keeps_the_newest_entries` |
+| Initial `GET /control/querylog/config` | first fixed `initial_config` oracle call before any update; Go's nil ignored slice encodes as `null`. Rust regression is added but remains unrun. |
 | `TestQueryLogOffsetLimit` | core `bad_parameters_and_pagination`; oracle |
 | `TestQueryLogMaxFileScanEntries` | core `scans_at_most_50000_records_without_pagination`; `file_scan_test.go` |
 | `TestQueryLogFileDisabled` | core `memory_keeps_the_newest_entries` |

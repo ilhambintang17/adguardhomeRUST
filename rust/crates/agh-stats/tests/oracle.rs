@@ -299,6 +299,7 @@ fn random(rng: &mut Rng) -> Args {
 
 fn fixed_cases() -> String {
     let scripts = [
+        "open 500000 24 1 -\nconfig",
         "open 500000 24 1 -\nstats \ntop\nconfig",
         "open 500000 24 1 -\nupdate 192.0.2.1 a.example 2 10 127.0.0.1:53,5,- 127.0.0.2:53,7,c\nstats \nreset\nstats \ntop",
         "open 500000 720 1 -\nupdate 192.0.2.1 a.example 1 3000\nopen 500500 720 1 -\nupdate 192.0.2.2 b.example 3 11000\nstats \nstats recent=86400000\nopen 500721 720 1 -\nstats ",
@@ -337,6 +338,21 @@ fn matches_go() {
             run: script,
             random,
         }],
+    );
+}
+
+#[test]
+fn initial_ignored_config_is_null() {
+    let path = temp_db();
+    let stats = open(&path, 500_000, 24, true, "-");
+    let got = response(stats.handle_get_config());
+    stats.close().unwrap();
+    let _ = std::fs::remove_file(path);
+    assert!(
+        got.windows(b"\"ignored\":null".len())
+            .any(|window| window == b"\"ignored\":null"),
+        "initial GET config should encode Go's nil ignored slice, got {}",
+        String::from_utf8_lossy(&got)
     );
 }
 

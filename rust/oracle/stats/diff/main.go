@@ -47,7 +47,7 @@ var dbPath string
 // open starts statistics at the unit id.  The ignored list is comma separated,
 // "-" is an empty one.
 func open(id uint32, limitHours int, enabled bool, ignored string) (i *instance) {
-	list := []string{}
+	var list []string
 	if ignored != "-" {
 		list = strings.Split(ignored, ",")
 	}

@@ -286,22 +286,21 @@ impl Stats {
     /// removes the one that is too old.  Returns how long to wait.
     pub fn tick(&self) -> Result<Duration, Error> {
         let id = (self.unit_id)();
-        let mut db = self.db.lock();
-        let (old, limit) = {
+        let mut db_guard = self.db.lock();
+        let Some(db) = db_guard.as_mut() else {
+            return Ok(Duration::from_secs(1));
+        };
+        let (mut tx, old, limit) = {
             let mut state = self.state.lock();
             let limit = hours(state.settings.limit);
             if limit == 0 || state.current.id == id {
                 return Ok(Duration::from_secs(1));
             }
-            if db.is_none() {
-                return Ok(Duration::from_secs(1));
-            }
-            (std::mem::replace(&mut state.current, Unit::new(id)), limit)
+            let (tx, old) = begin_then_rotate(&mut state, id, || {
+                db.begin().map_err(Error::Database)
+            })?;
+            (tx, old, limit)
         };
-        let Some(db) = db.as_mut() else {
-            return Ok(Duration::from_secs(1));
-        };
-        let mut tx = db.begin()?;
         store(&mut tx, old.id, &old.serialize())?;
         match tx.delete_bucket(&bucket_name(id.wrapping_sub(limit))) {
             Ok(()) | Err(agh_bbolt::Error::BucketNotFound) => tx.commit()?,
@@ -391,5 +390,54 @@ impl Stats {
             .iter()
             .filter_map(Addr::try_parse)
             .collect()
+    }
+}
+
+/// Coordinates beginning the database transaction and moving the current unit.
+/// The closure is a test seam because `agh-bbolt::Db::begin` currently cannot
+/// fail.
+fn begin_then_rotate<T>(
+    state: &mut State,
+    id: u32,
+    begin: impl FnOnce() -> Result<T, Error>,
+) -> Result<(T, Unit), Error> {
+    let old = std::mem::replace(&mut state.current, Unit::new(id));
+    let tx = begin()?;
+
+    Ok((tx, old))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn begin_failure_keeps_current_unit() {
+        let mut current = Unit::new(500_000);
+        current.add(&Entry {
+            client: "192.0.2.1".to_owned(),
+            domain: b"example.org".to_vec(),
+            upstream_stats: Vec::new(),
+            result: ResultCode::NotFiltered,
+            processing_time: Duration::from_micros(17),
+        });
+        let before = current.serialize();
+        let mut state = State {
+            settings: Settings {
+                limit: HOUR,
+                enabled: true,
+                ignored: Arc::new(IgnoreEngine::new(Vec::new(), false).unwrap()),
+                ignored_nil: false,
+            },
+            current,
+        };
+
+        let got = begin_then_rotate(&mut state, 500_001, || -> Result<(), Error> {
+            Err(Error::Interval("injected transaction begin failure"))
+        });
+
+        assert!(got.is_err());
+        assert_eq!(state.current.id, 500_000);
+        assert_eq!(state.current.serialize(), before);
     }
 }

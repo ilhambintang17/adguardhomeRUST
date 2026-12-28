@@ -4,6 +4,7 @@
 
 - Entry writing and the token decoder of `querylog.json`, the file seek of `qLogFile`/`qLogReader`, search over memory and files, rotation, clear, anonymizing, and the four routes.
 - `tests/oracle.rs` against Go (`rust/oracle/querylog/diff`): search (also the fuzzer of the line parser), add, should_log, config. `tests/core.rs` and the unit tests of `file.rs`.
+- Added a first-call GET of `/control/querylog/config` to the Go differential oracle. Go returns `ignored: null` for the initial nil list; the Rust regression is present but has not run because the Cargo lane is held.
 - Go test map: `rust/oracle/querylog/GO-TEST-MAP.md`.
 - 600 s differential fuzz: 217600 random cases, seed 1798394810, 0 differences.
 - Passed: fmt check, workspace clippy `-D warnings`, crate tests, aarch64 check.
@@ -31,4 +32,4 @@
 - Rule text or `CanonName` that is not UTF-8 is written as a literal U+FFFD; Go writes the `\ufffd` escape. Both read back the same.
 - Entries read from a file keep only the `Result` members that are shown or searched.
 - Not tested: the number of client lookups, concurrent add/search/clear, write errors of a full disk, WHOIS members of `client_info` against Go.
-- The initial `ignored` list is shown as `[]`; Go shows `null` when the configuration holds no list.
+- P2 pending: initial GET config still serializes `ignored` as `[]`; the live Go oracle returns `null`. The RED comparison is queued; the production fix and all Rust gates remain pending.

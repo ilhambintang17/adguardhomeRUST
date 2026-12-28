@@ -262,6 +262,11 @@ func config(a [][]byte) []byte {
 	return append(out, request(http.MethodGet, "/control/querylog/config", "", nil)...)
 }
 
+// initialConfig returns the configuration before the first update.
+func initialConfig(_ [][]byte) []byte {
+	return request(http.MethodGet, "/control/querylog/config", "", nil)
+}
+
 func must(err error) {
 	if err != nil {
 		panic(err)
@@ -295,10 +300,11 @@ func main() {
 	time.Sleep(200 * time.Millisecond)
 
 	ops := map[string]func([][]byte) []byte{
-		"search":     search,
-		"add":        add,
-		"should_log": shouldLog,
-		"config":     config,
+		"initial_config": initialConfig,
+		"search":         search,
+		"add":            add,
+		"should_log":     shouldLog,
+		"config":         config,
 	}
 
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)

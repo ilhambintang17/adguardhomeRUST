@@ -271,6 +271,10 @@ fn should_log(a: &[Vec<u8>]) -> Outcome {
     Ok(log().should_log(&a[0], &ids).to_string().into_bytes())
 }
 
+fn initial_config(_: &[Vec<u8>]) -> Outcome {
+    Ok(response(log().handle_get_config()))
+}
+
 fn config(a: &[Vec<u8>]) -> Outcome {
     configure(false, b"");
     let mut out = response(log().handle_put_config(&a[0]));
@@ -721,6 +725,7 @@ const GO_DECODE_LINES: [&str; 21] = [
 
 fn fixed_cases() -> String {
     let mut cases = String::new();
+    cases.push_str(&case("initial_config", &[]));
     let row = |i: usize, host: &str, reason: u8| {
         format!(
             "{{\"T\":\"{}\",\"QH\":\"{host}\",\"QT\":\"A\",\"QC\":\"IN\",\"CP\":\"\",\"IP\":\"192.0.2.1\",\"Result\":{{\"Reason\":{reason}}},\"Elapsed\":1500000}}\n",
@@ -839,6 +844,11 @@ fn matches_go() {
         "querylog/diff",
         &fixed_cases(),
         &[
+            Op {
+                name: "initial_config",
+                run: initial_config,
+                random: |_| Vec::new(),
+            },
             Op {
                 name: "search",
                 run: search,
