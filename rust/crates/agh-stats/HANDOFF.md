@@ -29,9 +29,18 @@
 
 - The hourly flush against a running Go process (read from the source only).
 - File errors of `tick`, `close` and `clear` (full disk, locked file).
-- An injected `tick` transaction-begin failure regression and seam are present. The test was RED before the fix (`current.id` changed from 500000 to 500001 on begin failure) and GREEN 1/1 after beginning the transaction before rotating current state.
 - A second process holding the lock on `stats.db`.
 - The initial nil-versus-empty config mismatch is fixed in the current WIP by carrying `ignored_nil` in the public `Config`. Scope12 must pass the original parsed nil-versus-empty state when it constructs this crate.
+
+## Rust-only transaction-begin failure guard
+
+- `tests::begin_failure_keeps_current_unit` injects an error through the
+  `begin_then_rotate` test seam and verifies the current unit ID and serialized
+  contents remain unchanged. The production `tick` path uses this helper. Go's
+  `internal/stats/stats.go` begins the transaction before replacing the current
+  unit, but has no test that injects a transaction-begin failure. The Rust test
+  therefore checks that source-derived ordering; it does not induce a real
+  `agh-bbolt::Db::begin` failure, which currently cannot fail.
 
 ## Author checkpoint 2026-12-28
 
