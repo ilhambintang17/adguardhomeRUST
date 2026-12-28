@@ -747,7 +747,10 @@ impl AddressUpdater for Storage {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::TryLockError;
+    use std::{
+        panic::{AssertUnwindSafe, catch_unwind},
+        sync::TryLockError,
+    };
 
     use super::*;
 
@@ -793,5 +796,48 @@ mod tests {
             observed_locked_state,
             "DHCP leases were read outside the state lock"
         );
+    }
+
+    #[test]
+    fn update_dhcp_clears_stale_source_before_panicking_lease_provider() {
+        let mut config = StorageConfig::new(Arc::new(TestUpstreams));
+        config.runtime_source_dhcp = true;
+        let Ok(storage) = Storage::new(config) else {
+            panic!("creating storage failed");
+        };
+        let stale_ip = Addr::parse("192.0.2.10").unwrap();
+        let shared_ip = Addr::parse("192.0.2.11").unwrap();
+        {
+            let mut state = storage.state();
+            state.runtime.set_info(
+                stale_ip.clone(),
+                Source::Dhcp,
+                vec!["stale.example".to_owned()],
+            );
+            state.runtime.set_info(
+                shared_ip.clone(),
+                Source::Dhcp,
+                vec!["stale.example".to_owned()],
+            );
+            state.runtime.set_info(
+                shared_ip.clone(),
+                Source::Arp,
+                vec!["arp.example".to_owned()],
+            );
+        }
+
+        let panic = catch_unwind(AssertUnwindSafe(|| {
+            storage.update_dhcp_with(|| panic!("DHCP lease provider panicked"));
+        }));
+        assert!(panic.is_err(), "lease-provider panic should propagate");
+
+        let stale = storage
+            .client_runtime(&stale_ip)
+            .expect("runtime entry remains until remove_empty runs");
+        assert_eq!(stale.info(), (Source::None, ""));
+        let shared = storage
+            .client_runtime(&shared_ip)
+            .expect("runtime entry with ARP data remains");
+        assert_eq!(shared.info(), (Source::Arp, "arp.example"));
     }
 }

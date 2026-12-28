@@ -89,6 +89,21 @@ DHCP refresh serialization follow-up:
 - The final 600-second differential fuzz run is still pending independent
   review of this change.
 
+DHCP panic-path ordering follow-up:
+
+- Go `internal/client/storage.go:375-380` calls `clearSource(SourceDHCP)` before
+  `s.dhcp.Leases()`. Rust's `update_dhcp_with` currently invokes the lease
+  provider before clearing the source, while holding the same state lock.
+- Added test-only regression
+  `storage::tests::update_dhcp_clears_stale_source_before_panicking_lease_provider`.
+  It catches the provider panic and checks that stale DHCP data is gone while a
+  separate ARP source survives. The expected RED run has not happened; no
+  production change has been made.
+- The coordinator's DHCP fuzz campaign owns the Cargo lane. After release, run
+  the focused test RED, move `clear_source` before the provider call without
+  changing lock order, rerun focused GREEN and package gates. The 600-second
+  relevant fuzz campaign must follow the final change.
+
 The upstream parser in the tests is a fake that only rejects `bad://`; the real
 parser's error texts are not covered.
 
