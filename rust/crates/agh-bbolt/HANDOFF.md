@@ -132,5 +132,34 @@ Tes dua allocator spesifik Go tidak diterapkan satu per satu karena Rust sengaja
   fuzz: 2 files/2,289 lines/0 differences; gob: 72,447 streams/0 differences.
 - Package `cargo fmt -- --check`, clippy `--all-targets -- -D warnings`, and
   `cargo check --all-targets --target aarch64-unknown-linux-gnu` all pass.
-- The post-fix 600-second file-script fuzz is pending coordinator lane release;
-  no long fuzz PASS is claimed. Independent review of this fix is pending.
+- The post-fix file-script fuzz for this and the following parser change is
+  recorded below. Independent review of the combined fixes is still pending.
+
+## Overlapping descriptor range follow-up (2026-12-28)
+
+- Added a Go-readable root leaf with two bucket entries. Their key/value ranges
+  overlap, each endpoint remains within the 4096-byte page, and the cumulative
+  key/value length is 6002 bytes. Go reads `b/k = v` and `c/k = w` from the
+  fixture; `go test -count=1 ./rust/oracle/bbolt` passes.
+- RED on `8a04fb33`: the focused Rust test reaches `tx.get` and returns
+  `Corrupt("element out of its page")`. The failure came only from the
+  cumulative-length check; Go's `LeafPageElement.Key` and `Value` use each
+  descriptor's slice independently.
+- Removed the cumulative byte-count rejection while retaining checked addition
+  and the per-range `end <= span_len` check. The exact test is GREEN.
+- `cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt
+  --all-targets -- --nocapture`: 9 unit, 17 DB, 4 gob passed; 1 gob fixture
+  ignored. Short file-script fuzz: 3 files/2821 lines/0 differences; gob:
+  73171 streams/0 differences.
+- Post-fix file-script fuzz PASS: seed `2026122601`, 474 files, 1002269
+  script lines, 0 differences, 601.23 s.
+- Package fmt check, Clippy `--all-targets -- -D warnings`, and aarch64 package
+  check pass. Independent review of this fix remains pending.
+
+Exact commands for the new regression and long fuzz:
+
+```sh
+rtk proxy env GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-overlap-gocache TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-overlap-tmp go test -count=1 ./rust/oracle/bbolt
+rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-overlap-tmp GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-overlap-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db reads_go_leaf_with_overlapping_entry_ranges -- --exact --nocapture
+rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-overlap-fuzz-tmp GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-overlap-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
+```

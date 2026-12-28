@@ -156,7 +156,7 @@ pub(crate) fn parse(data: &[u8]) -> Result<Node> {
 }
 
 /// Parses page descriptors and reads each key/value range independently.
-/// `data` must hold the page header and complete element table.
+/// Ranges may overlap. `data` must hold the page header and complete element table.
 pub(crate) fn parse_ranges(
     data: &[u8],
     span_len: u64,
@@ -172,15 +172,10 @@ pub(crate) fn parse_ranges(
     if table_len > data.len() || u64::try_from(table_len).map_err(|_| BAD)? > span_len {
         return Err(BAD);
     }
-    let mut total = 0usize;
     let mut bytes = |from: usize, len: u32| {
         let len = usize::try_from(len).map_err(|_| BAD)?;
         let to = from.checked_add(len).ok_or(BAD)?;
         if u64::try_from(to).map_err(|_| BAD)? > span_len {
-            return Err(BAD);
-        }
-        total = total.checked_add(len).ok_or(BAD)?;
-        if u64::try_from(total).map_err(|_| BAD)? > span_len {
             return Err(BAD);
         }
         read(from, len)

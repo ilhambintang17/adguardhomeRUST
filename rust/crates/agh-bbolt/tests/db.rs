@@ -388,6 +388,25 @@ fn sparse_go_far_offset_entry_opens_under_a_bounded_address_space() {
     );
 }
 
+/// Go slices each leaf descriptor independently, including overlapping ranges.
+#[test]
+fn reads_go_leaf_with_overlapping_entry_ranges() {
+    let dir = TempDir::new("overlap-ranges");
+    let path = dir.file("go-overlap-ranges.db");
+    let mut go = Oracle::start();
+    assert_eq!(
+        go.call("overlap", &[path.as_os_str().as_encoded_bytes()])
+            .unwrap(),
+        b"b k v\nc k w\n"
+    );
+    drop(go);
+
+    let mut db = common::open(&path).unwrap();
+    let tx = db.begin().unwrap();
+    assert_eq!(tx.get(b"b", b"k").unwrap(), Some(b"v".to_vec()));
+    assert_eq!(tx.get(b"c", b"k").unwrap(), Some(b"w".to_vec()));
+}
+
 #[test]
 fn open_errors() {
     let dir = TempDir::new("open");

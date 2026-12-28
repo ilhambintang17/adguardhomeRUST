@@ -20,3 +20,14 @@ func TestSparseOverflowBucketEntryAtFarOffset(t *testing.T) {
 		t.Fatalf("sparse oracle result = %q", got)
 	}
 }
+
+func TestOverlappingLeafEntryRanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "overlapping.db")
+	got, err := dbOverlappingRanges([]string{hex.EncodeToString([]byte(path))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "b k v\nc k w\n" {
+		t.Fatalf("overlapping oracle result = %q", got)
+	}
+}
