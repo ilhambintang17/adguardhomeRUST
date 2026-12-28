@@ -91,6 +91,11 @@ PATH: ...`, `writing db: ...`); `database_io_errors_match_go` failed before.
 
 - Rust does not write the Go log line `dhcpv4: bad option string at index N`.
 - `oracle/dhcp/GO-TEST-MAP.md` lists the rows still partial, mostly DHCPv6.
+- Current follow-up adds a `v6_static_lease_solicit_and_request_match_go`
+  case for the static-lease SOLICIT→REQUEST path from Go `TestV6GetLease`.
+  It has not been run against Rust; the test is coverage-only until package
+  execution establishes whether there is a mismatch. Go baseline evidence for
+  this session is listed below.
 - Application wiring and workspace integration are coordinator work. This
   branch has not been merged.
 
@@ -120,3 +125,17 @@ PATH: ...`, `writing db: ...`); `database_io_errors_match_go` failed before.
 - Remaining: current-source DHCPv4/v6 veth tests (permission-blocked on UDP
   ports 67/547 under PROMPT.md §11), independent review, remaining partial
   Go-test-map rows, and merge/workspace integration.
+
+## Author recheck and test preparation (2026-12-28)
+
+- Re-ran the Go-side packages from this worktree with an isolated writable
+  cache: `GOCACHE=rust/target/dhcp-go-cache TMPDIR=rust/target/dhcp-go-tmp go
+  test -count=1 ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc` → PASS
+  (`oracle/dhcp` 12.154 s, `internal/dhcpd` 0.063 s,
+  `internal/dhcpsvc` 1.039 s). This is Go baseline evidence only; it does not
+  verify Rust parity or revalidate the old Rust fuzz claim.
+- Added `v6_static_lease_solicit_and_request_match_go` for the static lease
+  SOLICIT→REQUEST behavior from `TestV6GetLease`, and updated the corresponding
+  test map. Rust execution is pending the shared Cargo lane. No production
+  source was changed. The new test is coverage-only unless it exposes a real
+  mismatch.

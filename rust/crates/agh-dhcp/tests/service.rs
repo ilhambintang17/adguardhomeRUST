@@ -1075,6 +1075,26 @@ fn relay_peer_eui64_overrides_duid_mac_like_go() -> Res {
     check(&[(Config::default(), None, steps)], &mut Seen::default())
 }
 
+/// The legacy Go `TestV6GetLease` adds a static lease before the handshake.
+/// It must be advertised on SOLICIT, accepted on REQUEST, and remain static.
+#[test]
+fn v6_static_lease_solicit_and_request_match_go() -> Res {
+    let config = Config {
+        start_v6: "2001:db8::5",
+        ..Config::default()
+    };
+    let solicit_options = [ia_na(Some(5)), option6(6, &[0, 23])];
+    let request_options = [ia_na(Some(5)), option6(6, &[0, 23])];
+    let steps = vec![
+        post(ADD, lease(MACS[0], "2001:db8::5", "static-six")),
+        Step::V6(v6(1, 1, None, &solicit_options)),
+        Step::V6(v6(3, 1, Some(server_duid()), &request_options)),
+        Step::Leases,
+    ];
+
+    check(&[(config, None, steps)], &mut Seen::default())
+}
+
 #[test]
 fn duplicate_v6_option_request_lists_are_merged_like_go() -> Res {
     // Exact 82-byte DHCPv6 message from seed 2026160953, step 18. Go merges
