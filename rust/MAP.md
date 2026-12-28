@@ -82,3 +82,14 @@ Ketiga agen aktif: bbolt P2 author, DNSProxy wrapper author, DNSForward author. 
 | fmt / clippy / AArch64 | All passed on the final source. |
 
 The scope remains unmerged until independent review and integrated workspace verification. Current agents are on DNSProxy wrapper, Scope4 user parity, and a read-only review of this bbolt fix.
+
+## New review blockers and verification 2026-12-28
+
+| Scope | Status |
+|---|---|
+| 3b bbolt | P2 memory amplification found after `c55f730e`: overlapping value ranges are copied once per entry. Existing overlap fixture has only two 3 KB ranges. Author is adding a many-overlap bounded-memory regression and shared/lazy fix; 600s fuzz must be rerun after source changes. |
+| 5 DNSProxy | `b54f68e8` wrapper helper tests RED→GREEN; coordinator all-targets and oracle pass in isolated loopback, fmt/clippy pass. AArch64 blocked on missing GCC. Independent review and full DNSCrypt integration are open. |
+| 10 DNSForward | Author on existing `s1-os` confirmed Go routes use no trailing slash; Go’s slash unit test uses a custom matching route. Direct test/e2e changes and RED→GREEN still pending. |
+| 4 `agh-user` | Two test-only changes are uncommitted in `s5-dnscrypt`; bbolt P2 work temporarily has priority. Cargo.lock remains coordinator-owned. |
+
+Current active slots: bbolt allocation fix author, DNSProxy read-only reviewer, DNSForward author. Workspace gate and remaining PROMPT.md §9 items remain open.

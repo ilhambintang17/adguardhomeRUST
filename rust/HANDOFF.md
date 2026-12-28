@@ -115,3 +115,10 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Coordinator final all-targets: 9 unit + 17 DB + 4 gob passed; 1 ignored. The 17 DB tests include far-offset sparse, overlapping ranges, and 17 MiB pages. Short differential: 3 files/2,821 lines/0 differences; gob 72,667 random streams/0 differences.
 - Coordinator final `fmt --check`, clippy `-D warnings`, and AArch64 check: PASS. Coordinator final post-fix fuzz: 603.90s, seed `2026122601`, 530 files/1,118,417 script lines, 0 differences. Do not substitute the aborted intermediate run (exit 130).
 - Independent review of the final bbolt fix is running. Full workspace gate and integration merge are also open.
+
+## Follow-up after independent review 2026-12-28
+
+- DNSProxy commit `b54f68e8` passed coordinator all-targets in direct isolated namespace: 14 lib, 10 behaviour, 10 oracle, 42 transports. The short oracle random phase was 113 scripts/0 differences. Coordinator fmt/clippy passed; AArch64 is blocked on missing `aarch64-linux-gnu-gcc`. Integration with DNSCrypt commit `d63fc2c9` remains untested until merge.
+- A separate bbolt review found P2 allocation amplification: individually copied overlapping values can make retained vectors exceed file-span memory by orders of magnitude. The author is preparing a many-overlap Go-valid fixture and shared/lazy data representation. The prior c55 603.90s fuzz result is recorded but must be rerun after this source change.
+- DNSForward author works on existing `.worktrees/s1-os`; route parity has been checked against Go. Scope4 user parity has two uncommitted tests only; no Cargo.lock edit has been made.
+- Exactly three active tasks: bbolt amplification fix author, DNSProxy wrapper review, DNSForward author. Cargo lane is reserved for bbolt until it finishes focused tests; other authors hold builds.

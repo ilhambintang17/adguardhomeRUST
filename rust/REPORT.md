@@ -245,3 +245,10 @@ Review independen `39b9c25f`: tanpa P1, tak ada jalan pintas sepihak antara `gos
 - Coordinator also reran package fmt check, clippy `--all-targets -- -D warnings`, and AArch64 check: PASS. Commit `c55f730e` remains unmerged pending integration/review sequencing.
 - The 600s fuzz attempt on intermediate `8a04fb33` was stopped with exit 130 after the overlap finding and is not counted. The qualifying 603.90s result is on `c55f730e`.
 - Three agents now work on DNSProxy wrapper, Scope4 user parity, and read-only review of final bbolt. Workspace gate, integrated scopes, DHCP privileged-port veth, app replay and other PROMPT.md §9 gates remain open.
+
+## DNSProxy wrapper and bbolt review update 2026-12-28
+
+- DNSProxy wrapper fix commit `b54f68e8`: helper RED 0/2 before fix, GREEN 2/2 after. Coordinator reran isolated `agh-dnsproxy --all-targets`: 14 lib + 10 behaviour + 10 oracle + 42 transport tests PASS. Oracle random phase: 113 scripts, 0 differences. Coordinator fmt and clippy PASS; AArch64 is BLOCKED because `aarch64-linux-gnu-gcc` is absent. Independent review is still running; full cross-crate DNSCrypt path remains pending merge of `d63fc2c9`.
+- Independent review of bbolt commit `c55f730e` found another P2: per-entry `Vec` copies can amplify many overlapping references to one large value into tens of GiB. The two-entry overlap fixture does not cover that case. `c55f730e`’s 603.90s fuzz and package gates remain evidence for that source, but are not final once the new allocation fix changes it. Author is adding a many-overlap bounded-memory fixture/fix; a new post-fix 600s run is required.
+- DNSForward author is back on `.worktrees/s1-os`; Go baseline is green, and the default-route test will use `/dns-query/kid` while the direct extractor test models Go’s custom trailing-slash route.
+- Current three agents: bbolt memory-amplification author, DNSProxy wrapper reviewer, and DNSForward author. Scope4 user P2 work is paused with two test-only edits in `.worktrees/s5-dnscrypt`; no Cargo or lock changes there.
