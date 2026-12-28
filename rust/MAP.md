@@ -48,3 +48,16 @@ Gate awal setelah stop: exit 101 (156 lulus, 7 gagal, 1 ignored, 16 suite); 7 ke
 | 7 filtering | `prep-runtime` `508b9f06` | Agen sedang memverifikasi perilaku terhadap oracle Go dan gap Scope 7. Fuzz, review, RSS, dan gate akhir belum diverifikasi koordinator. |
 
 Tepat tiga agen aktif: filtering, DNSProxy wrapper fix, dan DNSCrypt fuzz. Klaim PASS tetap harus dijalankan ulang koordinator; lihat detail dan command di `REPORT.md`.
+
+## Update live koordinator 2026-12-28
+
+| Item | Status terbaru |
+|---|---|
+| DNSCrypt fuzz dan crate gate | Koordinator rerun 619,42 s / 0 beda; all-targets 32 unit + 6 oracle; fmt, clippy, AArch64 PASS. DNSCrypt commit belum digabung sambil P1 integrasi lintas crate diselesaikan. |
+| Scope 2 review | Independent read-only review PASS pada `014f965c` (worktree HEAD `5eab5657`); per-rule synthetic memory arithmetic benar. Final multi-scenario coordinator benchmark masih terbuka. |
+| Scope 7 review | Independent read-only review PASS pada `9b50959e`; commit tests/docs only. Fresh coordinator fuzz, RSS, AArch64 and workspace gates remain open. |
+| DHCP review | Independent read-only review PASS pada `eb4f72fe` + `c8e0ed28`; coordinator’s exact ORO test passed earlier. 600s coordinator fuzz and low-port veth approval still open. |
+| bbolt | Review menemukan P1 alokasi gap untuk non-empty leaf dengan offset jauh; author menambah fixture Go-valid dan bounded child sebelum fix. |
+| DNSProxy wrappers | Reviewer menemukan error context fetch/decrypt terbungkus ganda. Direct helper RED→GREEN dan full cross-crate integration masih open. |
+
+Slot aktif saat pembaruan ini: author bbolt P1, author DNSProxy wrapper, reviewer DNSForward. Semua syarat PROMPT.md §9 tetap terbuka sampai bukti lengkap terkumpul.

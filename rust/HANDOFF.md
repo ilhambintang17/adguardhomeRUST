@@ -93,3 +93,11 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - DHCPv6 ORO regression lulus saat dijalankan ulang koordinator. Fuzz 600 detik hanya tercatat sebagai klaim agen sampai koordinator mengulanginya. DHCP veth tetap izin-blocked oleh port UDP 67/547 menurut PROMPT.md §11.
 - Reviewer menemukan bahwa `agh-dnscrypt` kini menambah konteks Go pada error fetch dan decrypt, tetapi `agh-dnsproxy` menambahnya sekali lagi. Tes langsung helper DNSProxy membuktikan teks Go persis sebelum merge; verifikasi jalur lintas-crate penuh dilakukan setelah commit DNSCrypt tersedia pada branch integrasi.
 - Tidak ada scope baru yang digabung. Pertahankan tepat tiga subagent aktif, isi slot begitu satu selesai, dan verifikasi ulang semua klaim PASS sebagai koordinator.
+
+## Update verifikasi terbaru 2026-12-28
+
+- Koordinator menjalankan ulang DNSCrypt 600 s: 619,42 s, 26.128 TCP packets, 3.266 UDP probes, 3.266 client cases, 0 beda. Koordinator juga menjalankan crate all-targets: 32 unit + 6 oracle lulus; `fmt`, clippy `-D warnings`, dan check AArch64 lulus.
+- Review read-only Scope 7 (`9b50959e`), Scope 2 (`014f965c` pada branch HEAD `5eab5657`), dan DHCP (`eb4f72fe`, `c8e0ed28`) lulus. Review tersebut bukan pengganti rerun Cargo/fuzz/benchmark koordinator.
+- Finding P1 bbolt leaf high-offset: jangan hanya ukur overflow span header. Tambahkan Go-readable sparse non-empty leaf dengan key kecil dekat offset 256 MiB di span 512 MiB; Rust harus membacanya tanpa materialisasi gap. Penulis oracle/test/fix aktif di `s-bbolt`.
+- DNSProxy P1 wrapper error masih harus diuji dengan konteks publik DNSCrypt dan hasil Go persis; writer aktif di `s3-dnsproxy`. Full cross-crate integration baru dapat diuji setelah kedua branch disatukan.
+- Tepat tiga slot aktif: author bbolt P1, author DNSProxy error wrapper, reviewer read-only DNSForward. DHCP veth tetap blocked izin UDP 67/547; workspace gate §9 belum lulus.
