@@ -27,14 +27,25 @@ impl Transport {
         http_host: String,
         http_path: &str,
     ) -> Self {
-        // Default routes are `/dns-query` and `/dns-query/{ClientID}`. A
-        // manually configured `/dns-query/{ClientID}/` route also gives Go's
-        // ClientID path value without the final slash.
-        let path_client_id = http_path
-            .strip_prefix("/dns-query/")
-            .map(|id| id.strip_suffix('/').unwrap_or(id))
-            .filter(|id| !id.is_empty() && !id.contains('/'))
-            .map(unescape);
+        Self::from_matched_route(
+            tls_server_name,
+            http_host,
+            http_path,
+            "/dns-query/{ClientID}",
+        )
+    }
+
+    /// Builds transport after the outer HTTP router matched a DoH route.
+    /// `route_path` is the path pattern, such as `/dns-query/{ClientID}/`.
+    /// Passing the matched pattern preserves Go's `Request.PathValue` behavior
+    /// for routes with and without a trailing slash.
+    pub fn from_matched_route(
+        tls_server_name: Option<String>,
+        http_host: String,
+        http_path: &str,
+        route_path: &str,
+    ) -> Self {
+        let path_client_id = route_client_id(route_path, http_path).map(unescape);
 
         Self {
             tls_server_name,
@@ -42,6 +53,17 @@ impl Transport {
             path_client_id,
         }
     }
+}
+
+fn route_client_id<'a>(route_path: &str, http_path: &'a str) -> Option<&'a str> {
+    let (prefix, suffix) = route_path.split_once("{ClientID}")?;
+    if !prefix.ends_with('/') {
+        return None;
+    }
+
+    let path = http_path.strip_prefix(prefix)?;
+    let id = path.strip_suffix(suffix)?;
+    (!id.is_empty() && !id.contains('/')).then_some(id)
 }
 
 /// Decodes a path segment; broken escapes are left, and fail validation.

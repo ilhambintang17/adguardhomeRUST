@@ -2,6 +2,8 @@ package dnsforwardoracle_test
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +26,32 @@ type forwardStep struct {
 type forwardOut struct {
 	Steps    []forwardStep `json:"steps"`
 	QueryLog string        `json:"querylog_json"`
+}
+
+func matchDoHRoute(route, path string) (pattern, clientID string, status int) {
+	mux := http.NewServeMux()
+	mux.Handle(route, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pattern = r.Pattern
+		clientID = r.PathValue("ClientID")
+	}))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+
+	return pattern, clientID, w.Code
+}
+
+func TestDoHClientIDTrailingSlashRequiresMatchedRoute(t *testing.T) {
+	const path = "/dns-query/kid/"
+
+	pattern, clientID, status := matchDoHRoute("GET /dns-query/{ClientID}", path)
+	if pattern != "" || clientID != "" || status != http.StatusNotFound {
+		t.Fatalf("default route match = (%q, %q, %d), want no route and 404", pattern, clientID, status)
+	}
+
+	pattern, clientID, status = matchDoHRoute("GET /dns-query/{ClientID}/", path)
+	if pattern != "GET /dns-query/{ClientID}/" || clientID != "kid" || status != http.StatusOK {
+		t.Fatalf("slash route match = (%q, %q, %d), want slash route, kid, 200", pattern, clientID, status)
+	}
 }
 
 // stage is the messages of one ServeDNS stage that ran to its end.

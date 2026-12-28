@@ -782,10 +782,11 @@ fn client_id_of_https_prefers_the_path() {
 /// configured `GET /dns-query/{ClientID}/` route yields the segment `cli`.
 #[test]
 fn client_id_transport_extracts_a_path_segment_before_trailing_slash() {
-    let transport = Transport::from_connection(
+    let transport = Transport::from_matched_route(
         Some("example.com".into()),
         "example.com".into(),
         "/dns-query/cli/",
+        "/dns-query/{ClientID}/",
     );
     assert_eq!(transport.path_client_id.as_deref(), Some("cli"));
     assert_eq!(
@@ -799,6 +800,16 @@ fn client_id_transport_extracts_a_path_segment_before_trailing_slash() {
         ),
         Ok("cli".into())
     );
+}
+
+#[test]
+fn default_route_does_not_capture_a_trailing_slash_client_id() {
+    let transport = Transport::from_connection(
+        Some("example.com".into()),
+        "example.com".into(),
+        "/dns-query/cli/",
+    );
+    assert_eq!(transport.path_client_id, None);
 }
 
 /// An upstream that never answers, and one that does.
