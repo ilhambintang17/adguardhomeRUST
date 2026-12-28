@@ -160,6 +160,12 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - `python3 rust/tools/features.py` currently reports `0/447` rows recorded done; this is an empty proof matrix, not a LOC-completion percentage.
 - No new worktree was created. No full-workspace or §9 completion claim is made.
 
+## Coordinator resume — current work (2026-12-28 22:53 +07)
+
+- See the newest evidence and active blockers in `REPORT.md` under “Verifikasi koordinator terbaru”. The live map is in `MAP.md`; older checkpoints above are historical.
+- Three subagents are active (plus coordinator): bbolt valid `NO_FREELIST` bounded-open fix; Scope 8 DHCP panic-order parity fix; DNSCrypt IPv6 delta review. Cargo is serialized: coordinator’s Scope 6 DHCP fuzz (`AGH_FUZZ_SECS=600`, seed `2026160951`, HEAD `33109720`) currently owns the build lane.
+- Latest coordinator-verified bbolt source `629cd9d1` passes package gates and its sparse regression, but independent review found the untested `NO_FREELIST` open path; it is not ready to merge. DHCP all-targets and fmt/clippy/AArch64 pass on `33109720`; its 600 s result is pending. No full workspace gate or PROMPT.md §9 completion claim exists.
+
 ## Stop checkpoint 2026-12-28 20:05 +07
 
 - All three subagents were stopped on user request. No Cargo/Rust/Go process remained. Root `rust-rewrite` is clean at `6a44f365`; bbolt is merged at `d06edfb2`.
