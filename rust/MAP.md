@@ -167,3 +167,13 @@ Main branch is clean at `6a44f365`. The interrupted full workspace run has no ag
 - Coordinator replay-hook check on Scope7 `f03f2932`: env parser 1/1 PASS, RNG-state pin 1/1 FAIL (actual `b455ff675eafb382`, expected `8b19702ddf60ecc1`). The single-sequence invocation passing is not accepted as exact reproduction until the RNG skip path is validated; author is fixing test-only hook.
 - Bbolt source commit `629cd9d1` is complete and author gates are reported PASS; post-fix fuzz is running. Coordinator still needs exact GREEN/all-targets/fmt/clippy/AArch64/fuzz reruns before merge. Scope12 Go oracle commit `0c1ebf86` contains the three route cases but has no Go test/app replay result yet.
 - Active slots: bbolt author fuzz, Scope7 hook repair (no Cargo), DNSCrypt independent review. Root is coordinator. Do not start another Cargo job during bbolt fuzz.
+
+## Current coordinator queue — 2026-12-28 23:45 +07
+
+| Scope | Latest worktree | Current evidence | Next proof |
+|---|---|---|---|
+| 3b bbolt | `s-bbolt` `fab1f33a` | Author reports sparse bucket regression GREEN and package gates pass; independent review MERGE; fresh 600 s differential campaign is running. | Coordinator rerun, finish fuzz, then merge and workspace test. |
+| 8 client | `prep-dhcp` `60726edd` | Test-first public `update_dhcp()` panic regression; Go/Rust order mismatch independently confirmed. | Source reorder, exact RED/GREEN, package gates and fuzz after bbolt releases Cargo. |
+| 4 config | `s2-urlfilter` `7d630fe` | Oracle now preserves Go `remaining_legacy_files`; no Rust run yet. | Exact RED/GREEN, migration package gates/fuzz and independent review. |
+
+Exactly three subagents remain active. Only bbolt currently owns the Cargo lane; Scope 8 and Scope 4 do no parallel Rust build. Root reruns all claimed PASS results before merge.

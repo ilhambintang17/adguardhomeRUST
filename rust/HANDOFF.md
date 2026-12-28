@@ -192,3 +192,10 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - The post-merge full workspace test was interrupted with Ctrl-C (exit 130) while `agh-slice` parity was running. It has no aggregate result. Do not record it as pass or failure; rerun one complete workspace test when a build lane is free.
 - Scope9 agent changes are saved as WIP `8148a420` in `.worktrees/s1-json`. New null-config parity cases and transaction-begin failure regression have not been run. The helper still rotates current stats before begin succeeds; finish this fix from the regression.
 - Main proof counter remains `0/447`. Read [PROMPT-RESUME-2026-12-28.md](PROMPT-RESUME-2026-12-28.md) for exact worktree heads, source-specific prior evidence, blockers, and the three-slot resume plan. It overrides stale counts and assignments in `PROMPT-LANJUT.md`.
+
+## Koordinator lanjut 2026-12-28 23:45 +07
+
+- `s-bbolt` commit `fab1f33a`: author reports exact bounded bucket-value regression GREEN; all-targets 9+21+4 (1 ignored), fmt, clippy, and AArch64 pass. Coordinator has not rerun them. Fresh post-fix 600 s differential fuzz is running on frozen source; wait for final counts and exit status. Independent read-only review by the Scope 6 agent returned MERGE with no P1/P2/P3 finding. Root reruns remain required.
+- `prep-dhcp` Scope 8: Go `updateDHCP` clears the DHCP source before provider `Leases()`; Rust currently reverses that order. The committed test calls public `update_dhcp()` using a panic provider. Scope 6 author is implementing the source-order fix while Cargo is busy, then will prove RED/GREEN and gates after bbolt.
+- `s2-urlfilter` Scope 4 commit `7d630fe` preserves the Go `remaining_legacy_files` field through the migration oracle only. No Rust test was run yet. Scope 4 author is keeping the Cargo lane clear.
+- Root branch still needs a report update after coordinator reruns. Do not merge bbolt or claim §9 completion before final fuzz, coordinator verification, merge, and workspace verification.
