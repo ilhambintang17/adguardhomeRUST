@@ -1,0 +1,22 @@
+package main
+
+import (
+	"encoding/hex"
+	"path/filepath"
+	"testing"
+)
+
+func TestSparseOverflowBucketEntryAtFarOffset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sparse.db")
+	got, err := dbSparseOverflow([]string{
+		hex.EncodeToString([]byte(path)),
+		hex.EncodeToString([]byte("131072")),
+		hex.EncodeToString([]byte("268435456")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "bucket b key k value v\n" {
+		t.Fatalf("sparse oracle result = %q", got)
+	}
+}

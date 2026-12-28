@@ -267,23 +267,21 @@ impl Db {
         if table_len_u64 > span.len {
             return Err(BAD);
         }
-        let mut data = self.read_page_prefix(&span, table_len)?;
-        let required_len = page::required_len(&data)?;
-        let required_len_u64 = u64::try_from(required_len).map_err(|_| BAD)?;
-        if required_len_u64 > span.len {
-            return Err(BAD);
-        }
-        if required_len > data.len() {
-            let old_len = data.len();
-            data.resize(required_len, 0);
+        let table = self.read_page_prefix(&span, table_len)?;
+        let node = page::parse_ranges(&table, span.len, |from, len| {
             let offset = span
                 .offset
-                .checked_add(u64::try_from(old_len).map_err(|_| BAD)?)
+                .checked_add(u64::try_from(from).map_err(|_| BAD)?)
                 .ok_or(BAD)?;
-            self.disk.file.read_exact_at(&mut data[old_len..], offset)?;
-        }
+            let mut data = vec![0; len];
+            if len > 0 {
+                self.disk.file.read_exact_at(&mut data, offset)?;
+            }
 
-        Ok((page::parse(&data)?, span.pages))
+            Ok(data)
+        })?;
+
+        Ok((node, span.pages))
     }
 
     fn read_freelist(&self) -> Result<BTreeSet<u64>> {

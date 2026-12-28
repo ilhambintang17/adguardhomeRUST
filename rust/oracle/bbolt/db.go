@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
@@ -193,6 +194,13 @@ func dbSparseOverflow(a []string) (res []byte, err error) {
 	if err != nil {
 		return nil, err
 	}
+	var keyOffset uint64
+	if len(a) > 2 {
+		keyOffset, err = strconv.ParseUint(string(unhex(a[2])), 10, 32)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if overflow == 0 {
 		return nil, fmt.Errorf("overflow must be positive")
 	}
@@ -200,10 +208,16 @@ func dbSparseOverflow(a []string) (res []byte, err error) {
 	const pageSize = uint64(4096)
 	const rootPageID = uint64(2)
 	pgid := rootPageID + overflow + 1
+	if keyOffset != 0 {
+		pgid++
+		if keyOffset < 32 || keyOffset+17 > (overflow+1)*pageSize {
+			return nil, fmt.Errorf("bucket entry is outside the root span")
+		}
+	}
 	if pgid > uint64(1<<63-1)/pageSize {
 		return nil, fmt.Errorf("sparse file is too large")
 	}
-	if err := writeSparseOverflow(path, pageSize, rootPageID, overflow, pgid); err != nil {
+	if err := writeSparseOverflow(path, pageSize, rootPageID, overflow, pgid, keyOffset); err != nil {
 		return nil, err
 	}
 
@@ -217,27 +231,44 @@ func dbSparseOverflow(a []string) (res []byte, err error) {
 		}
 	}()
 
-	err = db.View(func(tx *bbolt.Tx) error {
-		count := 0
-		if err := tx.ForEach(func(_ []byte, _ *bbolt.Bucket) error {
-			count++
+	if keyOffset == 0 {
+		err = db.View(func(tx *bbolt.Tx) error {
+			count := 0
+			if err := tx.ForEach(func(_ []byte, _ *bbolt.Bucket) error {
+				count++
+				return nil
+			}); err != nil {
+				return err
+			}
+			if count != 0 {
+				return fmt.Errorf("expected an empty root, got %d buckets", count)
+			}
 			return nil
-		}); err != nil {
-			return err
-		}
-		if count != 0 {
-			return fmt.Errorf("expected an empty root, got %d buckets", count)
-		}
-		return nil
-	})
+		})
+	} else {
+		err = db.View(func(tx *bbolt.Tx) error {
+			bucket := tx.Bucket([]byte("b"))
+			if bucket == nil {
+				return fmt.Errorf("missing bucket b")
+			}
+			if got := bucket.Get([]byte("k")); !bytes.Equal(got, []byte("v")) {
+				return fmt.Errorf("bucket b key k: got %x, want 76", got)
+			}
+			return nil
+		})
+	}
 	if err != nil {
 		return nil, err
+	}
+
+	if keyOffset != 0 {
+		return []byte("bucket b key k value v\n"), nil
 	}
 
 	return []byte("empty root\n"), nil
 }
 
-func writeSparseOverflow(path string, pageSize, rootPageID, overflow, pgid uint64) error {
+func writeSparseOverflow(path string, pageSize, rootPageID, overflow, pgid, keyOffset uint64) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -256,11 +287,44 @@ func writeSparseOverflow(path string, pageSize, rootPageID, overflow, pgid uint6
 	}
 
 	root := make([]byte, 16)
+	if keyOffset != 0 {
+		root = make([]byte, 32)
+	}
 	binary.LittleEndian.PutUint64(root[0:], rootPageID)
 	binary.LittleEndian.PutUint16(root[8:], 0x02) // Leaf page.
 	binary.LittleEndian.PutUint32(root[12:], uint32(overflow))
+	if keyOffset != 0 {
+		binary.LittleEndian.PutUint16(root[10:], 1)
+		binary.LittleEndian.PutUint32(root[16:], 1) // Bucket entry.
+		binary.LittleEndian.PutUint32(root[20:], uint32(keyOffset-16))
+		binary.LittleEndian.PutUint32(root[24:], 1)
+		binary.LittleEndian.PutUint32(root[28:], 16)
+	}
 	if err := writeAt(root, int64(rootPageID*pageSize)); err != nil {
 		return err
+	}
+	if keyOffset != 0 {
+		childID := rootPageID + overflow + 1
+		bucket := make([]byte, 16)
+		binary.LittleEndian.PutUint64(bucket, childID)
+		if err := writeAt([]byte("b"), int64(rootPageID*pageSize+keyOffset)); err != nil {
+			return err
+		}
+		if err := writeAt(bucket, int64(rootPageID*pageSize+keyOffset+1)); err != nil {
+			return err
+		}
+
+		child := make([]byte, pageSize)
+		binary.LittleEndian.PutUint64(child[0:], childID)
+		binary.LittleEndian.PutUint16(child[8:], 0x02) // Leaf page.
+		binary.LittleEndian.PutUint16(child[10:], 1)
+		binary.LittleEndian.PutUint32(child[20:], 16) // Key and value start at byte 32.
+		binary.LittleEndian.PutUint32(child[24:], 1)
+		binary.LittleEndian.PutUint32(child[28:], 1)
+		copy(child[32:], []byte("kv"))
+		if err := writeAt(child, int64(childID*pageSize)); err != nil {
+			return err
+		}
 	}
 
 	for id := uint64(0); id < 2; id++ {

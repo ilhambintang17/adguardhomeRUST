@@ -113,3 +113,24 @@ Tes dua allocator spesifik Go tidak diterapkan satu per satu karena Rust sengaja
 - A new 600-second bbolt file-script fuzz and independent re-review are still
   pending. Coordinator requested serialization while the DHCP 600-second fuzz
   is running. Do not merge or call the scope complete until those are done.
+
+## Sparse far-offset entry follow-up (2026-12-28)
+
+- Added a second sparse fixture with a 512 MiB root overflow span, a one-byte
+  bucket name at byte 256 MiB, and a one-byte child key/value. The Go oracle
+  opens the file and reads `b/k = v`; `go test -count=1 ./rust/oracle/bbolt`
+  passes. This leaves the original empty-root test unchanged.
+- RED on `f318a3ec`: the bounded child failed while opening the same Go-readable
+  fixture with `memory allocation of 268435473 bytes failed` (SIGABRT); the
+  parent regression failed on the child status.
+- The reader now loads the bounded descriptor table and reads each key/value
+  range independently. It does not materialize gaps and adds no page-size or
+  overflow-span cap. The same bounded test is GREEN (parent and child pass;
+  0.34 s).
+- After the fix, `cargo test --offline -p agh-bbolt --all-targets --
+  --nocapture` passes: 9 unit, 16 DB, 4 gob, 1 ignored. Short file-script
+  fuzz: 2 files/2,289 lines/0 differences; gob: 72,447 streams/0 differences.
+- Package `cargo fmt -- --check`, clippy `--all-targets -- -D warnings`, and
+  `cargo check --all-targets --target aarch64-unknown-linux-gnu` all pass.
+- The post-fix 600-second file-script fuzz is pending coordinator lane release;
+  no long fuzz PASS is claimed. Independent review of this fix is pending.

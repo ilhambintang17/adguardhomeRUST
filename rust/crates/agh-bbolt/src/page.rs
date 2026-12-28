@@ -144,76 +144,46 @@ pub(crate) fn element_table_len(data: &[u8]) -> Result<usize> {
         .ok_or(BAD)
 }
 
-/// The shortest prefix containing all bytes needed to parse this page.
-///
-/// `data` must already contain the complete element table.  The returned
-/// length is also at least the sum of key and value sizes because `parse`
-/// rejects a page whose elements claim more data than its span.
-pub(crate) fn required_len(data: &[u8]) -> Result<usize> {
-    const BAD: Error = Error::Corrupt("element out of its page");
-
-    let table_len = element_table_len(data)?;
-    if table_len > data.len() {
-        return Err(BAD);
-    }
-
-    let (flags, count) = (u16_at(data, 8), usize::from(u16_at(data, 10)));
-    let (mut end, mut total) = (table_len, 0usize);
-    let mut include = |from: usize, len: u32| -> Result<()> {
-        let len = usize::try_from(len).map_err(|_| BAD)?;
-        end = end.max(from.checked_add(len).ok_or(BAD)?);
-        total = total.checked_add(len).ok_or(BAD)?;
-
-        Ok(())
-    };
-
-    match flags {
-        LEAF => {
-            for i in 0..count {
-                let at = HEADER + i * ELEMENT;
-                let from = at.checked_add(u32_at(data, at + 4) as usize).ok_or(BAD)?;
-                let key_len = u32_at(data, at + 8);
-                include(from, key_len)?;
-                let after = from
-                    .checked_add(usize::try_from(key_len).map_err(|_| BAD)?)
-                    .ok_or(BAD)?;
-                include(after, u32_at(data, at + 12))?;
-            }
-        }
-        BRANCH if count > 0 => {
-            for i in 0..count {
-                let at = HEADER + i * ELEMENT;
-                let from = at.checked_add(u32_at(data, at) as usize).ok_or(BAD)?;
-                include(from, u32_at(data, at + 4))?;
-            }
-        }
-        _ => return Err(Error::Corrupt("unexpected page type")),
-    }
-
-    Ok(end.max(total))
-}
-
 /// Reads a branch or leaf page.
 pub(crate) fn parse(data: &[u8]) -> Result<Node> {
+    let len = u64::try_from(data.len()).map_err(|_| Error::Corrupt("element out of its page"))?;
+    parse_ranges(data, len, |from, len| {
+        const BAD: Error = Error::Corrupt("element out of its page");
+
+        let end = from.checked_add(len).ok_or(BAD)?;
+        data.get(from..end).map(<[u8]>::to_vec).ok_or(BAD)
+    })
+}
+
+/// Parses page descriptors and reads each key/value range independently.
+/// `data` must hold the page header and complete element table.
+pub(crate) fn parse_ranges(
+    data: &[u8],
+    span_len: u64,
+    mut read: impl FnMut(usize, usize) -> Result<Vec<u8>>,
+) -> Result<Node> {
     const BAD: Error = Error::Corrupt("element out of its page");
 
     if data.len() < HEADER {
         return Err(Error::Corrupt("short page"));
     }
     let (flags, count) = (u16_at(data, 8), usize::from(u16_at(data, 10)));
-    if HEADER + count * ELEMENT > data.len() {
+    let table_len = element_table_len(data)?;
+    if table_len > data.len() || u64::try_from(table_len).map_err(|_| BAD)? > span_len {
         return Err(BAD);
     }
-    // Elements of a real page do not overlap.
     let mut total = 0usize;
     let mut bytes = |from: usize, len: u32| {
-        let len = len as usize;
-        let to = from.checked_add(len).filter(|&to| to <= data.len());
-        total = total.checked_add(len).ok_or(BAD)?;
-        match to {
-            Some(to) if total <= data.len() => Ok(data[from..to].to_vec()),
-            _ => Err(BAD),
+        let len = usize::try_from(len).map_err(|_| BAD)?;
+        let to = from.checked_add(len).ok_or(BAD)?;
+        if u64::try_from(to).map_err(|_| BAD)? > span_len {
+            return Err(BAD);
         }
+        total = total.checked_add(len).ok_or(BAD)?;
+        if u64::try_from(total).map_err(|_| BAD)? > span_len {
+            return Err(BAD);
+        }
+        read(from, len)
     };
     let elements = (0..count).map(|i| HEADER + i * ELEMENT);
 

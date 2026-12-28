@@ -341,6 +341,53 @@ fn sparse_go_overflow_opens_under_a_bounded_address_space() {
     );
 }
 
+/// A tiny entry near the end of a sparse overflow span must not allocate the
+/// unused gap between its descriptor and its bytes.
+#[test]
+fn sparse_go_far_offset_entry_opens_under_a_bounded_address_space() {
+    const CHILD_PATH: &str = "AGH_BBOLT_SPARSE_FAR_ENTRY_CHILD_PATH";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let mut db = common::open(Path::new(&path)).unwrap();
+        let tx = db.begin().unwrap();
+        assert_eq!(tx.get(b"b", b"k").unwrap(), Some(b"v".to_vec()));
+        return;
+    }
+
+    let dir = TempDir::new("sparse-far-entry");
+    let path = dir.file("go-sparse-far-entry.db");
+    let mut go = Oracle::start();
+    assert_eq!(
+        go.call(
+            "sparse",
+            &[path.as_os_str().as_encoded_bytes(), b"131072", b"268435456",],
+        )
+        .unwrap(),
+        b"bucket b key k value v\n"
+    );
+    drop(go);
+
+    // The bucket name and root header are tiny, while its key/value lives at
+    // byte 256 MiB of a 512 MiB sparse root span.
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 262144 || exit 97; exec \"$@\"")
+        .arg("sh")
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sparse_go_far_offset_entry_opens_under_a_bounded_address_space",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(CHILD_PATH, &path)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "bounded sparse far-entry child exited {status}"
+    );
+}
+
 #[test]
 fn open_errors() {
     let dir = TempDir::new("open");
