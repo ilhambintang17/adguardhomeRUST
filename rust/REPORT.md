@@ -285,3 +285,8 @@ Review independen `39b9c25f`: tanpa P1, tak ada jalan pintas sepihak antara `gos
 - Commit `ddb09372` (`wip: match Go bcrypt salt line breaks`) is clean in `s5-dnscrypt`. Coordinator reran `agh-user --all-targets`: 11/11 PASS in 58.58 s, including the bcrypt salt CR/LF and session safety-exception tests. `cargo fmt -p agh-user -- --check`, clippy `--all-targets -- -D warnings`, and `cargo check --target aarch64-unknown-linux-gnu` PASS.
 - Coordinator's post-commit bcrypt differential fuzz is running with `AGH_FUZZ_SECONDS=600`; no result is claimed yet. Author reported 601.28 s / 489,576 cases / 221,869 accepted / 0 mismatches, but this is not substituted for the coordinator run.
 - Independent read-only review of Scope4 is active. The Go panic on a one-byte session key is explicitly recorded as a tested safety exception; full workspace rerun and integration merge remain open.
+
+## Scope4 independent-review follow-up
+
+- Read-only review of clean `ddb09372` found no source mismatch in the tested bcrypt/session behavior, but two P2 evidence/hygiene findings: CR/LF salt coverage only exercises four ignored bytes (Go accepts 0/4/8/12/16/20), and `bcrypt.workspace` is unused after switching the implementation to Blowfish. The Go-test map also omits the new CR/LF test.
+- The original coordinator 600 s fuzz process is still running the already-built `ddb09372` test binary. The author is preparing those test/map/dependency follow-ups without Cargo; a new coordinator 600 s run and final gates will be required on the follow-up commit. Scope8 author has resumed static-only work; DNSForward remains static-only. Exactly three subagents are active.
