@@ -27,10 +27,12 @@ impl Transport {
         http_host: String,
         http_path: &str,
     ) -> Self {
-        // The routes of AdGuard Home are `/dns-query` and
-        // `/dns-query/{ClientID}`.
+        // Default routes are `/dns-query` and `/dns-query/{ClientID}`. A
+        // manually configured `/dns-query/{ClientID}/` route also gives Go's
+        // ClientID path value without the final slash.
         let path_client_id = http_path
             .strip_prefix("/dns-query/")
+            .map(|id| id.strip_suffix('/').unwrap_or(id))
             .filter(|id| !id.is_empty() && !id.contains('/'))
             .map(unescape);
 

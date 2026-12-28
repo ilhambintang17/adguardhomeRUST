@@ -279,14 +279,14 @@ async fn doh_listener_uses_tls_sni_before_host_for_client_id() -> Result<(), Tes
 }
 
 #[tokio::test]
-async fn doh_listener_uses_trailing_slash_path_client_id() -> Result<(), TestError> {
+async fn doh_listener_uses_default_path_client_id() -> Result<(), TestError> {
     let w = world().await;
     let listeners = listeners(&w, &[Protocol::Https]).await?;
     let response = doh_exchange_path(
         listeners.https[0],
         SERVER_NAME,
         SERVER_NAME,
-        "/dns-query/kid/",
+        "/dns-query/kid",
     )
     .await?;
     assert_eq!(response.rcode, RCODE_REFUSED);

@@ -45,8 +45,8 @@ The other crates implement these; tests use fakes.
 ## Coverage and gates
 
 - `tests/listeners.rs` exercises the real DoT, DoH and DoQ listeners on ephemeral loopback ports. Existing cases check blocked ClientID from TLS SNI, strict-SNI mismatch (SERVFAIL), and for DoH that TLS SNI takes precedence over a conflicting `Host` header. The test-only verifier skips only certificate-chain/hostname validation and still verifies TLS handshake signatures.
-- Added, pending validation while the coordinator holds the build lane: `doh_listener_uses_trailing_slash_path_client_id` sends `/dns-query/kid/` to the real DoH listener and expects `REFUSED`; the Go source baseline is `TestClientIDFromDNSContextHTTPS/clientid_slash` (route pattern `GET /dns-query/{ClientID}/`, PathValue `cli`, expected `cli`). The Go JSONL runtime oracle cannot carry `http.Request.Pattern`, so this existing source test is the exact Go oracle; no Go production/test file or recorded fixture was changed.
-- Added, pending validation: `client_id_transport_extracts_a_path_segment_before_trailing_slash` checks `Transport::from_connection` and ClientID resolution. The current parser likely returns no path ID for `/dns-query/kid/`; this expected RED is not yet verified because Cargo is held. Exact first Go baseline command after release: `go test -count=1 ./internal/dnsforward -run '^TestClientIDFromDNSContextHTTPS/clientid_slash$'`.
+- `client_id_transport_extracts_a_path_segment_before_trailing_slash` directly checks the Go `clientid_slash` behavior: a manually configured `GET /dns-query/{ClientID}/` route yields ClientID `cli`. The Go source test is the exact oracle because the JSONL runtime oracle cannot carry `http.Request.Pattern`.
+- `doh_listener_uses_default_path_client_id` sends `/dns-query/kid` to the real listener. Go's default routes are `/dns-query` and `/dns-query/{ClientID}` without a final slash; the previous `/dns-query/kid/` listener case did not match that route. Both corrected Rust tests pass.
 - Timeout N/A: Go `TestServer_timeout` (`internal/dnsforward/dnsforward_internal_test.go:451-493`) only asserts the private effective `Server.conf.UpstreamTimeout` after `Prepare`; this crate does not port server preparation/configuration, and the request oracle cannot observe that field. Random request cases can exercise silent-upstream/fallback outcomes but are not parity for timeout normalization.
 - Client-disconnect cancellation N/A: no request disconnect/cancel test exists in `internal/dnsforward/*_test.go`; the Go test scope gives no expected behavior to port. `agh-dnsforward::Server` receives a request without an HTTP cancellation token, and listener/transport cancellation belongs to `agh-dnsproxy`, outside this crate's allowed source scope.
 - Go source oracle: `internal/dnsforward/clientid.go` (`clientIDFromClientServerName`, `clientServerName`, `clientServerNameFromHTTP`) and `internal/dnsforward/clientid_internal_test.go` (`TestServer_clientIDFromDNSContext`, `TestClientIDFromDNSContextHTTPS`).
@@ -77,15 +77,12 @@ The aarch64 check does not run on this machine: `aws-lc-sys`, pulled in by `agh-
 
 Remaining: retry the workspace namespace test in an environment that permits `rootlesskit unshare -nm`; retry the aarch64 check where `aarch64-linux-gnu-gcc` is installed; coordinator review and the rest of the project-wide scope gates remain outside this crate task.
 
-## Stop checkpoint 2026-12-28
+## ClientID route follow-up — 2026-12-28
 
-- Worktree `s1-os` is at WIP test-only commit `749d2286`. It adds direct
-  trailing-slash ClientID and real DoH listener cases; no production change was
-  made in that commit. The Go source baseline and both new Rust tests were not
-  run before stop, so do not claim RED/GREEN or updated parity from them.
-- The earlier crate tests and 600 s differential listed above are author-run
-  evidence, not coordinator reruns. Review found `rust/MAP.md` and the Go test
-  map stale before this stop; the commit updates the crate Go map/HANDOFF only.
-- Workspace `uid_map` and aarch64 C compiler blockers remain. Timeout and
-  cancellation parity remain unverified; their exact private-API test seam is
-  recorded above. No merge to `rust-rewrite` has happened.
+- Go source baselines: `go test -count=1 ./internal/dnsforward -run '^TestClientIDFromDNSContextHTTPS/(clientid|clientid_slash)$'` — PASS. Go's default DoH routes from `internal/home/config.go` are `/dns-query` and `/dns-query/{ClientID}`; the slash case is a separately configured route in the direct source test.
+- RED before the fix: the direct Rust extractor returned `None` for `/dns-query/cli/` instead of `Some("cli")`. The old listener test sent `/dns-query/kid/` and got `NOERROR` rather than `REFUSED`; that request does not match Go's default route.
+- The extractor now removes exactly one terminal slash from a path ClientID segment before rejecting embedded slashes. The direct extractor test is GREEN. The listener test was corrected to the default route `/dns-query/kid` and is GREEN.
+- Focused GREEN tests: `cargo test -p agh-dnsforward --test behavior client_id_transport_extracts_a_path_segment_before_trailing_slash -- --exact --nocapture` — 1 passed; `cargo test -p agh-dnsforward --test listeners doh_listener_uses_default_path_client_id -- --exact --nocapture` in `unshare -Urnm` with loopback up — 1 passed.
+- Package gates after the fix: `cargo fmt --manifest-path rust/Cargo.toml --all -- --check` — PASS; `cargo clippy --manifest-path rust/Cargo.toml -p agh-dnsforward --all-targets -- -D warnings` — PASS; `cargo test --manifest-path rust/Cargo.toml -p agh-dnsforward --all-targets` in `unshare -Urnm` with loopback up — PASS (1 unit, 28 behavior, 4 listeners, 4 oracle).
+- No new random differential fuzz is claimed for the route-pattern behavior: the Go JSONL request oracle cannot carry `http.Request.Pattern`, and the direct Go source test is the available oracle for that case. The earlier 600 s request-pipeline fuzz result above predates this path-only change.
+- AArch64 check remains BLOCKED in `aws-lc-sys`: `aarch64-linux-gnu-gcc` is not installed. No Go product/test source or recorded fixture was changed. Independent review remains pending.

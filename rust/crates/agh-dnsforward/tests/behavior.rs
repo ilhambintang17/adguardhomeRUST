@@ -778,7 +778,8 @@ fn client_id_of_https_prefers_the_path() {
     assert_eq!(get(None, None, "example.com"), ok(""));
 }
 
-/// `TestClientIDFromDNSContextHTTPS/clientid_slash`.
+/// `TestClientIDFromDNSContextHTTPS/clientid_slash`, where Go's manually
+/// configured `GET /dns-query/{ClientID}/` route yields the segment `cli`.
 #[test]
 fn client_id_transport_extracts_a_path_segment_before_trailing_slash() {
     let transport = Transport::from_connection(
