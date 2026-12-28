@@ -464,3 +464,46 @@ Differential fuzz against Go, 0 differences:
 - This is author-run evidence and remains unverified by the coordinator. The
   operations campaign (seed `2026122803`), current package gates, aarch64,
   RSS/rebuild measurement, and independent review remain open.
+
+## Sequence 185 replay checkpoint (2026-12-28)
+
+- Worktree `prep-runtime` is clean at `2420e295`. `f03f2932` introduced an
+  opt-in zero-based `AGH_FUZZ_SEQUENCE` hook. The first skip implementation
+  manually reproduced RNG draws. The coordinator's check of its pin found
+  actual state `0xb455ff675eafb382` instead of the asserted
+  `0x8b19702ddf60ecc1`.
+- `2420e295` refactors live operation construction into pure
+  `generate_operation` / `generate_sequence`; live fuzzing and replay now use
+  the same generator. `replay_sequence_185_input_is_stable` compares both the
+  full generated sequence and final RNG state against sequential generation.
+  The unit test and exact replay have not yet been rerun after this change.
+- The earlier author operations campaign with seed `2026122803` failed at
+  sequence 185 (exit 101). Its full mismatch JSON and history tail were not
+  retained. A coordinator campaign on pre-hook-fix `8bbe3ac0` passed sequence
+  331 without mismatch. This does not establish whether the old failure was
+  input drift or a runtime race; the mismatch remains unresolved.
+- Go oracle `ops/main.go` still uses a local `127.0.0.1:0` stub and after each
+  mutating request sleeps 20 ms then calls synchronous `EnableFilters(false)`.
+  Current Go baseline attempt in this execution environment failed because
+  loopback binds are denied; `unshare -Urnm` and `rootlesskit unshare -nm`
+  also failed with `Operation not permitted`. The historical successful
+  namespace baseline above is not a fresh run.
+- Exact fresh baseline attempt:
+  `rtk env TMPDIR=/tmp/agh-filtering-s7-resume-tmp GOCACHE=/tmp/agh-filtering-s7-resume-gocache go test -count=1 ./rust/oracle/filtering ./internal/filtering/...`
+  exited 1. `hashprefix`, `rewrite`, and `safesearch` passed; filtering,
+  rulelist, and the oracle failed only while binding loopback listeners.
+- No-build plan: while the coordinator holds Cargo, do only static review and
+  documentation. Once the lane is released, run
+  `replay_sequence_185_input_is_stable`; replay seed `2026122803`, sequence
+  185 repeatedly and preserve the first full mismatch if one appears; then
+  run the three 600-second parser/check_host/operations campaigns, package
+  all-targets, fmt, Clippy `-D warnings`, AArch64, and the required RSS/rebuild
+  measurement. No production change is justified without a reproducible
+  mismatch.
+
+Exact replay commands (run only after the Cargo lane is released):
+
+```sh
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/agh-filtering-s7-replay-tmp GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/agh-filtering-s7-replay-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-filtering --test ops replay_sequence_185_input_is_stable -- --exact --nocapture
+rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/agh-filtering-s7-replay-tmp GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/agh-filtering-s7-replay-gocache AGH_FUZZ_SEED=2026122803 AGH_FUZZ_SEQUENCE=185 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-filtering --test ops differential_operations -- --exact --nocapture
+```
