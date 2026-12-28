@@ -78,8 +78,11 @@ permission denied; Rust could not find the test interface).
   regression. The test first failed on the DNS option difference, then passed
   after the ORO fix. Post-fix 600 s results are recorded below.
 - The current-source veth/netns test for DHCPv4, DHCPv6 and Router Advertisement
-  remains open. The old 28-frame-per-side result and old lint/target checks
-  predate these fixes and do not satisfy those gates.
+  is permission-blocked: `rust/oracle/dhcp/netns/run.sh` binds standard DHCP
+  UDP ports 67/547 inside its disposable namespace, and PROMPT.md §11 requires
+  explicit permission before using ports below 1024. It was not run and no
+  host interface was touched. The old 28-frame-per-side result and old
+  lint/target checks predate these fixes and do not satisfy those gates.
 
 Database read, open and replace errors now carry the Go text (`reading db: open
 PATH: ...`, `writing db: ...`); `database_io_errors_match_go` failed before.
@@ -114,5 +117,6 @@ PATH: ...`, `writing db: ...`); `database_io_errors_match_go` failed before.
 - `cargo fmt --manifest-path rust/Cargo.toml -p agh-dhcp -- --check` → PASS.
   `cargo clippy --manifest-path rust/Cargo.toml -p agh-dhcp --all-targets -- -D warnings` → PASS.
   `cargo check --manifest-path rust/Cargo.toml -p agh-dhcp --target aarch64-unknown-linux-gnu` → PASS.
-- Remaining: current-source DHCPv4/v6 veth tests, independent review, remaining
-  partial Go-test-map rows, and merge/workspace integration.
+- Remaining: current-source DHCPv4/v6 veth tests (permission-blocked on UDP
+  ports 67/547 under PROMPT.md §11), independent review, remaining partial
+  Go-test-map rows, and merge/workspace integration.
