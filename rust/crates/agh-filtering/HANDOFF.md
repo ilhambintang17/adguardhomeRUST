@@ -1,6 +1,31 @@
 # agh-filtering handoff
 
-## Agent verification after merge 08e6591 (2026-12-28; coordinator rerun pending)
+## Author validation at `508b9f06` (2026-12-28)
+
+- Closed two Go-test-map assertion gaps without changing production code:
+  cache entry/hit counters for blocked and allowed hash-prefix checks, and
+  exact rewrite rule text for IPv4, IPv6, CNAME, wildcard, lowercase domains,
+  and A/AAAA exceptions. The Rust implementation already matched, so these
+  tests are coverage additions; no pre-fix RED is claimed.
+- `go test -count=1 ./rust/oracle/filtering ./internal/filtering/...` → PASS
+  (all six packages) with worktree-local `GOCACHE` and permission for ephemeral
+  loopback test listeners. The unprivileged first attempt failed only on the
+  read-only default Go cache and denied localhost binds.
+- Full `cargo test --offline -p agh-filtering` → PASS after the additions:
+  15 unit, 15 filtering, 1 ops, 4 oracle, 4 rewrite, 9 rulelist, and 12 updates
+  tests (60 total; 0 failed). Both new focused tests also passed individually.
+- `cargo fmt -p agh-filtering -- --check` and
+  `cargo clippy --offline -p agh-filtering --all-targets -- -D warnings` → PASS.
+- AArch64 `cargo check --all-targets` remains BLOCKED: the default attempt has
+  no `aarch64-linux-gnu-gcc`; the clang retry lacks the target libc sysroot
+  (`bits/libc-header-start.h`).
+- A new 600-second filtering fuzz attempt was stopped at test startup with exit
+  130 after the coordinator reserved the fuzz lane for DNSCrypt. It produced
+  no campaign result and is not a PASS. RSS/rebuild measurement, the fresh
+  600-second parser/filter campaigns, workspace gate, and independent review
+  remain pending; historical RSS figures below are not current proof.
+
+## Historical verification after merge 08e6591 (2026-12-28; see author validation above)
 
 - `prep-runtime` was clean before merging the then-current clean `rust-rewrite`
   branch; merge `08e6591` completed without conflicts, including `Cargo.lock`.
@@ -70,7 +95,7 @@ sandbox elevation using exactly:
 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 cargo test --offline --manifest-path rust/Cargo.toml -p agh-filtering
 ```
 
-## Latest (2026-12-28, stopped on usage limit)
+## Historical author checkpoint before current validation (2026-12-28)
 
 Done, tests of agh-urlfilter and agh-filtering passed (ops included):
 

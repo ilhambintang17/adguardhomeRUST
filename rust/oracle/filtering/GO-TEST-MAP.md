@@ -20,10 +20,10 @@ Go source: `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`,
 | `rulelist/storage_test.go::TestStorage_Refresh` | `tests/rulelist.rs::storage_refresh_and_close` |
 | `idgenerator_internal_test.go`, `path_unix_internal_test.go` | unit tests in `src/lists.rs` (Go's panics on invalid input are not ported) |
 | `path_windows_internal_test.go` | not applicable (Linux only) |
-| `hashprefix/*_test.go` | unit tests in `src/hashprefix.rs` (cache hit counters are not checked) |
+| `hashprefix/*_test.go` | unit tests in `src/hashprefix.rs`, including cache entry/hit counters and cached block/allow results |
 | `rewrite/storage_internal_test.go::TestNewDefaultStorage`, `TestDefaultStorage_CRUD`, `TestDefaultStorage_MatchRequest`, `TestDefaultStorage_MatchRequest_Levels`, `TestDefaultStorage_MatchRequest_ExceptionCNAME`, `TestDefaultStorage_MatchRequest_ExceptionIP` | `tests/rewrite.rs::{add_list_and_remove,match_request,levels_and_exceptions}` |
 | `rewrite/item_internal_test.go::TestItem_equal` | — | Nil-pointer subcases (`nil_left`, `nil_right`, `nils`) have no Rust case: Rust `Item` is a non-null value type. |
-| `rewrite/item_internal_test.go::TestItem_toRule` | `tests/rewrite.rs::match_request` (indirect) | Address, CNAME, wildcard, and exception behavior is exercised through matching, but exact generated-rule text and the nil-item subcase have no direct Rust assertion. |
+| `rewrite/item_internal_test.go::TestItem_toRule` | `src/rewrite.rs::tests::item_to_rule_matches_go`; `tests/rewrite.rs::match_request` | Exact generated-rule text is directly checked for IPv4, IPv6, CNAME, wildcard, lowercased domain, and A/AAAA exceptions. `nil` has no Rust counterpart because `Item` is a non-null value. |
 | `rulelist/*_test.go` | `tests/rulelist.rs`; `FuzzParser_Parse` by the differential fuzz in `src/download.rs` |
 | `rulelist/rulelist_test.go`: `TestIDs` | constants in `src/result.rs::list_id` |
 | `safesearch_internal_test.go::TestSafeSearch`, `safesearch_test.go::TestDefault_CheckHost_google`, `TestDefault_CheckHost_duckduckgoAAAA` | `tests/filtering.rs::safe_search_cnames` |

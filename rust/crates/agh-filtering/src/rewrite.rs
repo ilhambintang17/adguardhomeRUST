@@ -153,3 +153,46 @@ fn matches_qtype(rewrite: &DnsRewrite, qtype: u16) -> bool {
 fn is_wildcard(rule: MatchedNetworkRule<'_>) -> bool {
     rule.text().starts_with(b"|*.")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Item;
+
+    #[test]
+    fn item_to_rule_matches_go() {
+        for (domain, answer, want) in [
+            (
+                "example.org",
+                "1.1.1.1",
+                "|example.org^$dnsrewrite=NOERROR;A;1.1.1.1",
+            ),
+            (
+                "example.org",
+                "1:2:3::4",
+                "|example.org^$dnsrewrite=NOERROR;AAAA;1:2:3::4",
+            ),
+            (
+                "example.org",
+                "other.org",
+                "|example.org^$dnsrewrite=NOERROR;CNAME;other.org",
+            ),
+            (
+                "*.example.org",
+                "other.org",
+                "|*.example.org^$dnsrewrite=NOERROR;CNAME;other.org",
+            ),
+            ("EXAMPLE.ORG", "A", "@@||example.org^$dnstype=A,dnsrewrite"),
+            (
+                "example.org",
+                "AAAA",
+                "@@||example.org^$dnstype=AAAA,dnsrewrite",
+            ),
+        ] {
+            assert_eq!(
+                Item::new(domain, answer).to_rule(),
+                want,
+                "{domain} -> {answer}"
+            );
+        }
+    }
+}

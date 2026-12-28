@@ -419,9 +419,17 @@ mod tests {
         ] {
             let stub = Stub::new(answer, None);
             let c = checker(Arc::clone(&stub));
-            for _ in 0..2 {
-                assert_eq!(c.check("example.org").await, Ok(want));
-            }
+
+            assert_eq!(c.check("example.org").await, Ok(want));
+            let stats = c.cache.stats();
+            assert_eq!(stats.count, 1);
+            assert_eq!(stats.hit, if want { 1 } else { 0 });
+            assert_eq!(*stub.requests.lock().unwrap(), 1);
+
+            assert_eq!(c.check("example.org").await, Ok(want));
+            let stats = c.cache.stats();
+            assert_eq!(stats.count, 1);
+            assert_eq!(stats.hit, if want { 2 } else { 1 });
             assert_eq!(*stub.requests.lock().unwrap(), 1);
         }
     }
