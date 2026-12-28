@@ -357,6 +357,10 @@ mod tests {
             config.provider.as_bytes()
         );
         assert_eq!(
+            Construction::XSalsa20Poly1305.to_string(),
+            "XSalsa20Poly1305"
+        );
+        assert_eq!(
             Construction::XChaCha20Poly1305.to_string(),
             "XChacha20Poly1305"
         );

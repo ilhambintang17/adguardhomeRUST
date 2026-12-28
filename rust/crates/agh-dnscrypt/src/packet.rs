@@ -331,6 +331,34 @@ mod tests {
     }
 
     #[test]
+    fn tampered_response_is_rejected_for_both_constructions() {
+        for construction in [
+            Construction::XSalsa20Poly1305,
+            Construction::XChaCha20Poly1305,
+        ] {
+            let context = QueryContext {
+                client_nonce: [0x44; NONCE_LEN],
+                shared_key: [0x31; KEY_LEN],
+            };
+            let mut response = encrypt_response(construction, context, &[0x55; 32]).unwrap();
+            *response.last_mut().unwrap() ^= 1;
+
+            assert_eq!(
+                decrypt_response(
+                    construction,
+                    &context.shared_key,
+                    &context.client_nonce,
+                    &response,
+                )
+                .unwrap_err()
+                .to_string(),
+                "dnscrypt response is invalid and cannot be decrypted",
+                "{construction:?}"
+            );
+        }
+    }
+
+    #[test]
     fn query_rejects_short_bad_magic_and_corrupt_ciphertext() {
         let secret = [0x31; 32];
         let public = PublicKey::from(&StaticSecret::from(secret)).to_bytes();

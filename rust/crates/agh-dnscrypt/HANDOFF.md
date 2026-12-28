@@ -167,19 +167,54 @@ gate or workspace result is implied by this test.
 - Remaining feasible cases: REFUSED certificate fetch, a full client exchange
   with a bad nonce, all generated-stamp fields, the XSalsa display string, and
   XChaCha response tampering. Add Go baselines first, then port Rust tests.
-- Static source audit found two error-context mismatches to verify with those
-  tests:
-  - Go `DialStampContext` prefixes certificate-fetch failures with
-    `fetching cert: `; Rust currently returns the inner errors.
-  - Go wraps nonce failures as
-    `exchanging: decrypting response: decrypting server response: unexpected nonce`;
-    Rust currently returns `unexpected nonce`.
+- The two audited error-context mismatches are now covered by red→green local
+  Go-oracle tests: `refused_certificate_fetch_matches_go` verifies the
+  `fetching cert: ` prefix, and
+  `full_client_exchange_matches_go_on_bad_server_nonce` verifies the full
+  `exchanging: decrypting response: decrypting server response: unexpected
+  nonce` text. See the latest verification section below.
 - The cached upstream OpenDNS TXT fixture is outside this workspace. Do not copy
   or edit it; cover its fixed certificate field layout with synthetic wire bytes
   and retain the exact fixture as a documented exception.
-- Extend the timed hostile differential to include randomized UDP probes and
-  count UDP separately. The recorded 600-second hostile run above timed TCP;
-  its UDP coverage was only 40 fixed probes per construction.
-- No Go or Cargo command has been run during this follow-up because the shared
-  Cargo slot is held by the DHCP fuzz run. First Go baselines after release:
-  `go test -count=1 -run 'Test(Client_FetchCert_fail|Client_ExchangeContext_validateNonce|ResolverConfig_CreateStamp|CryptoConstruction_String|DNSCryptResponseEncryptDecryptXChacha20Poly1305|Cert_UnmarshalBinary)' .`
+- The hostile timed loop now compares randomized UDP probes against Go and Rust
+  concurrently and reports UDP probe/reply counts separately. Its 600-second
+  rerun is pending release of the single-heavy-fuzz lane; the previous 625.07 s
+  run still covers only the earlier TCP/client loop.
+
+## Resume coverage verification (2026-12-28)
+
+- Go baseline `TestCryptoConstruction_String`,
+  `TestResolverConfig_CreateStamp`,
+  `TestDNSCryptResponseEncryptDecryptXChacha20Poly1305`,
+  `TestClient_ExchangeContext_validateNonce`, and `TestClient_FetchCert_fail`
+  passed in the cached `github.com/AdguardTeam/dnscrypt@v0.0.3` module. The
+  first two and XChaCha test were run on host-local Go tests; nonce and fetch
+  tests ran inside an isolated loopback namespace.
+- `generated_resolver_stamp_matches_go_fields` compares the complete encoded
+  stamp from the deterministic Go fixture and the parsed fields. The XSalsa
+  display string is now asserted next to XChaCha. `tampered_response_is_rejected_for_both_constructions`
+  checks XChaCha and XSalsa authentication rejection.
+- The REFUSED certificate test was first RED (`failed to fetch dnscrypt
+  certificate` vs Go's `fetching cert: failed to fetch dnscrypt certificate`);
+  `Client::connect` now applies Go's fetch context to fetch-stage errors while
+  preserving pre-fetch validation errors. The full bad-nonce client test was
+  first RED (`unexpected nonce` vs Go's full exchange context); `Client::exchange`
+  now matches that error chain.
+- Focused RED→GREEN tests:
+  `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --test oracle hostile::full_client_exchange_matches_go_on_bad_server_nonce -- --exact --nocapture`
+  → 1 passed, and the same form with
+  `refused_certificate_fetch_matches_go` → 1 passed. Both ran in an isolated
+  `unshare -Urnm` namespace with `lo` enabled; no host interfaces were changed.
+- Full crate command inside the same isolated namespace:
+  `cargo test --manifest-path rust/Cargo.toml -p agh-dnscrypt --all-targets -- --nocapture`
+  → 32 unit + 6 oracle passed, 0 failed. Parser differential: 98,722 generated
+  cases, 0 differences. The short hostile default run reported 96 TCP server
+  packets, 12 UDP probes (2 replies, 6 per construction), and 12 client cases
+  (4 accepted), 0 differences.
+- Workspace `cargo fmt --all -- --check`: PASS. Workspace `cargo clippy
+  --workspace --all-targets -- -D warnings`: PASS. `cargo check -p agh-dnscrypt
+  --target aarch64-unknown-linux-gnu`: PASS.
+- The final 600-second hostile differential with timed UDP and TCP remains
+  pending the coordinator's single-heavy-fuzz lane. Do not claim UDP fuzz PASS
+  until that command finishes. `agh-dnsproxy` must avoid adding a second
+  `fetching cert:` or exchange-error prefix after these public client errors.

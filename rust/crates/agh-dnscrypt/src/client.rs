@@ -64,10 +64,12 @@ impl Client {
             .map_err(|e| Error::msg(format!("invalid server address: {e}")))?;
         let resolver_addresses = lookup_host(address_text)
             .await
-            .map_err(|e| Error::msg(format!("resolving server address: {e}")))?
+            .map_err(|e| fetching_cert(Error::msg(format!("resolving server address: {e}"))))?
             .collect::<Vec<_>>();
         if resolver_addresses.is_empty() {
-            return Err(Error::msg("resolving server address: no addresses"));
+            return Err(fetching_cert(Error::msg(
+                "resolving server address: no addresses",
+            )));
         }
         let provider_key: Option<[u8; 32]> = stamp.public_key.as_slice().try_into().ok();
 
@@ -81,17 +83,21 @@ impl Client {
             .pack()
             .map_err(|e| Error::msg(format!("packing dns query: {e}")))?;
         let (resolver_address, response) =
-            exchange_plain_any(resolver_addresses, transport, &query, 1252).await?;
+            exchange_plain_any(resolver_addresses, transport, &query, 1252)
+                .await
+                .map_err(fetching_cert)?;
         if response.rcode != 0 {
-            return Err(Error::msg("failed to fetch dnscrypt certificate"));
+            return Err(fetching_cert(Error::msg(
+                "failed to fetch dnscrypt certificate",
+            )));
         }
         let now = unix_now()?;
         let certificate = provider_key
             .and_then(|key| select_certificate(&response.answer, &key, now))
             .ok_or_else(|| {
-                Error::msg(format!(
+                fetching_cert(Error::msg(format!(
                     "no valid txt records for provider {provider_name:?}"
-                ))
+                )))
             })?;
         let mut client_secret = [0; 32];
         getrandom::fill(&mut client_secret)
@@ -160,7 +166,13 @@ impl Client {
             &context.shared_key,
             &context.client_nonce,
             &response,
-        )?;
+        )
+        .map_err(|error| {
+            Error::wrap(
+                format!("exchanging: decrypting response: decrypting server response: {error}"),
+                error,
+            )
+        })?;
         Msg::unpack(&dns_packet).map_err(|e| Error::msg(format!("unpacking dns response: {e}")))
     }
 }
@@ -170,6 +182,10 @@ fn unix_now() -> Result<u64, Error> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .map_err(|e| Error::msg(format!("getting system time: {e}")))
+}
+
+fn fetching_cert(error: Error) -> Error {
+    Error::wrap(format!("fetching cert: {error}"), error)
 }
 
 fn select_certificate(

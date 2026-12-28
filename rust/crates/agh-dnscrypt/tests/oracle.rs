@@ -12,10 +12,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use agh_dnscrypt::{Certificate, Client, Construction, Resolver, Stamp, StampProtocol, Transport};
+use agh_dnscrypt::{
+    Certificate, Client, Construction, Resolver, ResolverConfig, Stamp, StampProtocol, Transport,
+};
 use agh_dnsmsg::{Msg, RData, Record, TYPE_A};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
+use tokio::net::UdpSocket;
 use x25519_dalek::{PublicKey, StaticSecret};
 
 const PROVIDER: &str = "2.dnscrypt-cert.example.test";
@@ -123,6 +126,83 @@ fn check_cert(go: &mut Oracle, bytes: &[u8]) {
         Err(e) => json!({"err": e.to_string()}),
     };
     assert_eq!(got, want, "certificate {input}");
+}
+
+#[test]
+fn generated_resolver_stamp_matches_go_fields() {
+    let mut go = Oracle::start();
+    let fixture = go.ok(json!({"op": "serve", "transport": "udp", "construction": 1}));
+    let address = fixture["address"].as_str().unwrap();
+    let signing_seed = [
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+        26, 27, 28, 29, 30, 31, 32,
+    ];
+    let config = ResolverConfig::from_signing_seed(
+        PROVIDER,
+        signing_seed,
+        Construction::XSalsa20Poly1305,
+        Duration::from_secs(3600),
+    )
+    .unwrap();
+    let stamp = config.create_stamp(address).encode();
+
+    assert_eq!(stamp, fixture["stamp"].as_str().unwrap());
+    check_stamp(&mut go, &stamp);
+}
+
+#[tokio::test]
+async fn refused_certificate_fetch_matches_go() {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let mut wire = vec![0; 4096];
+        loop {
+            let Ok((size, peer)) = socket.recv_from(&mut wire).await else {
+                return;
+            };
+            let Ok(query) = Msg::unpack(&wire[..size]) else {
+                continue;
+            };
+            let mut response = Msg::default();
+            response.set_reply(&query);
+            response.rcode = 5;
+            let Ok(response) = response.pack() else {
+                return;
+            };
+            if socket.send_to(&response, peer).await.is_err() {
+                return;
+            }
+        }
+    });
+    let go = Oracle::start();
+    let stamp = Stamp {
+        protocol: StampProtocol::DnsCrypt,
+        address: address.to_string().into_bytes(),
+        public_key: vec![0; 32],
+        provider: PROVIDER.as_bytes().to_vec(),
+        properties: 0,
+        path: vec![],
+        hashes: vec![],
+    };
+    let query = question("one.example.test.", None);
+    let ours = match Client::connect(&stamp, Transport::Udp, 0, TIMEOUT).await {
+        Ok(client) => match client.exchange(&query).await {
+            Ok(reply) => json!({"ok": hex(&reply.pack().unwrap())}),
+            Err(error) => json!({"err": error.to_string()}),
+        },
+        Err(error) => json!({"err": error.to_string()}),
+    };
+    let request = json!({"op": "query", "stamp": stamp.encode(),
+        "transport": "udp", "dns": hex(&query.pack().unwrap()), "udp_size": 0});
+    let theirs = tokio::task::spawn_blocking(move || {
+        let mut go = go;
+        go.request(request)
+    })
+    .await
+    .unwrap();
+    server.abort();
+
+    assert_eq!(ours, theirs, "REFUSED certificate query response");
 }
 
 #[test]

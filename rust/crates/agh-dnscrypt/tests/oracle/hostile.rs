@@ -266,6 +266,19 @@ async fn probe_udp(
     Some(describe(construction, packet, &reply[..size]))
 }
 
+async fn probe_udp_pair(
+    go_address: &str,
+    rust_address: &str,
+    construction: Construction,
+    packet: &[u8],
+    wait: Duration,
+) -> (Option<String>, Option<String>) {
+    tokio::join!(
+        probe_udp(go_address, construction, packet, wait),
+        probe_udp(rust_address, construction, packet, wait),
+    )
+}
+
 /// The hostile resolver's answer to the current case.
 #[derive(Clone, Copy)]
 struct Case {
@@ -432,10 +445,10 @@ async fn hostile_packets_same_as_go() {
             // Linux cuts longer datagrams at the 1252 byte read buffer.
             // A short wait keeps the no-reply cases quick; on a loaded machine
             // a difference gets a second, longer look.
-            let (mut ours, mut theirs) = (None, None);
+            let (mut theirs, mut ours) = (None, None);
             for wait in [200, 2000].map(Duration::from_millis) {
-                ours = probe_udp(rust_udp, *construction, &packet, wait).await;
-                theirs = probe_udp(go_udp, *construction, &packet, wait).await;
+                (theirs, ours) =
+                    probe_udp_pair(go_udp, rust_udp, *construction, &packet, wait).await;
                 if ours == theirs {
                     break;
                 }
@@ -445,7 +458,9 @@ async fn hostile_packets_same_as_go() {
     }
 
     let started = Instant::now();
-    let (mut to_server, mut to_client, mut accepted) = (0, 0, 0);
+    let (mut tcp_server_packets, mut udp_server_probes, mut udp_server_replies) = (0, 0, 0);
+    let mut udp_probes_by_construction = [0; 2];
+    let (mut to_client, mut accepted) = (0, 0);
     while started.elapsed() < Duration::from_secs(seconds) {
         for (i, (construction, addresses, stamp, _)) in targets.iter().enumerate() {
             let [go_tcp, rust_tcp] = &addresses[0];
@@ -459,8 +474,38 @@ async fn hostile_packets_same_as_go() {
                     "server, {construction:?}, packet {}",
                     hex(&packet)
                 );
-                to_server += 1;
+                tcp_server_packets += 1;
             }
+
+            let [go_udp, rust_udp] = &addresses[1];
+            let packet = client_packet(&mut rng, *construction, &handshakes, &queries);
+            let (mut theirs, mut ours) = probe_udp_pair(
+                go_udp,
+                rust_udp,
+                *construction,
+                &packet,
+                Duration::from_millis(200),
+            )
+            .await;
+            if ours != theirs {
+                (theirs, ours) = probe_udp_pair(
+                    go_udp,
+                    rust_udp,
+                    *construction,
+                    &packet,
+                    Duration::from_secs(2),
+                )
+                .await;
+            }
+            assert_eq!(
+                ours,
+                theirs,
+                "UDP server, {construction:?}, packet {}",
+                hex(&packet)
+            );
+            udp_server_probes += 1;
+            udp_server_replies += usize::from(ours.is_some());
+            udp_probes_by_construction[i] += 1;
 
             let current = Case {
                 certificate: rng.below(2) == 0,
@@ -494,7 +539,47 @@ async fn hostile_packets_same_as_go() {
         }
     }
     println!(
-        "DNSCrypt hostile differential: {to_server} server packets, {to_client} client cases \
-         ({accepted} accepted), zero differences"
+        "DNSCrypt hostile differential: {tcp_server_packets} TCP server packets, \
+         {udp_server_probes} UDP probes ({udp_server_replies} replies; XSalsa {}, XChaCha {}), \
+         {to_client} client cases ({accepted} accepted), zero differences",
+        udp_probes_by_construction[0], udp_probes_by_construction[1],
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_client_exchange_matches_go_on_bad_server_nonce() {
+    let mut go = Oracle::start();
+    let construction = Construction::XSalsa20Poly1305;
+    let (_, key) = certificate(construction);
+    let case = Arc::new(Mutex::new(Case {
+        certificate: false,
+        seed: 3,
+    }));
+    let resolver = hostile_resolver(construction, case).await;
+    let stamp = Stamp {
+        protocol: StampProtocol::DnsCrypt,
+        address: resolver.into_bytes(),
+        public_key: key.to_vec(),
+        provider: PROVIDER.as_bytes().to_vec(),
+        properties: 0,
+        path: vec![],
+        hashes: vec![],
+    };
+    let query = question("one.example.test.", None);
+
+    let ours = match Client::connect(&stamp, Transport::Tcp, 0, TIMEOUT).await {
+        Ok(client) => client
+            .exchange(&query)
+            .await
+            .map(|reply| hex(&reply.pack().unwrap())),
+        Err(error) => Err(error),
+    };
+    let ours = match ours {
+        Ok(reply) => json!({"ok": reply}),
+        Err(error) => json!({"err": error.to_string()}),
+    };
+    let theirs = go.request(json!({"op": "query", "stamp": stamp.encode(),
+        "transport": "tcp", "dns": hex(&query.pack().unwrap()), "udp_size": 0}));
+
+    assert_eq!(ours, theirs, "full client exchange with an invalid nonce");
 }
