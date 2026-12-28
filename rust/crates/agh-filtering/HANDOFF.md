@@ -449,3 +449,18 @@ Differential fuzz against Go, 0 differences:
   Fresh 600 s `check_host` and operations campaigns remain open (seeds
   `2026122802` and `2026122803`). Current package gates, aarch64, RSS/rebuild
   measurement, and independent review are also open.
+
+## Second author campaign 2026-12-28 (not coordinator-verified)
+
+- `tests/oracle.rs::differential_filtering_fuzz` passed on worktree HEAD
+  `77c35578` with seed `2026122802`: 601.09 s, 83,319 cases, 0 differences
+  or crashes. The command ran through `rust/tools/slot.sh` with
+  `--manifest-path rust/Cargo.toml`, toolchain 1.97, and
+  `CARGO_BUILD_JOBS=2`.
+- Result categories: FilteredBlackList 2,674; FilteredBlockedService 9,818;
+  FilteredParental 6,184; FilteredSafeBrowsing 7,668; FilteredSafeSearch
+  1,501; NotFilteredNotFound 49,283; NotFilteredWhiteList 2,729; Rewrite
+  2,036; RewriteEtcHosts 670; RewriteRule 756.
+- This is author-run evidence and remains unverified by the coordinator. The
+  operations campaign (seed `2026122803`), current package gates, aarch64,
+  RSS/rebuild measurement, and independent review remain open.
