@@ -55,6 +55,13 @@ fn add_list_and_remove() {
 }
 
 #[test]
+fn item_equality_matches_go() {
+    let item = Item::new("example.org", "1.1.1.1");
+    assert_eq!(item, Item::new("example.org", "1.1.1.1"));
+    assert_ne!(item, Item::new("other", "other"));
+}
+
+#[test]
 fn match_request() {
     let s = storage(&[
         ("somecname", "somehost.com"),
