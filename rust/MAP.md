@@ -177,3 +177,15 @@ Main branch is clean at `6a44f365`. The interrupted full workspace run has no ag
 | 4 config | `s2-urlfilter` `47f95c4` | Go config + migration oracle rerun passes in isolated namespace; independent review MERGE; no Cargo run yet. | Exact RED/GREEN, migration package gates/fuzz and coordinator verification. |
 
 Exactly three subagents remain active. Only bbolt currently owns the Cargo lane; Scope 8 and Scope 4 do no parallel Rust build. Root reruns all claimed PASS results before merge.
+
+## Coordinator state after bbolt merge — 2026-12-29 00:17 +07
+
+| Scope | Latest state | Proof still open |
+|---|---|---|
+| 3b bbolt | Merged as `e66b4bc5`; coordinator oracle, exact regression, all-targets, workspace fmt/clippy, and 603.75 s fuzz pass. | Workspace AArch64 blocked by absent cross GCC; overall workspace test blocked only at nested `agh-sys` rootlesskit UID map. |
+| 8 client | `prep-dhcp` `ae1b4875`, source-order fix; reviewer MERGE. | Coordinator RED/GREEN, package gates and fuzz. |
+| 4 config | `s2-urlfilter` `47f95c4`, Go baseline and reviewer MERGE. | Coordinator RED/GREEN, package gates and fuzz. |
+| 5 DNSCrypt | `s5-dnscrypt` `2576ec92`; P2 review says IPv6 bind test does not exercise wildcard source selection. | Go-backed wildcard loopback-namespace case, exact RED/GREEN, final gates and 600 s fuzz. |
+| 7 filtering | `prep-runtime` `aaf394a7` docs-only on top of `2420e295`. | Reproduce/explain sequence 185, run replay and three 600 s campaigns, then gates/review. |
+
+Three active agent roles: Scope 8 author, Scope 5 author, Scope 7 author/reviewer. Root owns Cargo until the next lane release. No §9 completion claim.
