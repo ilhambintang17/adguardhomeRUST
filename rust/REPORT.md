@@ -272,3 +272,8 @@ Review independen `39b9c25f`: tanpa P1, tak ada jalan pintas sepihak antara `gos
 
 - Independent Scope10 review completed on clean `a05fff52`: P2, the listener accepts `/dns-query/kid/` and extracts `kid`, while Go's default route is `/dns-query/{ClientID}` without a trailing slash and does not dispatch this path to DoH. The slash form only matches an explicitly configured slash route. Add a listener-level Go differential regression and make extraction conditional on matched route semantics. No reviewer tests were run. Scope10 author follow-up is queued after the current Scope8 assignment.
 - Scope4 author now has the Cargo lane after coordinator updated only `.worktrees/s5-dnscrypt/rust/Cargo.lock` for direct `blowfish`; root lock stays unchanged until merge. The active reviewer moved to Scope2 `agh-urlfilter` at current worktree HEAD. Exactly three subagents remain active.
+
+## Scope2 review and next slot
+
+- Independent static review of `agh-urlfilter` PASS at clean HEAD `5eab5657`: no P1/P2 source mismatch found; ADR-006 shortcut ordering and ADR-013 regex translation/cache match the reviewed Go behavior. The reviewer checked the current Go-test map and synthetic per-rule memory method. Reported 600 s fuzz and memory figures remain author-recorded, not coordinator-rerun; the full multi-scenario benchmark is still open.
+- The reviewer was reassigned to author the DNSForward route P2 on `.worktrees/s1-os` after its independent review. Scope4 owns Cargo during its final bcrypt campaign; DNSForward and Scope8 remain static until the lane is released. Exactly three subagents are active.

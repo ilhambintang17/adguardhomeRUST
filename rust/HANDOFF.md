@@ -137,3 +137,4 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Three active assignments: Scope4 user parity (Cargo lane released), Scope8 client implementation (static phase), and DNSForward review. Serialize Cargo work and keep the shared Cargo lock coordinator-owned.
 
 - Latest Scope10 review adds a P2: trailing-slash DoH paths are accepted by the Rust listener despite not matching Go's default route. Fix route-aware dispatch and add the Go-backed listener negative case after the current Scope8 author task. Scope2 `agh-urlfilter` review is now active. The Scope4 Cargo lane is released; only its worktree lock includes `blowfish` until merge.
+- Scope2 `agh-urlfilter` has independent static review PASS at clean `5eab5657`; no P1/P2 source issue. Fuzz and memory numbers in HANDOFF were not rerun by reviewer. DNSForward P2 author is now assigned to `.worktrees/s1-os`; Scope4 owns Cargo during its final bcrypt campaign.

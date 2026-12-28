@@ -112,3 +112,4 @@ Three active agents: Scope4 user author, Scope10 DNSForward author, and gate-log
 - Active subagents: Scope4 user author, Scope8 client author, and read-only DNSForward reviewer. Cargo lane is released to Scope4; do not overlap other heavy builds. All top-level §9 criteria remain unproven.
 
 - Scope10 follow-up review on `a05fff52` found P2 default-route mismatch: `/dns-query/kid/` reaches Rust DoH but is unmatched by Go's default `/dns-query/{ClientID}` route. Add route-aware handling and listener differential coverage. Fix is queued after Scope8. Scope2 review is active; Scope4 has the Cargo lane.
+- Scope2 independent static review PASS at `5eab5657`, with no P1/P2. Reported fuzz and memory evidence remains unrerun by coordinator; final multi-scenario benchmark stays open. DNSForward P2 author has taken over the reviewer's slot on `.worktrees/s1-os`; Scope4 has Cargo during its bcrypt campaign.
