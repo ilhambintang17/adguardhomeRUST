@@ -33,3 +33,8 @@
 - Entries read from a file keep only the `Result` members that are shown or searched.
 - Not tested: the number of client lookups, concurrent add/search/clear, write errors of a full disk, WHOIS members of `client_info` against Go.
 - P2 pending: initial GET config still serializes `ignored` as `[]`; the live Go oracle returns `null`. The RED comparison is queued; the production fix and all Rust gates remain pending.
+
+## Author checkpoint 2026-12-28
+
+- Before the Rust lane opened, the Go baseline passed: `go test -count=1 ./rust/oracle/querylog ./internal/querylog ./rust/oracle/stats ./internal/stats` (19.107 s, 0.917 s, 3.205 s, 0.152 s respectively); matching `go vet` exited 0 with no diagnostics.
+- Direct Go differential oracle outputs confirm both wire states: initial nil `ignored` is JSON `null`; PUT with explicit `ignored: []` then GET returns `[]`. New Rust regression has not run yet; do not infer Rust parity from these Go results.

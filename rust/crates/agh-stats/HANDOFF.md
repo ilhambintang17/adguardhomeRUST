@@ -32,3 +32,8 @@
 - A test seam and injected `tick` transaction-begin failure regression are now present; it has not run, and `tick` currently moves `state.current` before the injected begin callback returns.
 - A second process holding the lock on `stats.db`.
 - P2 pending: initial GET config still serializes `ignored` as `[]`; the live Go oracle returns `null` for the nil list.
+
+## Author checkpoint 2026-12-28
+
+- Before the Rust lane opened, the Go baseline passed: `go test -count=1 ./rust/oracle/querylog ./internal/querylog ./rust/oracle/stats ./internal/stats` (19.107 s, 0.917 s, 3.205 s, 0.152 s respectively); matching `go vet` exited 0 with no diagnostics.
+- Direct Go differential oracle outputs confirm both wire states: initial nil `ignored` is JSON `null`; PUT with explicit `ignored: []` then GET returns `[]`. New Rust regression has not run yet; do not infer Rust parity from these Go results.
