@@ -101,3 +101,10 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Finding P1 bbolt leaf high-offset: jangan hanya ukur overflow span header. Tambahkan Go-readable sparse non-empty leaf dengan key kecil dekat offset 256 MiB di span 512 MiB; Rust harus membacanya tanpa materialisasi gap. Penulis oracle/test/fix aktif di `s-bbolt`.
 - DNSProxy P1 wrapper error masih harus diuji dengan konteks publik DNSCrypt dan hasil Go persis; writer aktif di `s3-dnsproxy`. Full cross-crate integration baru dapat diuji setelah kedua branch disatukan.
 - Tepat tiga slot aktif: author bbolt P1, author DNSProxy error wrapper, reviewer read-only DNSForward. DHCP veth tetap blocked izin UDP 67/547; workspace gate §9 belum lulus.
+
+## Update 2026-12-28: tugas aktif dan blocker terbaru
+
+- Koordinator telah mengulang bbolt all-targets (9 unit, 16 DB, 4 gob, 1 ignored), fmt, clippy dan AArch64 pada `8a04fb33`: semua lulus. Bbolt fuzz 600 s dihentikan dengan exit 130 ketika review menemukan P2; jangan menyebut hasil itu PASS.
+- P2 bbolt: overlap antar slice key/value yang Go baca masih ditolak oleh pemeriksaan jumlah byte kumulatif. Reviewer menemukan bahwa validitas harus diperiksa per range, bukan hanya berdasarkan jumlah panjang. Penulis sedang menambah RED→GREEN fixture Go.
+- DNSForward review menemukan extractor trailing slash P1 dan listener-route P2; writer kembali ke `.worktrees/s1-os`, bukan `.worktrees/prep-runtime` (cratenya tidak ada di sana). Cocokkan route tes dengan route default Go; unit test khusus trailing-slash harus memodelkan route pattern yang sama.
+- Tepat tiga agen aktif: penulis bbolt P2, penulis wrapper DNSProxy, dan penulis DNSForward. Hanya bbolt menggunakan Cargo sekarang; penulis lain menahan build.

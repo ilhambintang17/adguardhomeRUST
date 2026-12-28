@@ -61,3 +61,13 @@ Tepat tiga agen aktif: filtering, DNSProxy wrapper fix, dan DNSCrypt fuzz. Klaim
 | DNSProxy wrappers | Reviewer menemukan error context fetch/decrypt terbungkus ganda. Direct helper RED→GREEN dan full cross-crate integration masih open. |
 
 Slot aktif saat pembaruan ini: author bbolt P1, author DNSProxy wrapper, reviewer DNSForward. Semua syarat PROMPT.md §9 tetap terbuka sampai bukti lengkap terkumpul.
+
+## Perubahan status terbaru 2026-12-28
+
+| Scope | Bukti/finding terbaru |
+|---|---|
+| 3b bbolt | Koordinator mengulang `8a04fb33`: 29 lulus (9 unit, 16 DB, 4 gob), 1 ignored; fmt/clippy/AArch64 lulus. 600s campaign dihentikan exit 130 saat P2 overlap valid ditemukan. P2 author fix berjalan. |
+| 5 DNSProxy | Direct error-wrapper tests masih menunggu compile/RED; author berada di `s3-dnsproxy`. Jalur full cross-crate setelah DNSCrypt merge masih open. |
+| 10 DNSForward | Review menemukan extractor trailing slash tidak cocok dengan unit expectation dan listener case menggunakan path yang tidak ada pada default Go route. Author bekerja di worktree `s1-os`; route parity dan test-first fix terbuka. |
+
+Ketiga agen aktif: bbolt P2 author, DNSProxy wrapper author, DNSForward author. Gate workspace dan seluruh sisa PROMPT.md §9 belum selesai.
