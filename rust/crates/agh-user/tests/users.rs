@@ -182,19 +182,67 @@ fn bcrypt_nul_minor_and_ignored_tail_match_go() {
 #[test]
 fn bcrypt_salt_linebreaks_match_go() {
     let mut go = Oracle::start("users-bcrypt-salt-linebreaks");
-    // Built with Go x/crypto/bcrypt using the 13-byte decoded salt
-    // `thirteenbyte!`; four CR/LF bytes are in the 22-byte encoded salt field.
-    let hash = b"$2a$04$bEfnalPjX\r\n\r\nU3gcVPjGOyHSNWDkUobIAlOxdYZlR3DXBKsLTVM6";
-    let want = go
-        .call(&format!(
-            r#"{{"op":"bcrypt","body":{},"db_file":{}}}"#,
-            b64(hash),
-            b64(b"")
-        ))
-        .unwrap();
+    // Each hash is generated with Go's bcrypt Blowfish setup for the listed
+    // decoded salt length, then confirmed by Go's CompareHashAndPassword below.
+    // The encoded salt field stays 22 bytes while CR/LF is ignored by Go.
+    let cases: &[(usize, usize, &[u8])] = &[
+        (
+            0,
+            16,
+            b"$2a$04$KRe9PizSU0HnaFb8fWwRke8VuZJ9W3xLUnnjHFd06JBm14SuXi04W",
+        ),
+        (
+            4,
+            13,
+            b"$2a$04$KRe9PizSU\r\n\r\n0HnaFb8fOGgJQbyzKQViVnSrd/Z7RVt7z.bXyIYa",
+        ),
+        (
+            8,
+            10,
+            b"$2a$04$KRe9Piz\r\n\r\n\r\n\r\nSU0Hna.s2diNUY3TLeeC6wZePsaTLjOfA6qxl6",
+        ),
+        (
+            12,
+            7,
+            b"$2a$04$KRe9P\r\n\r\n\r\n\r\n\r\n\r\nizSUudRKZ1CY3qHAv/OaDn3w8rmj1mlZFaEe",
+        ),
+        (
+            16,
+            4,
+            b"$2a$04$KRe\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n9PeSNOLsrtS9xHXJwbTV7rv7zg3n.Yajje",
+        ),
+        (
+            20,
+            1,
+            b"$2a$04$K\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\nO2AIQmRx3OaEO2QEhfik0acE7FiK0nnq",
+        ),
+    ];
 
-    assert_eq!(want, agh_json::Value::Bool(true), "Go fixture must verify");
-    assert!(DefaultPassword::new(hash.to_vec()).authenticate(b""));
+    for &(line_break_bytes, salt_len, hash) in cases {
+        let encoded_salt = &hash[7..29];
+        assert_eq!(encoded_salt.len(), 22);
+        assert_eq!(
+            encoded_salt.iter().filter(|&&b| matches!(b, b'\r' | b'\n')).count(),
+            line_break_bytes,
+            "fixture CR/LF count for {hash:?}",
+        );
+        assert_eq!(
+            (encoded_salt.len() - line_break_bytes) * 6 / 8,
+            salt_len,
+            "fixture decoded salt length for {hash:?}",
+        );
+
+        let want = go
+            .call(&format!(
+                r#"{{"op":"bcrypt","body":{},"db_file":{}}}"#,
+                b64(hash),
+                b64(b"")
+            ))
+            .unwrap();
+        assert_eq!(want, agh_json::Value::Bool(true), "Go fixture {hash:?}");
+        let got = DefaultPassword::new(hash.to_vec()).authenticate(b"");
+        assert!(got, "Rust fixture with {line_break_bytes} CR/LF bytes");
+    }
 }
 
 #[test]

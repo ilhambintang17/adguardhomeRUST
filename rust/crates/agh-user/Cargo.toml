@@ -13,9 +13,8 @@ workspace = true
 agh-base.workspace = true
 agh-os.workspace = true
 agh-bbolt = { path = "../agh-bbolt" }
-bcrypt.workspace = true
+# Needed for bcrypt hashes whose salt is shorter after Go ignores CR/LF.
 blowfish = { version = "=0.10.0", features = ["bcrypt"] }
-# Only for the hashes that `bcrypt` cannot take apart, see `password.rs`.
 getrandom = "=0.4.4"
 parking_lot.workspace = true
 

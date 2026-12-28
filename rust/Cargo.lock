@@ -156,7 +156,6 @@ dependencies = [
  "agh-bbolt",
  "agh-json",
  "agh-os",
- "bcrypt",
  "blowfish",
  "getrandom 0.4.4",
  "parking_lot",
