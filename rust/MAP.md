@@ -44,10 +44,10 @@ Gate awal setelah stop: exit 101 (156 lulus, 7 gagal, 1 ignored, 16 suite); 7 ke
 | 3b bbolt | `s-bbolt` `f318a3ec` | Koordinator menjalankan all-targets: 9 unit, 15 DB, 4 gob PASS; 1 ignored, 0 gagal. Sparse overflow, 17 MiB page, DB differential 2.821 baris, gob 71.073 stream semuanya 0 beda. Fuzz 600 detik dan review bersih masih terbuka. |
 | 5 DNSCrypt | `s5-dnscrypt` `d63fc2c9` | UDP masuk ke loop fuzz timed; reviewer menemukan wrapper error konteks DNSProxy ganda. Fuzz 600 detik berjalan; merge ditahan sampai campaign dan regresi helper wrapper selesai. |
 | 5 DNSProxy integrasi | `s3-dnsproxy` `d629b267` | Penulis membuat tes helper RED→GREEN untuk memastikan wrapper tidak mengulang konteks `fetching cert:` dan `exchanging: decrypting response:`. Jalur lintas-crate penuh menunggu merge DNSCrypt. |
-| 6 DHCP | `prep-dhcp` `eb4f72fe`, docs `c8e0ed28` | Koordinator mengulang tes DHCPv6 ORO: PASS 1/1. Fuzz 600 detik masih perlu rerun koordinator. Veth UDP 67/547 BLOCKED izin §11. |
-| 7 filtering | `prep-runtime` `508b9f06` | Agen sedang memverifikasi perilaku terhadap oracle Go dan gap Scope 7. Fuzz, review, RSS, dan gate akhir belum diverifikasi koordinator. |
+| 6 DHCP | `prep-dhcp` `33109720` | Koordinator rerun static lease SOLICIT/REQUEST dan dynamic lease lookup expiry/absence: PASS 1/1 masing-masing. Fuzz 600 detik, package gates, dan veth UDP 67/547 masih open/blocked §11. |
+| 7 filtering | `prep-runtime` `8bbe3ac0` | Operasi differential fuzz 600 detik seed `2026122803` sedang berjalan. Hasil koordinator, parser/check_host campaigns, review, memory rounds, dan final gates masih open. |
 
-Tepat tiga agen aktif: filtering, DNSProxy wrapper fix, dan DNSCrypt fuzz. Klaim PASS tetap harus dijalankan ulang koordinator; lihat detail dan command di `REPORT.md`.
+Snapshot historis ini memiliki tiga agen aktif: filtering, DNSProxy wrapper fix, dan DNSCrypt fuzz. Klaim PASS tetap harus dijalankan ulang koordinator; lihat bagian continuation paling bawah untuk slot yang aktif sekarang.
 
 ## Update live koordinator 2026-12-28
 
@@ -151,3 +151,10 @@ Main branch is clean at `6a44f365`. The interrupted full workspace run has no ag
 - Scope 7 `check_host` 600 s campaign (seed `2026122802`) is currently the only active Cargo task. Scope 9 and DNSCrypt reviewer do not run Cargo during it.
 - Main source branch is `rust-rewrite` at the latest committed report checkpoint. Full details and exact commands remain in `REPORT.md` and `PROMPT-RESUME-2026-12-28.md`.
 - Newest lane state: Scope9 `.worktrees/s1-json` `a6c81e47` (test-only PUT-null→GET case; re-review/test pending); DHCP `.worktrees/prep-dhcp` `faa77fea` (test-only v6 lookup extension; exact test needs rerun); Scope7 `.worktrees/prep-runtime` `77c35578` (check_host 600 s campaign in progress). Root is `8986ad86`; no other Cargo may start during the Scope7 campaign.
+
+## Coordinator continuation 2026-12-28 21:49 +07
+
+- DHCP current `prep-dhcp` HEAD `33109720`: both exact new DHCPv6 tests rerun by coordinator and passed. Scope6 final 600 s fuzz, package gates, and low-port namespace test remain open/blocked as stated in `REPORT.md`.
+- Scope9 test commit `a6c81e47` is coordinator-verified with 13 querylog and 9 stats tests passing; worktree HEAD `449cc71b` adds docs only. Fuzz 600 s and fmt/clippy/AArch64 remain open.
+- Scope7 `prep-runtime` HEAD `8bbe3ac0`: operations fuzz seed `2026122803` is in progress; wait for its full 600 s result before any other Cargo command.
+- Three active slots are Scope7 fuzz, Scope6 read-only review, and bbolt read-only review. Root is doing coordinator verification and keeping the proof report current. Root branch at start of this checkpoint: `184fbf02`.
