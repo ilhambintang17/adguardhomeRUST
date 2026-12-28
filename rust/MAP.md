@@ -41,11 +41,12 @@ Gate awal setelah stop: exit 101 (156 lulus, 7 gagal, 1 ignored, 16 suite); 7 ke
 
 | Scope | Worktree/commit | Bukti terbaru dan sisa |
 |---|---|---|
-| 3b bbolt | `s-bbolt` `f318a3ec` | Koordinator menjalankan all-targets: 9 unit, 15 DB, 4 gob PASS; 1 ignored, 0 gagal. Sparse overflow, 17 MiB page, DB differential 2.821 baris, gob 71.073 stream semuanya 0 beda. Fuzz 600 detik dan review bersih masih terbuka. |
+| 3b bbolt | `s-bbolt` `59b86762` | New sparse unrelated-value regression Go oracle coordinator PASS; Rust RED confirms 536,870,930-byte allocation/child abort. P2 lazy-read fix is in progress; GREEN, final gates, post-fix fuzz and independent re-review remain open. |
 | 5 DNSCrypt | `s5-dnscrypt` `d63fc2c9` | UDP masuk ke loop fuzz timed; reviewer menemukan wrapper error konteks DNSProxy ganda. Fuzz 600 detik berjalan; merge ditahan sampai campaign dan regresi helper wrapper selesai. |
 | 5 DNSProxy integrasi | `s3-dnsproxy` `d629b267` | Penulis membuat tes helper RED→GREEN untuk memastikan wrapper tidak mengulang konteks `fetching cert:` dan `exchanging: decrypting response:`. Jalur lintas-crate penuh menunggu merge DNSCrypt. |
 | 6 DHCP | `prep-dhcp` `33109720` | Koordinator rerun static lease SOLICIT/REQUEST dan dynamic lease lookup expiry/absence: PASS 1/1 masing-masing. Fuzz 600 detik, package gates, dan veth UDP 67/547 masih open/blocked §11. |
-| 7 filtering | `prep-runtime` `8bbe3ac0` | Operasi differential fuzz 600 detik seed `2026122803` sedang berjalan. Hasil koordinator, parser/check_host campaigns, review, memory rounds, dan final gates masih open. |
+| 7 filtering | `prep-runtime` `8bbe3ac0` | Koordinator operations fuzz PASS 601.70 s/357 sequences/28,560 ops/0 mismatch; author run on same seed failed at sequence 185, likely async race. Keep ISSUES open until explained/replayed; parser/check_host coordinator reruns, review, memory rounds, and final gates remain open. |
+| 9 querylog/stats | `s1-json` `449cc71b` | Koordinator all-targets PASS 13 + 9 tests; P2 review re-check PASS. 600 s fuzz, fmt/clippy/AArch64, integration and full workspace remain open. |
 
 Snapshot historis ini memiliki tiga agen aktif: filtering, DNSProxy wrapper fix, dan DNSCrypt fuzz. Klaim PASS tetap harus dijalankan ulang koordinator; lihat bagian continuation paling bawah untuk slot yang aktif sekarang.
 
@@ -159,4 +160,5 @@ Main branch is clean at `6a44f365`. The interrupted full workspace run has no ag
 - Scope7 `prep-runtime` HEAD `8bbe3ac0`: operations fuzz seed `2026122803` is in progress; wait for its full 600 s result before any other Cargo command.
 - Three active slots are Scope7 fuzz, Scope6 authoring the bbolt P2 fix, and Scope9 independently reviewing DHCP. Root is doing coordinator verification and keeping the proof report current. Root branch at start of this checkpoint: `184fbf02`.
 - Bbolt reviewer on `s-bbolt` `9a725804` found P2: eager materialization of all distinct leaf key/value ranges can allocate an unrelated large sparse value for a small lookup. The prior repeated-identical-overlap test does not cover this. Scope6 agent is now authoring the bbolt follow-up; Scope9 agent is finishing DHCP review and will be asked for independent bbolt re-review after the author commit. `features.py` rerun remains 0/447.
-- Bbolt author test-first commit `59b86762` adds the sparse 512 MiB unrelated-value case and bounded-child regression; author Go oracle PASS is unverified by coordinator; no production change yet. Scope7 fuzz author reported seed `2026122803` failure at 334.94 s/sequence 185, and coordinator's same-seed rerun is active.
+- Bbolt author test-first commit `59b86762` adds the sparse 512 MiB unrelated-value case and bounded-child regression; coordinator Go oracle PASS and expected Rust RED are confirmed; production fix is in progress. Scope7 same-seed coordinator rerun finished 601.70 s with no mismatch; author failure at sequence 185 remains unresolved.
+- Current result update: Scope7 coordinator exact-seed run PASS 601.70 s/357 sequences/28,560 ops/0 mismatch, but retain the author failure as an unresolved flake/race until independently explained; bbolt exact regression is confirmed RED and Go oracle coordinator PASS; Scope12 route spec is committed and its three missing oracle routes are active work.
