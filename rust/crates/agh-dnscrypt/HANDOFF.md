@@ -243,3 +243,12 @@ gate or workspace result is implied by this test.
   (not copied) and Go's unknown construction value, which has no Rust enum
   counterpart. Package all-targets, fmt/clippy, AArch64, and final UDP/TCP
   600-second fuzz must be rerun after the final source/test changes.
+
+## Coordinator recheck at `fc8ba86d`
+
+- `go test -count=1 ./rust/oracle/dnscrypt` → PASS (0.017 s).
+- `go vet ./rust/oracle/dnscrypt` → PASS (exit 0, no diagnostics).
+- `gofmt -d rust/oracle/dnscrypt/main_test.go` → empty output.
+- These commands were rerun by the coordinator with a worktree-local Go cache
+  and temporary directory. The new Rust synthetic-wire test, Cargo gates,
+  independent review of the new test, and post-change timed fuzz remain open.
