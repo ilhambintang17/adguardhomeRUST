@@ -305,3 +305,38 @@ gate or workspace result is implied by this test.
   Package tests and the hostile UDP/TCP campaign are pending the Cargo lane;
   fmt/clippy/AArch64 remain pending too. After these commands pass, record the
   exact outputs and rerun independent review before claiming closure.
+
+## Stop housekeeping (2026-12-29)
+
+- `ipv6_udp_certificate_source_matches_go` needed a fully qualified provider
+  name in the Rust test query. `Msg::pack` rejects the non-FQDN provider, so
+  `tests/oracle.rs` now appends the final dot before packing. This is a test
+  input correction; no production Rust code changed.
+- Focused test, run in an isolated `unshare -Urnm` namespace with only `lo`
+  enabled:
+  `cargo test --offline --manifest-path rust/Cargo.toml -p agh-dnscrypt --test oracle ipv6_udp_certificate_source_matches_go -- --exact --nocapture`
+  → PASS, 1 passed, 0 failed (0.38 s).
+- Package gate, same namespace:
+  `cargo test --offline --manifest-path rust/Cargo.toml -p agh-dnscrypt --all-targets -- --nocapture`
+  → PASS, 33 unit + 8 oracle tests, 0 failed. Default parser differential:
+  95,204 generated, 0 differences. Short hostile run: 96 TCP server packets,
+  12 UDP probes (2 replies; 6 probes per construction), 12 client cases (4
+  accepted), 0 differences.
+- Workspace gate, with a temporary PATH adapter mapping `rootlesskit unshare
+  -nm` to `unshare -Urnm` inside the outer loopback-only namespace:
+  `cargo test --offline --manifest-path rust/Cargo.toml --workspace -- --nocapture`
+  → PASS; all executed tests passed, including `agh-sys::services_same_as_go`.
+  The pre-existing `real_stats_db` test remains ignored because it requires an
+  AGH-created database. No skip flag was used.
+- `cargo fmt -p agh-dnscrypt -- --check` → PASS. Workspace
+  `cargo fmt --manifest-path rust/Cargo.toml --all -- --check` → failed only
+  on unrelated formatting in `crates/agh-user/tests/users.rs:222`; that file
+  was not changed.
+- `cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings`
+  → PASS. `cargo check --offline --manifest-path rust/Cargo.toml -p agh-dnscrypt
+  --target aarch64-unknown-linux-gnu` → PASS (0.51 s).
+- Timed UDP/TCP hostile differential command:
+  `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=1879181995 cargo test --offline --manifest-path rust/Cargo.toml -p agh-dnscrypt --test oracle hostile::hostile_packets_same_as_go -- --exact --nocapture`
+  was interrupted by coordinator instruction after approximately 5 minutes
+  (exit 130). Output had only reached `running 1 test`; no final counters or
+  PASS are available. The required post-change 600-second fuzz remains open.

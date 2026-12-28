@@ -213,7 +213,7 @@ async fn ipv6_udp_certificate_source_matches_go() {
     let rust_target = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), rust_address.port());
 
     let mut query = Msg::default();
-    query.set_question(PROVIDER.as_bytes().to_vec(), agh_dnsmsg::TYPE_TXT);
+    query.set_question(format!("{PROVIDER}.").into_bytes(), agh_dnsmsg::TYPE_TXT);
     query.id = 0x4d31;
     let wire = query.pack().unwrap();
     let socket = UdpSocket::bind("[::1]:0").await.unwrap();
