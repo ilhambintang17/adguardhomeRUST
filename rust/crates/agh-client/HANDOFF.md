@@ -86,14 +86,14 @@ DHCP refresh serialization follow-up:
   rust/tools/slot.sh cargo check --manifest-path rust/Cargo.toml -p agh-client
   --target aarch64-unknown-linux-gnu` passed. The initial all-targets run without
   a temporary `GOCACHE` could not write the host Go cache; the rerun above passed.
-- The final 600-second differential fuzz run is still pending independent
-  review of this change.
+- The final 600-second differential fuzz run after the latest refresh changes
+  is recorded under the panic-path ordering follow-up below.
 
 DHCP panic-path ordering follow-up:
 
 - Go `internal/client/storage.go:375-380` calls `clearSource(SourceDHCP)` before
-  `s.dhcp.Leases()`. Rust's `update_dhcp_with` currently invokes the lease
-  provider before clearing the source, while holding the same state lock.
+  `s.dhcp.Leases()`, while holding the same mutex. Go has no test that injects a
+  panic from this provider; this ordering was checked from the Go source.
 - Added test-only regression
   `storage::tests::update_dhcp_clears_stale_source_before_panicking_lease_provider`.
   It catches the provider panic and checks that stale DHCP data is gone while a
@@ -101,12 +101,36 @@ DHCP panic-path ordering follow-up:
   version called the private helper directly; it now installs a panicking
   `ClientDhcp` provider and exercises public `Storage::update_dhcp()` instead.
   Production order now matches Go: under the existing state lock, Rust clears
-  the DHCP source before calling the provider. The coordinator has not yet run
-  the focused RED/GREEN checks on the test-first and source commits.
-- The coordinator's bbolt fuzz campaign currently owns the Cargo lane. After
-  release, rerun the focused regression against the test-first commit for RED,
-  then against the source commit for GREEN, followed by package gates and the
-  required post-change 600-second differential fuzz campaign.
+  the DHCP source before calling the provider.
+- Exact focused RED on test-first commit `60726edd`: command
+  `rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo
+  test --offline --manifest-path rust/Cargo.toml -p agh-client --lib
+  storage::tests::update_dhcp_clears_stale_source_before_panicking_lease_provider
+  -- --exact --nocapture` exited 101. After the caught provider panic, stale
+  state was `(Dhcp, "stale.example")`, expected `(None, "")`.
+- Exact GREEN on source commit `ae1b4875` with the same command: 1 passed,
+  0 failed.
+- Package gates on `ae1b4875`, all through `rust/tools/slot.sh` with toolchain
+  1.97 and two build jobs:
+
+  ```sh
+  rtk env GOCACHE=$PWD/rust/target/agh-client-s8-gocache TMPDIR=$PWD/rust/target/agh-client-s8-tmp RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-client --all-targets -- --nocapture
+  rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo fmt --manifest-path rust/Cargo.toml -p agh-client -- --check
+  rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo clippy --offline --manifest-path rust/Cargo.toml -p agh-client --all-targets -- -D warnings
+  rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo check --offline --manifest-path rust/Cargo.toml -p agh-client --target aarch64-unknown-linux-gnu
+  ```
+
+  All passed. `--all-targets`: 27 unit, fuzz 1,968 cases/73,472 operations
+  (0 differences), Go scripts 102 cases/412 operations, and oracle, identity,
+  IPSET, and storage suites.
+- Post-change differential fuzz command:
+  `rtk env GOCACHE=$PWD/rust/target/agh-client-s8-gocache
+  TMPDIR=$PWD/rust/target/agh-client-s8-tmp AGH_FUZZ_SECS=600
+  AGH_FUZZ_SEED=2026122601 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh
+  rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p
+  agh-client --test fuzz random_operations_give_the_go_results -- --exact
+  --nocapture`: PASS, 600.74 s, 298,254 cases, 11,134,731 operations, 0 Go
+  panics, 85 map-order answers skipped, 0 differences.
 
 The upstream parser in the tests is a fake that only rejects `bad://`; the real
 parser's error texts are not covered.
@@ -116,9 +140,8 @@ parser's error texts are not covered.
 - IPSET on a real kernel or in a privileged namespace (scope 10).
 - Threaded shutdown under load, the TCP WHOIS dialer against a live socket, and
   any integration with dnsforward, DHCP or filtering.
-- Workspace-wide test and clippy.
-- The post-change 600-second differential fuzz run is pending independent
-  review of the deterministic lock-order regression.
+- Workspace-wide test and clippy after the latest changes; package-level gates
+  and Scope8 differential fuzz passed as recorded above.
 
 ## IPSET notes (unchanged)
 
