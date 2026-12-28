@@ -150,6 +150,27 @@ fn generated_resolver_stamp_matches_go_fields() {
     check_stamp(&mut go, &stamp);
 }
 
+#[test]
+fn synthetic_certificate_fixed_fields_match_go_wire_offsets() {
+    let mut wire = vec![0; 124];
+    wire[..4].copy_from_slice(b"DNSC");
+    wire[4..6].copy_from_slice(&(Construction::XSalsa20Poly1305 as u16).to_be_bytes());
+    for (index, byte) in wire[8..104].iter_mut().enumerate() {
+        *byte = u8::try_from(index + 8).unwrap();
+    }
+    wire[104..112].copy_from_slice(b"test-onl");
+    wire[112..116].copy_from_slice(&1_574_811_744_u32.to_be_bytes());
+    wire[116..120].copy_from_slice(&1_574_811_744_u32.to_be_bytes());
+    wire[120..124].copy_from_slice(&1_606_347_744_u32.to_be_bytes());
+
+    let certificate = Certificate::decode(&wire).unwrap();
+    assert_eq!(certificate.construction, Construction::XSalsa20Poly1305);
+    assert_eq!(certificate.serial, 1_574_811_744);
+    assert_eq!(certificate.not_before, 1_574_811_744);
+    assert_eq!(certificate.not_after, 1_606_347_744);
+    check_cert(&mut Oracle::start(), &wire);
+}
+
 #[tokio::test]
 async fn refused_certificate_fetch_matches_go() {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();

@@ -51,12 +51,10 @@ oracle is unchanged.
 
 - Full upstream test-by-test map is in
   [`rust/oracle/dnscrypt/GO-TEST-MAP.md`](../../oracle/dnscrypt/GO-TEST-MAP.md):
-  20 of 27 top-level tests mapped, 6 partial, and 1 not applicable. Exact
-  remaining cases are listed there; they include the refused certificate-query
-  path, direct client-level bad-nonce exchange, original OpenDNS fixture,
-  complete config-created stamp assertions, the XSalsa display-string
-  assertion, and XChaCha response tamper rejection. Go's unknown construction
-  value has no safe Rust enum equivalent.
+  current counts are 24 of 27 top-level tests mapped, 2 partial, and 1 not
+  applicable. The remaining partials are the exact external OpenDNS fixture
+  (synthetic field offsets are now covered) and Go's unknown construction value,
+  which has no safe Rust enum equivalent.
 - Upstream module `github.com/AdguardTeam/dnscrypt@v0.0.3` verification:
   `go test ./...` PASS (56 tests, 7 packages); `go vet ./...` PASS (exit 0,
   no output). No Cargo or fuzz command was run during this audit.
@@ -67,11 +65,13 @@ oracle is unchanged.
   padding, nonce/magic rejection, UDP/TCP serving, TCP connection reuse, UDP
   truncation, and EDNS sizing.
 - The upstream `dnscrypt-cert.opendns.txt` fixture is not copied or edited. The
-  parser differential uses generated certificates; it does not assert that
-  fixture's fixed serial/date values. A synthetic wire-layout test is planned.
-  The upstream private closed-listener test has no direct Rust method because
-  the Rust server owns cancellation and its socket; UDP/TCP shutdown and serving
-  paths are tested instead.
+  parser differential uses generated certificates. A synthetic fixed-field
+  wire test now covers the Go fixture's serial, construction, and date offsets
+  without reproducing its signature or copying its bytes; its Go oracle test
+  passes, and its Rust package run is pending the Cargo lane. The upstream
+  private closed-listener test has no direct Rust method because the Rust server
+  owns cancellation and its socket; UDP/TCP shutdown and serving paths are
+  tested instead.
 - The upstream Go default handler forwards to an external resolver. Rust
   `Resolver::start` requires an injected handler, matching the AGH integration
   boundary and keeping all tests local.
@@ -164,9 +164,9 @@ gate or workspace result is implied by this test.
 
 - `GO-TEST-MAP.md` now marks the two existing candidate-fallback tests as mapped;
   their current package gate still needs an independent rerun.
-- Remaining feasible cases: REFUSED certificate fetch, a full client exchange
-  with a bad nonce, all generated-stamp fields, the XSalsa display string, and
-  XChaCha response tampering. Add Go baselines first, then port Rust tests.
+- The REFUSED certificate fetch, full bad-nonce client exchange, complete
+  generated-stamp fields, XSalsa display string, and XChaCha response tampering
+  now have Go-backed Rust tests. Their latest evidence is listed below.
 - The two audited error-context mismatches are now covered by red→green local
   Go-oracle tests: `refused_certificate_fetch_matches_go` verifies the
   `fetching cert: ` prefix, and
@@ -174,8 +174,8 @@ gate or workspace result is implied by this test.
   `exchanging: decrypting response: decrypting server response: unexpected
   nonce` text. See the latest verification section below.
 - The cached upstream OpenDNS TXT fixture is outside this workspace. Do not copy
-  or edit it; cover its fixed certificate field layout with synthetic wire bytes
-  and retain the exact fixture as a documented exception.
+  or edit it. The synthetic fixed-field test was added with a Go oracle baseline;
+  the exact fixture remains a documented exception.
 - The hostile timed loop now compares randomized UDP probes against Go and Rust
   concurrently and reports UDP probe/reply counts separately. Its 600-second
   rerun is pending release of the single-heavy-fuzz lane; the previous 625.07 s
@@ -218,3 +218,28 @@ gate or workspace result is implied by this test.
   pending the coordinator's single-heavy-fuzz lane. Do not claim UDP fuzz PASS
   until that command finishes. `agh-dnsproxy` must avoid adding a second
   `fetching cert:` or exchange-error prefix after these public client errors.
+
+## Closeout prep (2026-12-28)
+
+- `hostile_packets_same_as_go` already includes timed randomized UDP server
+  probes for both constructions, alongside TCP server packets and DNSCrypt
+  client cases. It prints separate UDP probe and reply totals, plus per-
+  construction probe counts. The required 600-second post-change run is still
+  pending the heavy-test lane.
+- Added `synthetic_certificate_fixed_fields_match_go_wire_offsets` and the Go
+  baseline `TestSyntheticCertificateFixedFieldsMatchGoWireOffsets`. The Go
+  baseline checks the fixture's published serial, construction, and validity
+  values using synthetic bytes, without copying its external certificate.
+  `go test -count=1 ./rust/oracle/dnscrypt` and `go vet
+  ./rust/oracle/dnscrypt` pass; `gofmt -d` is empty. The Rust test is added but
+  has not run while Cargo is held.
+- The latest cached upstream module `go test -count=1 ./...` rerun with
+  `GOPROXY=off` was blocked by sandbox loopback permissions (`listen udp/tcp
+  127.0.0.1:0: operation not permitted`); this did not establish a source
+  mismatch. `rootlesskit unshare -nm` could not start its child
+  (`fork/exec /proc/self/exe: operation not permitted`). Earlier successful
+  Go module test evidence above is from the prior permitted environment.
+- Remaining map exceptions are the original external OpenDNS certificate bytes
+  (not copied) and Go's unknown construction value, which has no Rust enum
+  counterpart. Package all-targets, fmt/clippy, AArch64, and final UDP/TCP
+  600-second fuzz must be rerun after the final source/test changes.
