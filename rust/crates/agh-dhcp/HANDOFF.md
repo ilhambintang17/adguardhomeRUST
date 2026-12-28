@@ -93,9 +93,9 @@ PATH: ...`, `writing db: ...`); `database_io_errors_match_go` failed before.
 - `oracle/dhcp/GO-TEST-MAP.md` lists the rows still partial, mostly DHCPv6.
 - Current follow-up adds a `v6_static_lease_solicit_and_request_match_go`
   case for the static-lease SOLICIT→REQUEST path from Go `TestV6GetLease`.
-  It has not been run against Rust; the test is coverage-only until package
-  execution establishes whether there is a mismatch. Go baseline evidence for
-  this session is listed below.
+  Focused Rust execution passed 1/1 in 34.39 s with no Go/Rust mismatch. It is
+  coverage-only; no production code changed. Full crate gates and independent
+  review remain open. Go baseline evidence for this session is listed below.
 - Application wiring and workspace integration are coordinator work. This
   branch has not been merged.
 
@@ -136,6 +136,8 @@ PATH: ...`, `writing db: ...`); `database_io_errors_match_go` failed before.
   verify Rust parity or revalidate the old Rust fuzz claim.
 - Added `v6_static_lease_solicit_and_request_match_go` for the static lease
   SOLICIT→REQUEST behavior from `TestV6GetLease`, and updated the corresponding
-  test map. Rust execution is pending the shared Cargo lane. No production
-  source was changed. The new test is coverage-only unless it exposes a real
-  mismatch.
+  test map. Focused Rust command through `rust/tools/slot.sh`:
+  `cargo test --offline --manifest-path rust/Cargo.toml -p agh-dhcp --test
+  service v6_static_lease_solicit_and_request_match_go -- --exact --nocapture`
+  → PASS 1/1, 34.39 s, 13 filtered out, no mismatch. No production source was
+  changed; package gates and independent review remain open.
