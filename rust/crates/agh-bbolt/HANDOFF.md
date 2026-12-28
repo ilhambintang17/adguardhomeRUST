@@ -208,3 +208,17 @@ RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adg
 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo check --offline --manifest-path rust/Cargo.toml -p agh-bbolt --target aarch64-unknown-linux-gnu
 GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validation-tmp AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
 ```
+
+## On-demand value read follow-up (2026-12-28)
+
+- Added a Go-readable sparse database whose root leaf contains bucket `b` and
+  an unrelated 512 MiB value under key `z`. The Go oracle opens it and reads
+  `b/k = v` without touching the sparse value range.
+- `go test -count=1 ./rust/oracle/bbolt` passes after adding the fixture and
+  `sparse_unrelated_large_value_lookup_uses_bounded_memory` Rust regression.
+  The Rust regression runs in a child with a 256 MiB address-space limit and
+  checks bucket listing and `get(b, k)`.
+- Rust RED has not yet run because the only Cargo lane is occupied. Production
+  source is unchanged. Next: run the exact bounded test through `slot.sh` to
+  record RED, then add lazy/on-demand value reads and rerun the same test for
+  GREEN before package gates and the final 600-second file fuzz.

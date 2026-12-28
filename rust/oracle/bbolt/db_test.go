@@ -42,3 +42,14 @@ func TestOverlappingLargeLeafEntryRanges(t *testing.T) {
 		t.Fatalf("large overlapping oracle result = %q", got)
 	}
 }
+
+func TestSparseUnrelatedLargeValueLookup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "unrelated-large-value.db")
+	got, err := dbSparseUnrelatedValue([]string{hex.EncodeToString([]byte(path))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "bucket b key k value v\n" {
+		t.Fatalf("sparse unrelated-value result = %q", got)
+	}
+}
