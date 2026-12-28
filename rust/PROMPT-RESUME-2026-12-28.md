@@ -68,3 +68,22 @@ Ikuti `/home/atomic/Documents/Tools/adguardrust/PROMPT.md` §9 persis: 447 fitur
 2. Mulai tepat tiga subagent sesuai slot awal di atas. Tidak perlu menunggu persetujuan pengguna untuk pekerjaan yang sudah diizinkan.
 3. Periksa commit/perubahan, minta reviewer independen, dan jalankan ulang bukti yang relevan hanya setelah source berubah atau bukti sebelumnya belum sah.
 4. Gabungkan satu scope pada satu waktu, jalankan gate yang sesuai, dan perbarui laporan di setiap checkpoint.
+
+## Perkembangan setelah koordinator melanjutkan
+
+- Main `rust-rewrite` terbaru `482e9547`; tidak ada scope merge baru.
+- `.worktrees/s1-json` HEAD `af21d7aa` plus perubahan author yang sedang aktif. Koordinator memverifikasi empat Go package tests (semuanya PASS) dan `go vet` (bersih). Author sudah menunjukkan RED dan melaporkan focused GREEN pada transaksi-begin dan null config; minta ia selesai all-targets/fuzz dan commit sebelum review. Kode yang sedang diedit jangan diambil alih.
+- `.worktrees/prep-dhcp` HEAD `25cc93f`; coordinator Go tests/vet PASS pada `cdf6a469` dan agent menambahkan Rust DHCPv6 static lease case. Agent focused Rust test 1/1 PASS adalah klaim agent, belum rerun coordinator. Veth low ports tetap blocked.
+- `.worktrees/prep-runtime` latest docs `77c3557`; parser fuzz author PASS 600.13 s / 1,950,860 / 0 difference pada source `195e350b`, belum coordinator-rerun. Check_host dan operation 600 s campaigns tetap tersisa.
+- `.worktrees/s5-dnscrypt` HEAD `4d19e3ad`; coordinator Go oracle/vet/gofmt pass untuk synthetic offset test, Rust test/package/fuzz/review belum selesai.
+- Root juga reran Go oracle client: PASS 6.471 s at `f93cd819`. Coordinator has not yet rerun Rust crate tests/fuzz from this lane.
+- Gunakan tepat 3 subagent aktif plus koordinator (empat pelaku total), satu Cargo lane saat ini agar bukti serial dan menghindari beban. Scope9 sedang menjalankan package tests; setelah itu jadwalkan DHCP focused test rerun, lalu Scope7 check_host fuzz. Koordinator akan rerun bukti PASS yang diperlukan sebelum mencatatnya sebagai terverifikasi.
+
+## Perkembangan terbaru
+
+- Root branch sebelum checkpoint docs berikutnya: `482e9547`.
+- Scope9 `.worktrees/s1-json` sekarang di WIP `7f9409e`; author melaporkan focused RED→GREEN dan combined package all-targets PASS. Belum ada 600 s fuzz, independent review, atau coordinator rerun. Penulis menahan perubahan/build sambil reviewer membaca commit.
+- Scope7 `.worktrees/prep-runtime` latest docs `77c3557`; parser author PASS 600.13 s / 1,950,860 cases / seed `2026122801` remains unverified by coordinator. Its second 600 s `check_host` campaign (seed `2026122802`) currently owns the Cargo lane.
+- DHCP `.worktrees/prep-dhcp` HEAD `25cc93f`; coordinator Go oracle and vet passed. New DHCPv6 static lease handshake Rust test PASS is agent-reported only, not coordinator-rerun. The DHCP author is temporarily reviewing Scope9 read-only; return them to DHCP after review.
+- Scope5 DNSCrypt `.worktrees/s5-dnscrypt` HEAD `4d19e3ad`; coordinator Go oracle/vet/gofmt PASS; Rust test, package gates, review and post-change 600 s fuzz open.
+- Keep exactly three subagents plus the coordinator (four participants total). Do not start another Cargo process during Scope7 `check_host` campaign.
