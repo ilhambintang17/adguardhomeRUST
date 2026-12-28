@@ -305,3 +305,12 @@ Review independen `39b9c25f`: tanpa P1, tak ada jalan pintas sepihak antara `gos
 - Scope5 DNSCrypt test-only WIP commit `fc8ba86d` adds a synthetic certificate field-offset Go oracle/Rust case; Rust test, package gates, independent review and 600 s UDP fuzz remain open. Its author is currently preparing Scope9 P2 fixes without Cargo.
 - Current three agents are Scope7 filtering author in `prep-runtime`, Scope6 DHCP author in `prep-dhcp`, and Scope9 querylog/stats P2 author in `s1-json`. `python3 rust/tools/features.py` reports `0/447` rows marked done; this reflects the unfilled proof matrix, not zero implemented code. No §9 completion checkbox is newly proven by this checkpoint.
 - Exactly three subagents are active. No full-workspace gate or PROMPT.md §9 checkbox is newly proven by this checkpoint.
+
+## Stop checkpoint 2026-12-28 20:05 +07
+
+- User requested stopping all subagents. The three active agents (`bbolt_sparse`, `dhcp_fix`, `dnscrypt_udp`) were interrupted. Their last assignments were read-only DNSProxy review, DHCP continuation, and Scope9 querylog/stats fixes. No final DNSProxy review report arrived before stop.
+- Root `rust-rewrite` was clean at `6a44f365`; bbolt merge `d06edfb2` is included. No Cargo, rustc, or Go process remained after stop.
+- A post-bbolt `cargo test --workspace` run was interrupted by coordinator Ctrl-C at `agh-slice` parity, exit 130. It is inconclusive, not a PASS and not a test assertion failure. Tests printed as passed before interruption do not replace a completed workspace run. Temporary adapter and caches created for this run were removed.
+- Latest agent changes are preserved at `.worktrees/s1-json` commit `8148a420` (`wip: stage querylog and stats parity fixes`). It adds initial querylog/stats config null parity cases and a stats transaction-begin failure regression. No Go/Rust test ran after this commit. Inspect `begin_then_rotate`: the saved diff still rotates `state.current` before transaction begin succeeds, so the new failure test is expected to remain red until fixed.
+- At main, `python3 rust/tools/features.py` remains `0/447`. This is the completion-proof matrix count, not a source-code rewrite percentage. Other §9 criteria remain open unless separately proven by exact source-specific evidence elsewhere in this report.
+- Resume instructions and per-worktree state are in [PROMPT-RESUME-2026-12-28.md](PROMPT-RESUME-2026-12-28.md). It supersedes stale counts and assignments in the older `PROMPT-LANJUT.md`; actual Git state takes precedence.

@@ -159,3 +159,10 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Current slots: Scope7 filtering author (`prep-runtime`), DHCP author (`prep-dhcp`), and Scope9 P2 author (`s1-json`). No full-workspace or §9 completion claim is made.
 - `python3 rust/tools/features.py` currently reports `0/447` rows recorded done; this is an empty proof matrix, not a LOC-completion percentage.
 - No new worktree was created. No full-workspace or §9 completion claim is made.
+
+## Stop checkpoint 2026-12-28 20:05 +07
+
+- All three subagents were stopped on user request. No Cargo/Rust/Go process remained. Root `rust-rewrite` is clean at `6a44f365`; bbolt is merged at `d06edfb2`.
+- The post-merge full workspace test was interrupted with Ctrl-C (exit 130) while `agh-slice` parity was running. It has no aggregate result. Do not record it as pass or failure; rerun one complete workspace test when a build lane is free.
+- Scope9 agent changes are saved as WIP `8148a420` in `.worktrees/s1-json`. New null-config parity cases and transaction-begin failure regression have not been run. The helper still rotates current stats before begin succeeds; finish this fix from the regression.
+- Main proof counter remains `0/447`. Read [PROMPT-RESUME-2026-12-28.md](PROMPT-RESUME-2026-12-28.md) for exact worktree heads, source-specific prior evidence, blockers, and the three-slot resume plan. It overrides stale counts and assignments in `PROMPT-LANJUT.md`.

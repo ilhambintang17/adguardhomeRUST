@@ -130,3 +130,17 @@ Three active agents: Scope4 user author, Scope10 DNSForward author, and gate-log
 - Exactly three agents: Scope7 filtering author in `prep-runtime`, DHCP author in `prep-dhcp`, and Scope9 P2 author in `s1-json`. DNSCrypt test-only WIP is committed at `fc8ba86d`; its Rust gates and UDP fuzz await a later Cargo slot. Scope10 route follow-up is independently reviewed; outer-router wiring and full gates remain open.
 - Feature counter result: `0/447` rows recorded as done; no overall LOC percentage is inferred from that empty matrix.
 - Scope8 review found the original attempted-call signal plus 250 ms timeout could pass if the second thread was descheduled before entering the method. Author replaced the test synchronization with barriers; RED/GREEN and final independent review remain pending.
+
+## Resume checkpoint 2026-12-28 20:05 +07
+
+| Scope | Latest state at stop |
+|---|---|
+| 3b bbolt | Merged in root at `d06edfb2`; coordinator verified package gates and 600.33 s post-change differential fuzz. |
+| 5 DNSCrypt | Test-only WIP `fc8ba86d`; new test and UDP fuzz not verified. |
+| 5 DNSProxy | `b54f68e8`; prior review/all-targets/fmt/clippy evidence recorded, AArch64 blocked on missing cross GCC. |
+| 6 DHCP | `.worktrees/prep-dhcp` HEAD `f93cd819`; ORO exact regression coordinator PASS 1/1; final fuzz and coordinator Go rerun remain open. |
+| 7 filtering | `.worktrees/prep-runtime` HEAD `195e350b`; Go baseline and fuzz map recorded; Rust fuzz/package/benchmark evidence remains open. |
+| 9 querylog/stats | `.worktrees/s1-json` WIP `8148a420`; latest tests/source changes unrun; stats begin-failure fix is not complete. |
+| 10 DNSForward | `.worktrees/s1-os` HEAD `87ee56ec`; custom-route fix reviewed; full package, fuzz, and Scope12 outer-router wiring remain open. |
+
+Main branch is clean at `6a44f365`. The interrupted full workspace run has no aggregate result. `features.py` is `0/447`; no §9 completion claim is made. Full stop record and resume instructions: [PROMPT-RESUME-2026-12-28.md](PROMPT-RESUME-2026-12-28.md).
