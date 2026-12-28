@@ -120,3 +120,9 @@ Three active agents: Scope4 user author, Scope10 DNSForward author, and gate-log
 - Coordinator final fuzz on `ddb09372` PASS: 601.41 s, 491,865 cases, 222,879 accepted, 0 mismatch. Scope4 review follow-ups remain open; DNSForward now has the Cargo lane for focused RED tests.
 - Scope4 has Go-valid CR/LF bcrypt fixtures for all valid counts and removed unused direct `bcrypt`; no production source changed. Scope10 direct RED is proven; listener negative is blocked at loopback bind before assertion. Its source fix is in progress without Cargo.
 - Scope4 follow-up commit `7d304d6d` is clean; tests and final gates remain open. Scope10 source is changed and now owns the Cargo lane for GREEN/package/fuzz verification. Scope8 stays paused from Cargo.
+
+## Scope10 follow-up and active work (2026-12-28)
+
+- `s1-os` HEAD `566ae7cd`: Go oracle and Rust regression prove explicit slash-route descendant matching for `/dns-query/{ClientID}/` and `/dns-query/kid/extra`; RED was `None` vs `Some("kid")`, route group GREEN 4/4. fmt/clippy pass. Full all-targets is blocked by loopback permission failures; AArch64 by missing GCC; no 600 s fuzz yet.
+- Independent review returned FIX FIRST (P2): Go's subtree behavior applies to any route pattern ending in `/`, including an interior fixed suffix such as `/dns-query/{ClientID}/edit/`; Rust currently only accepts the exact suffix. Author is adding the failing oracle/Rust case and fix; review again before merge.
+- Exactly three agents: Scope8 author in `prep-dhcp` (five-file WIP, Cargo lane), independent Scope8 reviewer (read-only), and Scope10 follow-up author. Scope5 DNSCrypt static prep waits for the Cargo lane. Scope6 DHCP author resumes after `prep-dhcp` is released. bbolt evidence follow-up follows the Scope8 commit.

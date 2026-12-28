@@ -146,3 +146,13 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Scope4 follow-up tests now have Go-verified accepted fixtures for all valid ignored-byte counts (0/4/8/12/16/20; salt lengths 16/13/10/7/4/1); direct unused `bcrypt` was removed. No source change; lock and final reruns await coordinator.
 - DNSForward direct behavior RED is proven; listener assertion is blocked by sandbox loopback permissions. Author is implementing route-aware behavior with Cargo paused.
 - Scope4 follow-up commit `7d304d6d` is clean and lock-synced; package test/fmt/clippy/AArch64 and 600s fuzz must be rerun. DNSForward has the Cargo lane after its source fix; Scope4 and Scope8 are paused from builds.
+
+## Live resume after Scope10 route fix (2026-12-28)
+
+- Root `rust-rewrite` was clean at `e7a015f2` before this checkpoint. Exactly three subagents are active.
+- Scope10 DNSForward `s1-os` commit `566ae7cd` adds Go ServeMux oracle coverage and route-aware ClientID extraction. The Rust direct regression was RED (`None` vs `Some("kid")`), then the route behavior group passed 4/4. `fmt` and clippy `-D warnings` passed. Full all-targets is BLOCKED by sandbox loopback permissions (1 unit and 12 behavior tests passed; 19 behavior tests failed before assertions); AArch64 is BLOCKED by missing `aarch64-linux-gnu-gcc`; no 600 s fuzz ran.
+- Independent review found P2: Go matches descendants for any explicit route pattern ending in `/`, including `/dns-query/{ClientID}/edit/` against `/dns-query/kid/edit/extra`; the extractor currently handles only the exact suffix. Fix/re-review is active, so `566ae7cd` is not merge-ready.
+- Scope8 `agh-client` WIP remains five uncommitted files in `.worktrees/prep-dhcp` at `c8e0ed28`. Its owner is proving RED/GREEN and package gates; Go concurrency oracle passed 3/3 earlier. The DHCP crate/oracle are not being edited by that owner.
+- Scope6 DHCP latest committed code is `eb4f72fe`; the exact DHCPv6 mismatch regression exists and HANDOFF reports a 601.32 s run, but coordinator rerun remains required. Veth DHCPv4/v6 uses UDP 67/547 and is still blocked on §11 permission.
+- Scope5 DNSCrypt author is queued on the existing `.worktrees/s5-dnscrypt`; it must not use Cargo until Scope8 releases the lane. bbolt follow-up in `.worktrees/s-bbolt` is next after the existing Scope8 WIP is committed and inspected.
+- No new worktree was created. No full-workspace or §9 completion claim is made.
