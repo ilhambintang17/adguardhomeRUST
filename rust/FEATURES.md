@@ -2,7 +2,7 @@
 
 Dibuat oleh `rust/tools/features.py`. Jangan diedit tangan: tandai baris di `rust/features.done`.
 
-**0 dari 447 baris selesai.**
+**1 dari 447 baris selesai.**
 
 
 ## Route HTTP (0/73)
@@ -466,12 +466,12 @@ Dibuat oleh `rust/tools/features.py`. Jangan diedit tangan: tandai baris di `rus
 | `dns:ipset` | ipset Linux | - | belum |
 | `dns:etc-hosts` | berkas hosts | - | belum |
 
-## Format file (0/9)
+## Format file (1/9)
 
 | Id | Keterangan | Kasus uji | Status |
 |---|---|---|---|
 | `file:AdGuardHome.yaml` | config skema 35, dibaca dan ditulis | - | belum |
-| `file:stats.db` | bbolt + gob | - | belum |
+| `file:stats.db` | bbolt + gob | agh-bbolt coordinator all-targets 9 unit+21 DB+4 gob PASS; agh-stats workspace tests/core 5/5 and tests/oracle 2/2 PASS after merge e66b4bc5 | selesai |
 | `file:sessions.db` | bbolt | - | belum |
 | `file:querylog.json` | JSON per baris, rotasi `.1` | - | belum |
 | `file:filters` | `data/filters/<id>.txt` | - | belum |

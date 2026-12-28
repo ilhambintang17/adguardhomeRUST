@@ -6,7 +6,7 @@ Snapshot historis saat pengguna meminta stop pada 2026-12-27 WIB; bukti baru dar
 
 | Syarat | Bukti saat ini |
 |---|---|
-| [ ] Semua baris fitur lulus | Main branch `python3 rust/tools/features.py`: **0/447**. Unmerged harness branch `f8e8d5eb` marks 3 directly evidenced rows (`app:permcheck`, `file:pidfile`, `file:stats.db`), output **3/447**; 444 remain unmarked and the branch is not integrated. |
+| [ ] Semua baris fitur lulus | Main branch `python3 rust/tools/features.py`: **1/447** (`file:stats.db`). Historical harness branch `f8e8d5eb` marked three rows before integration; only the stats database now has committed proof on main. 446 rows remain unmarked. |
 | [ ] Padanan tes Go lengkap | Tes crate awal tersedia. Daftar padanan dan pengecualian semua scope belum lengkap. |
 | [ ] ≥1 juta query, 0 beda, semua protokol | Binary Rust lengkap belum tersedia. Harness Go-Go follow-up `f8e8d5eb` checks `fastest-addr` and `aged-data` with 0 differences, transients, or lost packets on either side at 1,600 queries. It does not prove the ≥1-million Rust gate. Positive multi-candidate `fastest-addr` remains blocked because Go hardcodes probes on 80/443. |
 | [ ] App replay 100%, gate, installdiff, authdiff | Hasil Rust lengkap belum tersedia. |
@@ -432,7 +432,7 @@ Review independen `39b9c25f`: tanpa P1, tak ada jalan pintas sepihak antara `gos
 - Coordinator post-fix bbolt differential fuzz: `AGH_FUZZ_SECS=600`, seed `2026122601`, 603.75 s, 510 files, 1,075,917 script lines, 0 differences, exit 0. This is independent of the author run (609.43 s, 503 files, 1,061,441 script lines, 0 differences).
 - Workspace AArch64 check is BLOCKED in `aws-lc-sys`: `aarch64-linux-gnu-gcc` is absent. No compiler substitution was used.
 - Full workspace test was attempted twice after the merge and exits 101 only in `agh-sys/tests/service.rs::services_same_as_go`. First, an outer `unshare -Urnm` made nested rootlesskit see UID 0 and fail for missing root subordinate IDs. Second, running as host user `atomic` with local loopback permission reached the internal rootlesskit test, but `newuidmap ... write to uid_map failed: Operation not permitted`. The rest of the workspace tests reached before this test passed, including all 8 `agh-slice` parity tests. No skip variable or weakened test was used. Docker is unavailable because its local daemon socket is absent.
-- Scope 8 `ae1b4875` and Scope 4 `47f95c4` each have independent MERGE reviews, but Rust RED/GREEN and final gates remain open. Scope 5 DNSCrypt has a P2 test-evidence gap for wildcard IPv6 source selection; a Go-backed loopback-namespace test is being added. Scope 7 sequence 185 remains unresolved because the author mismatch payload was not retained; the coordinator's same-seed run passed. No full §9 claim is made; `features.py` remains 0/447.
+- Scope 8 `ae1b4875` and Scope 4 `47f95c4` each have independent MERGE reviews, but Rust RED/GREEN and final gates remain open. Scope 5 DNSCrypt has a P2 test-evidence gap for wildcard IPv6 source selection; a Go-backed loopback-namespace test is being added. Scope 7 sequence 185 remains unresolved because the author mismatch payload was not retained; the coordinator's same-seed run passed. No full §9 claim is made; `features.py` is 1/447.
 
 ### Work queue update — 2026-12-29 00:19 +07
 

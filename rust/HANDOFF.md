@@ -206,7 +206,7 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Tes workspace penuh tetap gagal di satu tes `agh-sys/tests/service.rs`: rootlesskit perlu mapping UID bertingkat yang ditolak `newuidmap`/kernel. Dua jalur (outer namespace, lalu host user dengan loopback permission) sudah dicoba tanpa skip. Docker daemon tidak tersedia. Jangan set `AGH_SKIP_NAMESPACE_TESTS`.
 - Workspace AArch64 check memerlukan `aarch64-linux-gnu-gcc`, yang belum terpasang. Minta izin sesuai PROMPT.md §11 sebelum memasang tool sistem.
 - Scope8 `ae1b4875` dan Scope4 `47f95c4` sudah review MERGE tetapi Cargo RED/GREEN belum dijalankan. Scope5 sedang menambah tes wildcard IPv6 dalam namespace loopback untuk menutup temuan P2. Scope7 masih harus membuktikan/mengurai mismatch sequence 185; payload author run hilang.
-- Baris bukti masih 0/447; full DNS/app replay, migrasi dua arah, Playwright, DHCP namespace, parser fuzz 1 jam, soak 2 jam, cargo deny/audit, performance, dan binary mandiri tetap belum terbukti.
+- Baris bukti saat ini 1/447 (`file:stats.db`); full DNS/app replay, migrasi dua arah, Playwright, DHCP namespace, parser fuzz 1 jam, soak 2 jam, cargo deny/audit, performance, dan binary mandiri tetap belum terbukti.
 
 ### Antrean 2026-12-29 00:19 +07
 
