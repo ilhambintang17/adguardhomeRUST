@@ -150,6 +150,14 @@ defensive serializer test: Go's direct helper wraps the length fields as
 documented above, while a production packet from the Go receive path cannot
 contain a payload larger than 4096 bytes.
 
+The service differential `duplicate_v6_option_request_lists_are_merged_like_go`
+uses the exact 82-byte DHCPv6 fuzz request from seed `2026160953`, step 18. The
+request has two ORO options and asks for DNS option 23 only in the second. Go's
+cached DHCPv6 library merges repeated ORO options; Rust now checks every ORO
+without allocating. The regression was RED before the fix and GREEN after it.
+The post-fix 600-second seeded service differential is recorded in the crate
+`HANDOFF.md`.
+
 ## Explicit protocol limits
 
 - DHCPv6 relay-forward/relay-reply is not implemented in the Go `dhcpsvc`

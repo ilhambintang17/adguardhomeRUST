@@ -369,11 +369,18 @@ impl LegacyV6Server {
         push_option(&mut option, IA_ADDRESS, &address);
         push_option(response, IA_NA, &option);
 
-        let wants_dns = parse::find(&request.options, ORO).is_some_and(|codes| {
-            codes
-                .chunks_exact(2)
-                .any(|c| c == DNS_SERVERS.to_be_bytes())
-        });
+        // The Go DHCPv6 library merges repeated ORO options before checking
+        // whether DNS servers were requested.
+        let wants_dns = request
+            .options
+            .iter()
+            .filter(|option| option.0 == ORO)
+            .any(|option| {
+                option
+                    .1
+                    .chunks_exact(2)
+                    .any(|code| code == DNS_SERVERS.to_be_bytes())
+            });
         if wants_dns {
             let servers: Vec<u8> = self.dns_ips.iter().flat_map(|ip| ip.octets()).collect();
             push_option(response, DNS_SERVERS, &servers);

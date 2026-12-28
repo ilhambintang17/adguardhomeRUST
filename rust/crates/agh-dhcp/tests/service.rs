@@ -1077,12 +1077,12 @@ fn relay_peer_eui64_overrides_duid_mac_like_go() -> Res {
 
 #[test]
 fn duplicate_v6_option_request_lists_are_merged_like_go() -> Res {
-    // Exact DHCPv6 message from seed 2026160953, step 18. Go merges repeated
-    // ORO options; the second list requests DNS option 23.
+    // Exact 82-byte DHCPv6 message from seed 2026160953, step 18. Go merges
+    // repeated ORO options; the second list requests DNS option 23.
     let packet = vec![
-        1, 0, 0, 1, 0, 1, 0, 10, 0, 3, 0, 1, 2, 0, 0, 0, 0, 1, 0, 6, 0, 10, 0, 3, 0, 1, 90, 0,
-        0, 0, 0, 9, 0, 3, 0, 40, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 24, 32, 1, 13,
-        184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 2, 0, 23,
+        1, 0, 0, 1, 0, 1, 0, 10, 0, 3, 0, 1, 2, 0, 0, 0, 0, 1, 0, 6, 0, 10, 0, 3, 0, 1, 90, 0, 0,
+        0, 0, 9, 0, 3, 0, 40, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 24, 32, 1, 13, 184, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 2, 0, 23,
     ];
     check(
         &[(Config::default(), None, vec![Step::V6(packet)])],
