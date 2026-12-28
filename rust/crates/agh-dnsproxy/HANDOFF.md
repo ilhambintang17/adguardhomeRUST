@@ -100,3 +100,32 @@ Still open:
 
 `agh-dnsforward` must consume `Request::connection` and
 `Resolution::statistics` in its own crate; do not edit it from this worktree.
+
+## DNSCrypt error-wrapper regression — 2026-12-28
+
+`dnscrypt_fetch_error` now preserves the `fetching cert:` cause from the
+DNSCrypt client, and `dnscrypt_exchange_error` returns an existing
+`exchanging: decrypting response:` chain unchanged. Go wraps these once: the
+client adds `fetching cert:` or `exchanging:`, and dnsproxy adds only the
+resolver-address context for certificate errors.
+
+The two direct helper tests in `upstream.rs` failed before the fix with the
+duplicated prefixes and pass after it. They assert the exact Go strings. The
+full cross-crate call path still needs verification after the DNSCrypt `d63fc2c9`
+merge. No new 600-second fuzz campaign was started, per coordinator direction.
+
+Verification after the fix:
+
+```text
+cargo fmt --manifest-path rust/Cargo.toml --all -- --check: pass
+cargo clippy --manifest-path rust/Cargo.toml -p agh-dnsproxy --all-targets -- -D warnings: pass
+cargo test --manifest-path rust/Cargo.toml -p agh-dnsproxy --lib dnscrypt_error_tests -- --nocapture: 2 passed
+unshare -Urnm (loopback up) cargo test --manifest-path rust/Cargo.toml -p agh-dnsproxy --all-targets: 14 lib, 10 behaviour, 10 oracle, 42 transports passed
+cargo check --manifest-path rust/Cargo.toml --target aarch64-unknown-linux-gnu -p agh-dnsproxy: blocked; aarch64-linux-gnu-gcc is not installed
+```
+
+The first unnamespaced all-targets run failed only in the existing
+`quic_upstreams_accept_resumed_0rtt` test because the sandbox denied socket
+setup. The isolated loopback namespace rerun passed, including that test. This
+wrapper change has not yet had an independent review; full DNSCrypt integration
+is still pending.

@@ -325,6 +325,8 @@ async fn dnscrypt_exchange(
 fn dnscrypt_fetch_error(address: &str, error: &str) -> Error {
     let cause = if error == "connecting to dnscrypt resolver: timed out" {
         "sending dns query: i/o timeout".to_owned()
+    } else if let Some(cause) = error.strip_prefix("fetching cert: ") {
+        cause.to_owned()
     } else if error == "failed to fetch dnscrypt certificate"
         || error.starts_with("no valid txt records")
     {
@@ -350,7 +352,7 @@ fn dnscrypt_exchange_error(error: &str) -> Error {
     let has = |prefixes: &[&str]| prefixes.iter().any(|prefix| error.starts_with(prefix));
     Error::new(if error == "exchanging: timed out" {
         "exchanging: reading response: i/o timeout".to_owned()
-    } else if has(&["dialing: "]) {
+    } else if has(&["exchanging: decrypting response: ", "dialing: "]) {
         error.to_owned()
     } else if has(&["binding udp socket: ", "connecting udp socket: "]) {
         format!("dialing: {error}")
@@ -376,6 +378,34 @@ impl Upstream for DnsCryptUpstream {
 
     fn exchange<'a>(&'a self, request: &'a Msg) -> Exchange<'a> {
         Box::pin(self.request(request))
+    }
+}
+
+#[cfg(test)]
+mod dnscrypt_error_tests {
+    use super::{dnscrypt_exchange_error, dnscrypt_fetch_error};
+
+    #[test]
+    fn fetch_wrapper_preserves_client_context_once() {
+        // `agh-dnscrypt::Client::connect` already returns the DNSCrypt
+        // library's `fetching cert:` context; Go dnsproxy adds only its outer
+        // resolver-address context.
+        let address = "sdns://example";
+        let error = "fetching cert: failed to fetch dnscrypt certificate";
+
+        assert_eq!(
+            dnscrypt_fetch_error(address, error).to_string(),
+            "fetching certificate info from sdns://example: fetching cert: \
+             failed to fetch dnscrypt certificate"
+        );
+    }
+
+    #[test]
+    fn exchange_wrapper_preserves_client_context_once() {
+        // The DNSCrypt client already returns Go's complete nonce error chain.
+        let error = "exchanging: decrypting response: decrypting server response: unexpected nonce";
+
+        assert_eq!(dnscrypt_exchange_error(error).to_string(), error);
     }
 }
 
