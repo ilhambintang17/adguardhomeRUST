@@ -5,7 +5,7 @@
 use std::{
     fmt::Write as _,
     io::{BufRead, BufReader, Write},
-    net::{Ipv4Addr, SocketAddr},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
@@ -188,27 +188,29 @@ async fn ipv6_udp_certificate_source_matches_go() {
             "transport": "udp",
             "certificate": hex(&certificate.encode()),
             "secret": hex(&config.resolver_secret),
-            "bind_address": "[::1]:0"
+            "bind_address": "[::]:0"
         }))
         .as_str()
         .unwrap()
         .parse()
         .unwrap();
-    assert!(go_address.ip().is_loopback());
     assert!(go_address.ip().is_ipv6());
+    assert!(go_address.ip().is_unspecified());
     assert!(go_address.port() >= 1024);
+    let go_target = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), go_address.port());
 
     let rust_server = Resolver::new(PROVIDER, certificate, config.resolver_secret)
         .unwrap()
-        .start("[::1]:0".parse().unwrap(), Transport::Udp, |_, _| async {
+        .start("[::]:0".parse().unwrap(), Transport::Udp, |_, _| async {
             Ok(None)
         })
         .await
         .unwrap();
     let rust_address = rust_server.local_addr();
-    assert!(rust_address.ip().is_loopback());
     assert!(rust_address.ip().is_ipv6());
+    assert!(rust_address.ip().is_unspecified());
     assert!(rust_address.port() >= 1024);
+    let rust_target = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), rust_address.port());
 
     let mut query = Msg::default();
     query.set_question(PROVIDER.as_bytes().to_vec(), agh_dnsmsg::TYPE_TXT);
@@ -216,7 +218,7 @@ async fn ipv6_udp_certificate_source_matches_go() {
     let wire = query.pack().unwrap();
     let socket = UdpSocket::bind("[::1]:0").await.unwrap();
     let mut replies = Vec::new();
-    for target in [go_address, rust_address] {
+    for target in [go_target, rust_target] {
         socket.send_to(&wire, target).await.unwrap();
         let mut response = [0; 2048];
         let (size, source) = tokio::time::timeout(TIMEOUT, socket.recv_from(&mut response))

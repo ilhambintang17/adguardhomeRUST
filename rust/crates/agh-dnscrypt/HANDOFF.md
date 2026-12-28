@@ -253,29 +253,44 @@ gate or workspace result is implied by this test.
   and temporary directory. The new Rust synthetic-wire test, Cargo gates,
   independent review of the new test, and post-change timed fuzz remain open.
 
-## IPv6 UDP loopback regression follow-up
+## IPv6 wildcard UDP source regression follow-up
 
-- Added a Go oracle `bind_address` input restricted to loopback and port 0 or a
-  high port. The Rust integration case `ipv6_udp_certificate_source_matches_go`
-  binds both servers to `[::1]:0`, sends the same certificate query, and checks
-  source address, response ID/question, and exact reply wire equality.
-- Added `udp::tests::ipv6_packet_info_roundtrip_keeps_loopback_source` to cover
-  IPv6 packet-info receive and send with a loopback-only socket. No production
-  code changed.
-- `gofmt -d` is empty, `go vet ./rust/oracle/dnscrypt` passes, and the
-  non-network `TestSyntheticCertificateFixedFieldsMatchGoWireOffsets` passes.
-  Full `go test -count=1 ./rust/oracle/dnscrypt` compiles but the new live IPv6
-  bind fails before serving because this sandbox denies socket creation
-  (`listen udp [::1]:0: operation not permitted`). `rootlesskit unshare -nm
-  true` and `unshare -Urnm true` are also blocked by sandbox process
-  permissions. This is an environment block, not a Go/Rust behavior result.
-- Rust test execution, `cargo fmt`, crate gates, and the post-change 600-second
-  hostile UDP/TCP campaign remain pending the coordinator's Cargo lane.
-- Focused commands for the released Cargo lane:
+- The Go oracle accepts an IPv6 wildcard bind only for port 0 when
+  `net.Interfaces()` reports exactly one interface: `lo`, up and loopback.
+  Outside that loopback-only network it rejects the request before binding.
+  Ordinary oracle binds remain loopback-only and use port 0 or a high port.
+- `ipv6_udp_certificate_source_matches_go` now starts both Go and Rust servers
+  on `[::]:0` and sends the same query to each server at `[::1]:<port>`. It
+  checks the received source address, response ID/question, answer, and exact
+  reply wire equality. The Go server is started first, so its loopback-only
+  guard runs before the Rust wildcard server can be started.
+- Added `TestSharedServerIPv6WildcardBindIsLoopbackOnly` to prove both safe
+  rejection on the regular host and actual wildcard binding when the test runs
+  in a namespace exposing only its up `lo`. The namespace run used
+  `unshare -Urnm` with `ip link set lo up`; `ip -o link show` listed only `lo`
+  (`LOOPBACK,UP,LOWER_UP`). No host interface was changed.
+- Go evidence after this test change:
+  `go test -count=1 -run '^(TestSyntheticCertificateFixedFieldsMatchGoWireOffsets|TestSharedServerIPv6WildcardBindIsLoopbackOnly)$' ./rust/oracle/dnscrypt`
+  passed on the host (0.005 s; wildcard rejection path), and
+  `go test -count=1 -run ^TestSharedServerIPv6WildcardBindIsLoopbackOnly$ ./rust/oracle/dnscrypt`
+  passed in the isolated namespace (0.005 s; actual wildcard bind path).
+  Both used worktree-local `GOCACHE` and `TMPDIR`. Default sandbox namespace
+  creation was denied; the successful `unshare -Urnm` command ran through the
+  authorized escalated `rtk proxy` path.
+- Go test-first evidence: with `main.go` temporarily restored to the parent
+  version, the isolated namespace test failed at the wildcard start with
+  `oracle requires a loopback address and a high port`; restoring the guard
+  made the same test pass. The temporary source restore was undone before
+  commit.
+- No production Rust code changed. The prior packet-info unit test covers the
+  helper path, but the new end-to-end Rust wildcard regression is not proven
+  until the Cargo integration test runs. Fmt/clippy/AArch64, package gates,
+  post-change UDP/TCP 600-second fuzz, and independent review remain pending.
+- Focused commands for the released Cargo lane (from this worktree):
 
   ```sh
   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --lib udp::tests::ipv6_packet_info_roundtrip_keeps_loopback_source -- --exact
-  RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --test oracle ipv6_udp_certificate_source_matches_go -- --exact --nocapture
+  rtk proxy unshare -Urnm sh -c 'ip link set lo up && RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --test oracle ipv6_udp_certificate_source_matches_go -- --exact --nocapture'
   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --all-targets -- --nocapture
   AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=1879181995 sh rust/tools/slot.sh env CARGO_BUILD_JOBS=2 cargo test -p agh-dnscrypt --test oracle hostile_packets_same_as_go -- --nocapture
   ```

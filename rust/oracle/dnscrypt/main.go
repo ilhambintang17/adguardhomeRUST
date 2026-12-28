@@ -196,8 +196,14 @@ func startShared(ctx context.Context, req request) (addr string, srv *dnscrypt.S
 		if err != nil {
 			return "", nil, err
 		}
-		if !bindAddr.Addr().IsLoopback() || (bindAddr.Port() != 0 && bindAddr.Port() < 1024) {
-			return "", nil, errors.New("oracle requires a loopback address and a high port")
+		isLoopback := bindAddr.Addr().IsLoopback() &&
+			(bindAddr.Port() == 0 || bindAddr.Port() >= 1024)
+		isIsolatedIPv6Wildcard := bindAddr.Addr() == netip.IPv6Unspecified() &&
+			bindAddr.Port() == 0 && loopbackOnlyNetwork()
+		if !isLoopback && !isIsolatedIPv6Wildcard {
+			return "", nil, errors.New(
+				"oracle requires loopback addresses and high ports; IPv6 wildcard requires a loopback-only network",
+			)
 		}
 	}
 	srv, err = startServerAt(ctx, req.Transport, cert, bindAddr)
@@ -206,6 +212,19 @@ func startShared(ctx context.Context, req request) (addr string, srv *dnscrypt.S
 	}
 
 	return srv.LocalAddr().String(), srv, nil
+}
+
+// loopbackOnlyNetwork reports whether only the up loopback interface exists.
+// This confines the IPv6 wildcard test bind to its isolated network namespace.
+func loopbackOnlyNetwork() bool {
+	ifaces, err := net.Interfaces()
+	if err != nil || len(ifaces) != 1 {
+		return false
+	}
+
+	iface := ifaces[0]
+	return iface.Name == "lo" &&
+		iface.Flags&net.FlagLoopback != 0 && iface.Flags&net.FlagUp != 0
 }
 
 func startFixture(ctx context.Context, req request) (f fixture, srv *dnscrypt.Server, err error) {

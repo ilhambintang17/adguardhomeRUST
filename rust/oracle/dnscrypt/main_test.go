@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"net"
 	"net/netip"
 	"testing"
 	"time"
@@ -48,7 +49,7 @@ func TestSyntheticCertificateFixedFieldsMatchGoWireOffsets(t *testing.T) {
 	}
 }
 
-func TestSharedServerBindsIPv6Loopback(t *testing.T) {
+func TestSharedServerIPv6WildcardBindIsLoopbackOnly(t *testing.T) {
 	rc, cert, err := makeFixture(uint16(dnscrypt.XSalsa20Poly1305))
 	if err != nil {
 		t.Fatalf("make DNSCrypt fixture: %v", err)
@@ -62,14 +63,23 @@ func TestSharedServerBindsIPv6Loopback(t *testing.T) {
 		t.Fatalf("decode resolver secret: %v", err)
 	}
 
-	address, server, err := startShared(context.Background(), request{
+	req := request{
 		Transport:   string(dnscrypt.ProtoUDP),
 		Certificate: hex.EncodeToString(wire),
 		Secret:      hex.EncodeToString(secret),
-		BindAddress: "[::1]:0",
-	})
+		BindAddress: "[::]:0",
+	}
+	if !testLoopbackOnlyNetwork() {
+		_, _, err = startShared(context.Background(), req)
+		if err == nil || err.Error() != "oracle requires loopback addresses and high ports; IPv6 wildcard requires a loopback-only network" {
+			t.Fatalf("wildcard bind outside loopback-only network error = %v", err)
+		}
+		return
+	}
+
+	address, server, err := startShared(context.Background(), req)
 	if err != nil {
-		t.Fatalf("start IPv6 loopback DNSCrypt server: %v", err)
+		t.Fatalf("start isolated IPv6 wildcard DNSCrypt server: %v", err)
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -83,7 +93,16 @@ func TestSharedServerBindsIPv6Loopback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse server address %q: %v", address, err)
 	}
-	if !addr.Addr().Is6() || !addr.Addr().IsLoopback() || addr.Port() < 1024 {
-		t.Fatalf("server bound outside IPv6 loopback/high port: %s", addr)
+	if !addr.Addr().Is6() || !addr.Addr().IsUnspecified() || addr.Port() < 1024 {
+		t.Fatalf("server bound outside IPv6 wildcard/high port: %s", addr)
 	}
+}
+
+func testLoopbackOnlyNetwork() bool {
+	ifaces, err := net.Interfaces()
+	if err != nil || len(ifaces) != 1 {
+		return false
+	}
+	iface := ifaces[0]
+	return iface.Name == "lo" && iface.Flags&net.FlagLoopback != 0 && iface.Flags&net.FlagUp != 0
 }
