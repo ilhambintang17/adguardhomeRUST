@@ -189,3 +189,12 @@ Exactly three subagents remain active. Only bbolt currently owns the Cargo lane;
 | 7 filtering | `prep-runtime` `aaf394a7` docs-only on top of `2420e295`. | Reproduce/explain sequence 185, run replay and three 600 s campaigns, then gates/review. |
 
 Three active agent roles: Scope 8 author, Scope 5 author, Scope 7 author/reviewer. Root owns Cargo until the next lane release. No §9 completion claim.
+
+### Active agent state — 2026-12-29 00:19 +07
+
+| Scope | Latest commit | Result just added | Awaiting |
+|---|---|---|---|
+| 8 client | `ae1b4875` | Independent source/test review MERGE. | Author RED/GREEN and package gate in current Cargo lane. |
+| 5 DNSCrypt | `977b5d10` | Go wildcard-safety RED/GREEN passes in isolated loopback namespace. | Independent review, Rust regression/gates, 600 s fuzz. |
+| 7 filtering | `aaf394a7` | Static audit only; sequence-185 mismatch remains unproven, with no payload. | Replay/fuzz/gates when Cargo is released. |
+| 4 config | `47f95c4` | Go baseline and review MERGE. | Exact Rust RED/GREEN and gates after Scope 8. |

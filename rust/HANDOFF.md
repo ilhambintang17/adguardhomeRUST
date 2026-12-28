@@ -207,3 +207,10 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Workspace AArch64 check memerlukan `aarch64-linux-gnu-gcc`, yang belum terpasang. Minta izin sesuai PROMPT.md §11 sebelum memasang tool sistem.
 - Scope8 `ae1b4875` dan Scope4 `47f95c4` sudah review MERGE tetapi Cargo RED/GREEN belum dijalankan. Scope5 sedang menambah tes wildcard IPv6 dalam namespace loopback untuk menutup temuan P2. Scope7 masih harus membuktikan/mengurai mismatch sequence 185; payload author run hilang.
 - Baris bukti masih 0/447; full DNS/app replay, migrasi dua arah, Playwright, DHCP namespace, parser fuzz 1 jam, soak 2 jam, cargo deny/audit, performance, dan binary mandiri tetap belum terbukti.
+
+### Antrean 2026-12-29 00:19 +07
+
+- Scope 8 `prep-dhcp` `ae1b4875` sekarang memegang slot Cargo untuk RED/GREEN, test package, lint dan AArch64; jangan memulai Cargo lain sampai agen selesai.
+- Scope 5 DNSCrypt `s5-dnscrypt` `977b5d10`: Go test-first RED/GREEN untuk wildcard IPv6 source berjalan di namespace loopback terisolasi. Rust belum dijalankan. Scope 7 agent meninjau commit tersebut; setelah itu agen DNSCrypt akan melepas slot sesuai urutan.
+- Scope 7 `prep-runtime` `aaf394a7`: catatan statis memperlakukan sequence 185 sebagai kemungkinan race, bukan akar yang terbukti; payload mismatch author tidak tersimpan. Belum ada Rust replay/fuzz baru.
+- Scope 4 config menunggu slot setelah Scope 8; oracle baseline Go dan reviewer sudah MERGE, tetapi tidak ada tes Rust RED/GREEN pada commit `47f95c4`.
