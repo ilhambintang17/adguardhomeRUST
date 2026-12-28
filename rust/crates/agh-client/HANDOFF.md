@@ -100,11 +100,13 @@ DHCP panic-path ordering follow-up:
   separate ARP source survives. An independent review flagged that the first
   version called the private helper directly; it now installs a panicking
   `ClientDhcp` provider and exercises public `Storage::update_dhcp()` instead.
-  The expected RED run has not happened; no production change has been made.
-- The coordinator's DHCP fuzz campaign owns the Cargo lane. After release, run
-  the focused test RED, move `clear_source` before the provider call without
-  changing lock order, rerun focused GREEN and package gates. The 600-second
-  relevant fuzz campaign must follow the final change.
+  Production order now matches Go: under the existing state lock, Rust clears
+  the DHCP source before calling the provider. The coordinator has not yet run
+  the focused RED/GREEN checks on the test-first and source commits.
+- The coordinator's bbolt fuzz campaign currently owns the Cargo lane. After
+  release, rerun the focused regression against the test-first commit for RED,
+  then against the source commit for GREEN, followed by package gates and the
+  required post-change 600-second differential fuzz campaign.
 
 The upstream parser in the tests is a fake that only rejects `bad://`; the real
 parser's error texts are not covered.
