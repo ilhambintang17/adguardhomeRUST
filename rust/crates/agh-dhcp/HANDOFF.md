@@ -141,5 +141,8 @@ PATH: ...`, `writing db: ...`); `database_io_errors_match_go` failed before.
   `cargo test --offline --manifest-path rust/Cargo.toml -p agh-dhcp --test
   service v6_static_lease_solicit_and_request_match_go -- --exact --nocapture`
   → PASS 1/1, 34.39 s, 13 filtered out, no mismatch. No production source was
-  changed. The added `Step::Lookup` has not run yet; package gates and
-  independent review remain open.
+  changed. The added `Step::Lookup` has not run yet. Added
+  `v6_dynamic_mac_lookup_expiry_and_absence_match_go` to exercise the
+  application `MACByIP` path for an active dynamic lease, its expiration after
+  virtual time advances, and an absent IPv6 address. Both updated cases need a
+  focused Rust run; package gates and independent review remain open.

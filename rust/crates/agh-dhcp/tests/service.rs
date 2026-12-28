@@ -1099,6 +1099,26 @@ fn v6_static_lease_solicit_and_request_match_go() -> Res {
 }
 
 #[test]
+fn v6_dynamic_mac_lookup_expiry_and_absence_match_go() -> Res {
+    let config = Config {
+        start_v6: "2001:db8::5",
+        lease_duration: 1,
+        ..Config::default()
+    };
+    let options = [ia_na(Some(5))];
+    let steps = vec![
+        Step::V6(v6(1, 1, None, &options)),
+        Step::V6(v6(3, 1, Some(server_duid()), &options)),
+        Step::Lookup("2001:db8::5", "dynamic-six"),
+        Step::Advance(2),
+        Step::Lookup("2001:db8::5", "dynamic-six"),
+        Step::Lookup("2001:db8::6", "missing-six"),
+    ];
+
+    check(&[(config, None, steps)], &mut Seen::default())
+}
+
+#[test]
 fn duplicate_v6_option_request_lists_are_merged_like_go() -> Res {
     // Exact 82-byte DHCPv6 message from seed 2026160953, step 18. Go merges
     // repeated ORO options; the second list requests DNS option 23.
