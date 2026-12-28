@@ -171,6 +171,12 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Scope 6 coordinator fuzz is now PASS at 603.97 s (seed `2026160951`, 11,400 sequences, 396,106 steps, 193,525 writes, 0 panics, 0 differences). The Cargo lane moved to bbolt’s new `NO_FREELIST` regression; its Go oracle passes, but Rust RED and source fix remain pending.
 - Local mirror `https://github.com/ilhambintang17/adguardhomeRUST.git` has all 15 local branches. Latest verified remote tips include `rust-rewrite` `a2d8c04d`, `prep-dhcp` `8067bc68`, and `s-bbolt` `49d2fdb3`; root will publish later commits after each worktree commits them.
 
+### Update 2026-12-28 23:26 +07
+
+- Mirror has since advanced through `rust-rewrite` `67f5b420`, `prep-dhcp` `60726edd`, `s-bbolt` `bb49e98a`, and `s2-urlfilter` `bfc476ca`; all local tags were also pushed. Verify again after each new commit.
+- bbolt descriptor validation changed after its first 601.15 s fuzz. Author has a fresh 600 s campaign running on `bb49e98a`; coordinator must rerun the final source gates and fuzz after it completes.
+- Scope 6 DHCP fuzz is PASS (603.97 s, 11,400 sequences, 396,106 steps, 193,525 writes, zero panics/differences). Scope 5 Go IPv6 oracle also passes in an isolated rootless namespace.
+
 ## Stop checkpoint 2026-12-28 20:05 +07
 
 - All three subagents were stopped on user request. No Cargo/Rust/Go process remained. Root `rust-rewrite` is clean at `6a44f365`; bbolt is merged at `d06edfb2`.
