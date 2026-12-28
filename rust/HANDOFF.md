@@ -108,3 +108,10 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - P2 bbolt: overlap antar slice key/value yang Go baca masih ditolak oleh pemeriksaan jumlah byte kumulatif. Reviewer menemukan bahwa validitas harus diperiksa per range, bukan hanya berdasarkan jumlah panjang. Penulis sedang menambah RED→GREEN fixture Go.
 - DNSForward review menemukan extractor trailing slash P1 dan listener-route P2; writer kembali ke `.worktrees/s1-os`, bukan `.worktrees/prep-runtime` (cratenya tidak ada di sana). Cocokkan route tes dengan route default Go; unit test khusus trailing-slash harus memodelkan route pattern yang sama.
 - Tepat tiga agen aktif: penulis bbolt P2, penulis wrapper DNSProxy, dan penulis DNSForward. Hanya bbolt menggunakan Cargo sekarang; penulis lain menahan build.
+
+## Bbolt fix verification by coordinator 2026-12-28
+
+- Commit `c55f730e` fixes P2 overlapping Go-valid leaf descriptor ranges. Go reads both bucket values; Rust regression was RED before the change and GREEN after.
+- Coordinator final all-targets: 9 unit + 17 DB + 4 gob passed; 1 ignored. The 17 DB tests include far-offset sparse, overlapping ranges, and 17 MiB pages. Short differential: 3 files/2,821 lines/0 differences; gob 72,667 random streams/0 differences.
+- Coordinator final `fmt --check`, clippy `-D warnings`, and AArch64 check: PASS. Coordinator final post-fix fuzz: 603.90s, seed `2026122601`, 530 files/1,118,417 script lines, 0 differences. Do not substitute the aborted intermediate run (exit 130).
+- Independent review of the final bbolt fix is running. Full workspace gate and integration merge are also open.

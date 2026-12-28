@@ -71,3 +71,14 @@ Slot aktif saat pembaruan ini: author bbolt P1, author DNSProxy wrapper, reviewe
 | 10 DNSForward | Review menemukan extractor trailing slash tidak cocok dengan unit expectation dan listener case menggunakan path yang tidak ada pada default Go route. Author bekerja di worktree `s1-os`; route parity dan test-first fix terbuka. |
 
 Ketiga agen aktif: bbolt P2 author, DNSProxy wrapper author, DNSForward author. Gate workspace dan seluruh sisa PROMPT.md §9 belum selesai.
+
+## Bbolt P2 closeout evidence (merge still pending)
+
+| Check | Coordinator result on `c55f730e` |
+|---|---|
+| `agh-bbolt --all-targets` | 9 unit + 17 DB + 4 gob passed, 1 ignored, 0 failed; includes overlapping-range fixture, far-offset sparse child, empty overflow child, and 17 MiB page. |
+| Differential smoke | DB 3 files/2,821 script lines/0 differences; gob 72,667 streams/0 differences. |
+| Final DB fuzz | 603.90 s, seed `2026122601`, 530 files/1,118,417 script lines, 0 differences. |
+| fmt / clippy / AArch64 | All passed on the final source. |
+
+The scope remains unmerged until independent review and integrated workspace verification. Current agents are on DNSProxy wrapper, Scope4 user parity, and a read-only review of this bbolt fix.

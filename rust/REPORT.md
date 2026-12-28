@@ -237,3 +237,11 @@ Review independen `39b9c25f`: tanpa P1, tak ada jalan pintas sepihak antara `gos
 - Bbolt P2: parser menghitung total byte key/value dan menolak jika jumlah total melebihi logical span, meskipun tiap descriptor range valid dan saling overlap. Go bbolt menerima overlap. Penulis menambah fixture oracle untuk membuktikan RED→GREEN; review independen atas fix belum dilakukan.
 - Scope10 review menemukan P1 bahwa extractor tidak menghapus trailing slash dari client ID, sedangkan test baru mengharapkan `cli`; P2 listener test memakai `/dns-query/kid/` padahal Go default route tanpa slash tidak cocok. Go unit baseline `clientid_slash` lulus; writer sekarang bekerja di worktree terdaftar `.worktrees/s1-os` untuk menyamakan test dengan route Go lalu membuat fix test-first. Reviewernya tidak menjalankan Cargo.
 - Tiga agen aktif sekarang: bbolt overlap P2 author, DNSProxy wrapper author, dan DNSForward author. DNSForward writer menunggu lane Cargo; DNSProxy writer juga menahan build. Setelah bbolt P2 selesai, slot fuzz 600 s harus dijalankan sebelum lane dilepas.
+
+## Bbolt final P2 verification 2026-12-28
+
+- Final bbolt source commit `c55f730e` was independently reviewed; no new finding beyond the fixed overlap issue. Coordinator reran the post-fix file-script differential fuzz: PASS 603.90 s, seed `2026122601`, 530 files, 1,118,417 script lines, 0 differences.
+- Coordinator reran final `agh-bbolt --all-targets`: 9 unit + 17 DB PASS, 4 gob PASS, 1 ignored, 0 failures. This includes both sparse bounded children (far-offset entry and empty overflow), overlapping leaf ranges, and the 17 MiB page test. DB script fuzz: 3 files/2,821 lines/0 differences; gob: 72,667 random streams/0 differences.
+- Coordinator also reran package fmt check, clippy `--all-targets -- -D warnings`, and AArch64 check: PASS. Commit `c55f730e` remains unmerged pending integration/review sequencing.
+- The 600s fuzz attempt on intermediate `8a04fb33` was stopped with exit 130 after the overlap finding and is not counted. The qualifying 603.90s result is on `c55f730e`.
+- Three agents now work on DNSProxy wrapper, Scope4 user parity, and read-only review of final bbolt. Workspace gate, integrated scopes, DHCP privileged-port veth, app replay and other PROMPT.md §9 gates remain open.
