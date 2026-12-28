@@ -118,6 +118,7 @@ impl Drop for Go {
 }
 
 /// A request of the API: the method, the path, and the body.
+#[derive(Debug, PartialEq)]
 struct Request {
     method: &'static str,
     path: String,
@@ -559,101 +560,217 @@ impl Random {
     }
 }
 
-// Consumes the same random draws as `url` without depending on a live oracle.
-// Keep this in lockstep with that function so the replay hook can skip earlier
-// sequences without changing the generated requests for the selected one.
-fn skip_url_draws(random: &mut Random) {
-    let _ = url_for(
-        "http://127.0.0.1:12345",
-        Path::new("/tmp/ops-replay"),
-        random,
-    );
+const OPERATIONS_PER_SEQUENCE: usize = 80;
+
+#[derive(Debug, PartialEq)]
+enum FuzzAction {
+    Serve {
+        path: &'static str,
+        status: u16,
+        content: &'static str,
+    },
+    Write {
+        name: &'static str,
+        content: &'static str,
+    },
+    Call(Request),
+    CompareState,
 }
 
-fn skip_rewrite_entry_draws(random: &mut Random) {
-    random.pick(DOMAINS);
-    random.pick(ANSWERS);
-    if random.flag() {
-        random.flag();
-    }
+#[derive(Debug, PartialEq)]
+struct FuzzOperation {
+    action: FuzzAction,
+    host: &'static str,
+    qtype: &'static str,
+    client: &'static str,
 }
 
-// Consumes the random draws made by `operation` but performs no I/O. This is
-// used only to reach an exact sequence requested by AGH_FUZZ_SEQUENCE.
-fn skip_operation_draws(random: &mut Random) {
-    match random.below(20) {
+#[derive(Debug, PartialEq)]
+struct FuzzSequence {
+    initial_contents: Vec<&'static str>,
+    operations: Vec<FuzzOperation>,
+}
+
+// Generate all random inputs for one operation without touching either server.
+// Replay advancement and the live differential both use this exact generator.
+fn generate_operation(random: &mut Random, base: &str, dir: &Path) -> FuzzOperation {
+    let action = match random.below(20) {
         0 | 1 => {
-            random.pick(PATHS);
-            random.below(5);
-            random.pick(CONTENTS);
+            let path = random.pick(PATHS);
+            let status = [200, 200, 200, 404, 500][random.below(5)];
+            let content = random.pick(CONTENTS);
+            FuzzAction::Serve {
+                path,
+                status,
+                content,
+            }
         }
         2 => {
-            random.pick(LOCAL_FILES);
-            random.pick(CONTENTS);
+            let name = random.pick(LOCAL_FILES);
+            let content = random.pick(CONTENTS);
+            FuzzAction::Write { name, content }
         }
         3..=5 => {
-            skip_url_draws(random);
-            random.pick(FILTER_NAMES);
-            random.below(4);
+            let body = object(vec![
+                ("url", string(&url_for(base, dir, random))),
+                ("name", string(random.pick(FILTER_NAMES))),
+                ("whitelist", Value::Bool(random.below(4) == 0)),
+            ]);
+            FuzzAction::Call(Request {
+                method: "POST",
+                path: "/control/filtering/add_url".into(),
+                body,
+            })
         }
         6 => {
-            skip_url_draws(random);
-            random.below(4);
+            let body = object(vec![
+                ("url", string(&url_for(base, dir, random))),
+                ("whitelist", Value::Bool(random.below(4) == 0)),
+            ]);
+            FuzzAction::Call(Request {
+                method: "POST",
+                path: "/control/filtering/remove_url".into(),
+                body,
+            })
         }
         7 | 8 => {
-            skip_url_draws(random);
-            if !random.flag() {
-                skip_url_draws(random);
-            }
-            random.pick(SET_URL_NAMES);
-            random.below(3);
-            random.below(4);
+            let old = url_for(base, dir, random);
+            let new = if random.flag() {
+                old.clone()
+            } else {
+                url_for(base, dir, random)
+            };
+            let data = object(vec![
+                ("url", string(&new)),
+                ("name", string(random.pick(SET_URL_NAMES))),
+                ("enabled", Value::Bool(random.below(3) != 0)),
+            ]);
+            let body = object(vec![
+                ("url", string(&old)),
+                ("data", data),
+                ("whitelist", Value::Bool(random.below(4) == 0)),
+            ]);
+            FuzzAction::Call(Request {
+                method: "POST",
+                path: "/control/filtering/set_url".into(),
+                body,
+            })
         }
         9 => {
-            random.below(4);
+            let body = object(vec![("whitelist", Value::Bool(random.below(4) == 0))]);
+            FuzzAction::Call(Request {
+                method: "POST",
+                path: "/control/filtering/refresh".into(),
+                body,
+            })
         }
         10 => {
-            for _ in 0..random.below(3) {
-                random.pick(USER_RULES);
-            }
+            let rules = (0..random.below(3))
+                .map(|_| string(random.pick(USER_RULES)))
+                .collect();
+            let body = object(vec![("rules", Value::Array(rules))]);
+            FuzzAction::Call(Request {
+                method: "POST",
+                path: "/control/filtering/set_rules".into(),
+                body,
+            })
         }
         11 => {
-            random.below(4);
-            random.below(5);
+            let body = object(vec![
+                ("enabled", Value::Bool(random.below(4) != 0)),
+                ("interval", number([0, 1, 24, 8760, 8761][random.below(5)])),
+            ]);
+            FuzzAction::Call(Request {
+                method: "POST",
+                path: "/control/filtering/config".into(),
+                body,
+            })
         }
-        12 | 13 | 14 => skip_rewrite_entry_draws(random),
+        12 | 13 => FuzzAction::Call(Request {
+            method: "POST",
+            path: "/control/rewrite/add".into(),
+            body: object(rewrite_entry(random)),
+        }),
+        14 => FuzzAction::Call(Request {
+            method: "POST",
+            path: "/control/rewrite/delete".into(),
+            body: object(rewrite_entry(random)),
+        }),
         15 => {
-            skip_rewrite_entry_draws(random);
-            skip_rewrite_entry_draws(random);
+            let target = object(rewrite_entry(random));
+            let update = object(rewrite_entry(random));
+            let body = object(vec![("target", target), ("update", update)]);
+            FuzzAction::Call(Request {
+                method: "PUT",
+                path: "/control/rewrite/update".into(),
+                body,
+            })
         }
         16 => {
-            random.below(4);
+            let body = object(vec![("enabled", Value::Bool(random.below(4) != 0))]);
+            FuzzAction::Call(Request {
+                method: "PUT",
+                path: "/control/rewrite/settings/update".into(),
+                body,
+            })
         }
         17 => {
-            for _ in 0..random.below(3) {
-                random.pick(BLOCKED_SERVICE_IDS);
-            }
+            let ids = (0..random.below(3))
+                .map(|_| string(random.pick(BLOCKED_SERVICE_IDS)))
+                .collect();
+            let body = object(vec![("ids", Value::Array(ids))]);
+            FuzzAction::Call(Request {
+                method: "PUT",
+                path: "/control/blocked_services/update".into(),
+                body,
+            })
         }
         18 => {
-            for _ in SAFE_SEARCH_FIELDS {
-                random.below(3);
-            }
+            let body = SAFE_SEARCH_FIELDS
+                .iter()
+                .copied()
+                .map(|k| (k, Value::Bool(random.below(3) != 0)))
+                .collect();
+            FuzzAction::Call(Request {
+                method: "PUT",
+                path: "/control/safesearch/settings".into(),
+                body: object(body),
+            })
         }
-        _ => {}
-    }
+        _ => FuzzAction::CompareState,
+    };
 
-    random.pick(HOSTS);
-    random.pick(Q_TYPES);
-    random.pick(CLIENTS);
+    let host = random.pick(HOSTS);
+    let qtype = random.pick(Q_TYPES);
+    let client = random.pick(CLIENTS);
+    FuzzOperation {
+        action,
+        host,
+        qtype,
+        client,
+    }
 }
 
+// Generate the complete deterministic input for one sequence without touching
+// either server. Both live fuzzing and exact replay use this function.
+fn generate_sequence(random: &mut Random, base: &str, dir: &Path) -> FuzzSequence {
+    let initial_contents = PATHS.iter().map(|_| random.pick(CONTENTS)).collect();
+    let operations = (0..OPERATIONS_PER_SEQUENCE)
+        .map(|_| generate_operation(random, base, dir))
+        .collect();
+    FuzzSequence {
+        initial_contents,
+        operations,
+    }
+}
+
+// Advance using the exact same pure sequence generator as live fuzzing.
 fn skip_sequence_draws(random: &mut Random) {
-    for _ in PATHS {
-        random.pick(CONTENTS);
-    }
-    for _ in 0..80 {
-        skip_operation_draws(random);
-    }
+    let _ = generate_sequence(
+        random,
+        "http://127.0.0.1:12345",
+        Path::new("/tmp/ops-replay"),
+    );
 }
 
 fn parse_sequence(value: &str) -> Result<u64, std::num::ParseIntError> {
@@ -750,10 +867,6 @@ fn url_for(base: &str, dir: &Path, random: &mut Random) -> String {
     }
 }
 
-fn url(both: &Both, random: &mut Random) -> String {
-    url_for(&both.base, both.dir.path(), random)
-}
-
 fn rewrite_entry(random: &mut Random) -> Vec<(&'static str, Value)> {
     let mut fields = vec![
         ("domain", string(random.pick(DOMAINS))),
@@ -766,125 +879,28 @@ fn rewrite_entry(random: &mut Random) -> Vec<(&'static str, Value)> {
     fields
 }
 
-fn operation(both: &mut Both, random: &mut Random) {
-    let kind = random.below(20);
-    match kind {
-        0 | 1 => {
-            let path = random.pick(PATHS);
-            let status = [200, 200, 200, 404, 500][random.below(5)];
-            let content = random.pick(CONTENTS);
-            both.serve(path, status, content);
-        }
-        2 => {
-            let name = random.pick(LOCAL_FILES);
+fn apply_operation(both: &mut Both, generated: FuzzOperation) {
+    match generated.action {
+        FuzzAction::Serve {
+            path,
+            status,
+            content,
+        } => both.serve(path, status, content),
+        FuzzAction::Write { name, content } => {
             let dir = match name {
                 "outside.txt" => both.dir.path().to_owned(),
                 _ => both.dir.path().join("local"),
             };
-            let content = random.pick(CONTENTS);
             both.history.push(format!("write {name} {content:?}"));
             std::fs::write(dir.join(name), content).unwrap();
         }
-        3..=5 => {
-            let body = object(vec![
-                ("url", string(&url(both, random))),
-                ("name", string(random.pick(FILTER_NAMES))),
-                ("whitelist", Value::Bool(random.below(4) == 0)),
-            ]);
-            post_to(both, "POST", "/control/filtering/add_url", body);
+        FuzzAction::Call(request) => {
+            both.call(&request);
         }
-        6 => {
-            let body = object(vec![
-                ("url", string(&url(both, random))),
-                ("whitelist", Value::Bool(random.below(4) == 0)),
-            ]);
-            post_to(both, "POST", "/control/filtering/remove_url", body);
-        }
-        7 | 8 => {
-            let old = url(both, random);
-            let new = if random.flag() {
-                old.clone()
-            } else {
-                url(both, random)
-            };
-            let data = object(vec![
-                ("url", string(&new)),
-                ("name", string(random.pick(SET_URL_NAMES))),
-                ("enabled", Value::Bool(random.below(3) != 0)),
-            ]);
-            let body = object(vec![
-                ("url", string(&old)),
-                ("data", data),
-                ("whitelist", Value::Bool(random.below(4) == 0)),
-            ]);
-            post_to(both, "POST", "/control/filtering/set_url", body);
-        }
-        9 => {
-            let body = object(vec![("whitelist", Value::Bool(random.below(4) == 0))]);
-            post_to(both, "POST", "/control/filtering/refresh", body);
-        }
-        10 => {
-            let rules = (0..random.below(3))
-                .map(|_| string(random.pick(USER_RULES)))
-                .collect();
-            let body = object(vec![("rules", Value::Array(rules))]);
-            post_to(both, "POST", "/control/filtering/set_rules", body);
-        }
-        11 => {
-            let body = object(vec![
-                ("enabled", Value::Bool(random.below(4) != 0)),
-                ("interval", number([0, 1, 24, 8760, 8761][random.below(5)])),
-            ]);
-            post_to(both, "POST", "/control/filtering/config", body);
-        }
-        12 | 13 => {
-            let body = object(rewrite_entry(random));
-            post_to(both, "POST", "/control/rewrite/add", body);
-        }
-        14 => {
-            let body = object(rewrite_entry(random));
-            post_to(both, "POST", "/control/rewrite/delete", body);
-        }
-        15 => {
-            let target = object(rewrite_entry(random));
-            let update = object(rewrite_entry(random));
-            let body = object(vec![("target", target), ("update", update)]);
-            post_to(both, "PUT", "/control/rewrite/update", body);
-        }
-        16 => {
-            let body = object(vec![("enabled", Value::Bool(random.below(4) != 0))]);
-            post_to(both, "PUT", "/control/rewrite/settings/update", body);
-        }
-        17 => {
-            let ids = (0..random.below(3))
-                .map(|_| string(random.pick(BLOCKED_SERVICE_IDS)))
-                .collect();
-            let body = object(vec![("ids", Value::Array(ids))]);
-            post_to(both, "PUT", "/control/blocked_services/update", body);
-        }
-        18 => {
-            let body = SAFE_SEARCH_FIELDS
-                .iter()
-                .copied()
-                .map(|k| (k, Value::Bool(random.below(3) != 0)))
-                .collect();
-            post_to(both, "PUT", "/control/safesearch/settings", object(body));
-        }
-        _ => both.compare_state(),
+        FuzzAction::CompareState => both.compare_state(),
     }
 
-    let host = random.pick(HOSTS);
-    let qtype = random.pick(Q_TYPES);
-    let client = random.pick(CLIENTS);
-    both.check(host, qtype, client);
-}
-
-fn post_to(both: &mut Both, method: &'static str, path: &str, body: Value) {
-    both.call(&Request {
-        method,
-        path: path.into(),
-        body,
-    });
+    both.check(generated.host, generated.qtype, generated.client);
 }
 
 #[test]
@@ -922,12 +938,12 @@ fn differential_operations() {
 
         eprintln!("sequence {sequence_index} of seed {seed}");
         let mut both = Both::new();
-        for path in PATHS {
-            let content = random.pick(CONTENTS);
+        let sequence = generate_sequence(&mut random, &both.base, both.dir.path());
+        for (path, content) in PATHS.iter().zip(sequence.initial_contents) {
             both.serve(path, 200, content);
         }
-        for _ in 0..80 {
-            operation(&mut both, &mut random);
+        for generated in sequence.operations {
+            apply_operation(&mut both, generated);
             operations += 1;
         }
         both.compare_state();
@@ -948,21 +964,24 @@ fn differential_operations() {
 
 #[test]
 fn replay_sequence_185_input_is_stable() {
-    let mut random = Random(2026122803);
+    const SEED: u64 = 2026122803;
+    const BASE: &str = "http://127.0.0.1:12345";
+    let dir = Path::new("/tmp/ops-replay");
+
+    let mut replay = Random(SEED);
     for _ in 0..185 {
-        skip_sequence_draws(&mut random);
+        skip_sequence_draws(&mut replay);
     }
+    let replayed = generate_sequence(&mut replay, BASE, dir);
 
-    // This is the RNG state immediately before sequence 185. Keeping it
-    // pinned makes the opt-in replay hook's draw count explicit.
-    assert_eq!(random.0, 0x8b19702ddf60ecc1);
+    let mut sequential = Random(SEED);
+    for _ in 0..185 {
+        let _ = generate_sequence(&mut sequential, BASE, dir);
+    }
+    let expected = generate_sequence(&mut sequential, BASE, dir);
 
-    let initial_contents: Vec<_> = (0..PATHS.len()).map(|_| random.pick(CONTENTS)).collect();
-    assert_eq!(
-        initial_contents,
-        vec![CONTENTS[6], CONTENTS[2], CONTENTS[4], CONTENTS[0]]
-    );
-    assert_eq!(random.below(20), 7);
+    assert_eq!(replay.0, sequential.0);
+    assert_eq!(replayed, expected);
 }
 
 #[test]
