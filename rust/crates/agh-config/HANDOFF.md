@@ -74,6 +74,23 @@ Lihat `rust/KNOWN_BUGS.md`, bagian "Perilaku Go yang tidak ditiru". Selain itu:
   Go `remaining_legacy_files` pada hasil operasi khusus ini. Exact Rust RED dan
   GREEN belum dijalankan karena lane Cargo dipakai scope lain; jangan klaim
   parity sebelum tes diferensial dijalankan.
+- Audit statis skema (tanpa build): Go `TestMigrations` menguji target
+  `1..35` dari fixture `v1..v35`. Input v31 memang mulai dari schema 29, bukan
+  30; Rust `tests/oracle.rs::upstream_fixtures` juga membandingkan output
+  `v30` (schema 30) ke target 31. `upstream_fixtures` membaca input dan output
+  semua fixture lalu membandingkan Go/Rust untuk setiap target `0..36`, jadi
+  seluruh langkah adjacent `0→1` sampai `34→35` punya input; tidak ditemukan
+  celah transisi. Kasus per-langkah yang memang ada di tes internal Go
+  dipetakan oleh `upstream_migration_cases`; langkah tanpa tes internal khusus
+  tetap masuk fixture differential. Ini pemeriksaan mapping, bukan hasil tes
+  baru.
+- Exact Rust commands queued for the Cargo lane:
+
+  ```sh
+  rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-config --test oracle legacy_files_removed_by_v1_and_v2 -- --exact --nocapture
+  rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-config --test oracle upstream_fixtures -- --exact --nocapture
+  rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-config --test oracle upstream_migration_cases -- --exact --nocapture
+  ```
 - urlfilter diukur ulang (3 run Rust, 100 ribu aturan sintetis): 157,45-158,11
   B/rule, klaim 158,02 cocok. Go 1 run: 6828,69 B/rule sesudah hit pass (hampir
   semuanya regexp terkompilasi; index saja sekitar 420 B/rule).

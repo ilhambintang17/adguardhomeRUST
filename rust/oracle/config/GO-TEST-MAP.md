@@ -4,15 +4,16 @@ This map records Go test names and the available Go-oracle coverage in this
 worktree. `mapped` means a fixed oracle test exercises the named behavior;
 `partial` means the operation exists but not all upstream cases are represented;
 `uncovered` means no matching oracle case exists; `not applicable` gives the
-scope reason for excluding a test. This is Go-oracle evidence only, not Rust
-parity evidence.
+scope reason for excluding a test. The `Oracle case` column names tests in
+`rust/oracle/config`; Rust integration test names are called out in the notes.
+This is Go-oracle mapping, not Rust parity evidence.
 
 ## `internal/configmigrate` and `rust/oracle/config`
 
 | Go test | Oracle case | Status and note |
 |---|---|---|
-| `configmigrate.TestMigrateConfig_Migrate` (`v1..v35`) | `main_test.TestMigrations` (`v1..v35`) | mapped: compares each fixture’s full YAML output; covers transitions 0→1 through 34→35. v5 verifies the generated bcrypt hash against fixture plaintext. |
-| `configmigrate.TestMigrateConfig_Migrate` (v1/v2 legacy-file cleanup) | `main_test.TestMigrations/1`, `/2` | mapped: with both legacy files seeded, 0→1 leaves only `Corefile` and 1→2 leaves only `dnsfilter.txt`; the Go oracle response carries `remaining_legacy_files`. |
+| `configmigrate.TestMigrateConfig_Migrate` (`v1..v35`) | Go oracle `main_test.TestMigrations` (`v1..v35`); Rust `tests/oracle.rs::upstream_fixtures` | mapped: Go loops targets 1..35 and compares each `vN/input.yml` to `vN/output.yml`. Rust loads both input and output for all 35 fixtures and calls the differential for targets 0..36. `v1/input` supplies schema 0 for 0→1; each `vN/output` supplies schema N for N→N+1 (N=1..34), covering all 35 adjacent steps. Some inputs span multiple versions (for example v31 starts at schema 29), but the prior fixture output still covers each skipped adjacent step. v5 verifies the generated bcrypt hash against fixture plaintext. |
+| `configmigrate.TestMigrateConfig_Migrate` (v1/v2 legacy-file cleanup) | Go oracle `main_test.TestMigrations/1`, `/2`; Rust `tests/oracle.rs::legacy_files_removed_by_v1_and_v2` | mapped: Go seeds both legacy files for every fixture; target 1 leaves only `Corefile` and target 2 leaves only `dnsfilter.txt`. The Rust fixed case asserts those states and an additional schema 0→2 case asserts both files are removed. The Go oracle response carries `remaining_legacy_files`; that additional 0→2 case is not a distinct upstream Go table row. |
 | `configmigrate.TestMigrateConfig_Migrate_v29` | `main_test.TestMigrations/29` | mapped: applies the same path and userfilters substitutions before structured YAML comparison. |
 | `configmigrate.TestMigrateConfig_Migrate_v35NoChange` | `main_test.TestSchema35WithoutLegacyNoEtcHosts` | mapped: reads the Go v35 input fixture, uses `LegacyNoEtcHosts=false`, and compares the full YAML after only the schema version changes. |
 | `configmigrate.TestUpgradeSchema1to2` | `TestUpstreamMigrationCases/v2/*` | mapped: the upstream disk config; migrated YAML compared byte for byte. |
@@ -40,7 +41,7 @@ parity evidence.
 | `configmigrate.TestUpgradeSchema25to26` | `TestUpstreamMigrationCases/v26/*` | mapped: empty and full filtering move. |
 | `configmigrate.TestUpgradeSchema26to27` | `TestUpstreamMigrationCases/v27/*` | mapped: empty, single dot, mixed. |
 | `configmigrate.TestUpgradeSchema27to28` | `TestUpstreamMigrationCases/v28/*` | mapped: empty, load balance, parallel, parallel+fastest, fastest address. |
-| `main_test.TestDirectMigrationsTo35` | `fixture_v1_to_v35` through `fixture_v35_to_v35` | mapped: direct migration payload is compared structurally with the same input migrated one step at a time; generated bcrypt hashes are verified and normalized before comparison. Fixture v35 starts at current schema 34. |
+| `main_test.TestDirectMigrationsTo35` | Go oracle `main_test.TestDirectMigrationsTo35`; Rust `tests/oracle.rs::upstream_fixtures` | mapped: Go compares each fixture's direct migration to schema 35 with its stepwise migration; Rust independently compares each target's direct result against the Go oracle for input and output fixtures. Generated bcrypt hashes are verified and normalized before comparison. Fixture v35 starts at current schema 34. |
 | `main_test.TestRejectedMigration` | `unknown current schema 36` | partial: covers the current-version-above-target error. |
 | `main_test.TestUnchangedBody` | current schema 35 byte-preservation probe | oracle-only contract check; the Go migration test named `v35NoChange` actually tests schema 34→35 with the legacy no-etc-hosts option disabled. |
 | `main_test.TestMigrationErrorCases` | invalid YAML, invalid schema-5 client types, unknown target, lower target | mapped: malformed YAML keeps the caller’s body; the lower-target input follows Go’s actual `unknown current schema version 5` branch because `validateVersion` checks `current > target` first. |
