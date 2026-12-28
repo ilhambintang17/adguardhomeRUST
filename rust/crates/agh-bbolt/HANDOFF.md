@@ -284,3 +284,15 @@ GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validat
   ```sh
   GOCACHE="$PWD/rust/target/bbolt-nofreelist-gocache" TMPDIR="$PWD/rust/target/bbolt-nofreelist-tmp" AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
   ```
+
+## NO_FREELIST bucket-value header regression (2026-12-28)
+
+- Added a Go-readable sparse database with `NO_FREELIST` and a bucket-flagged
+  root entry `z` whose 512 MiB sparse value begins with a valid 16-byte
+  non-inline bucket header. The Go oracle opens the file and reads `b/k = v`.
+- `go test -count=1 ./rust/oracle/bbolt` passes after adding the fixture.
+- Rust regression:
+  `sparse_bucket_value_no_freelist_opens_under_a_bounded_address_space`
+  opens the fixture in a 256 MiB child, checks bucket names `b,z`, and reads
+  `b/k = v`. Rust RED is pending; do not change `walk_pages` until it is
+  recorded. Source fix and all post-change Cargo gates/fuzz remain pending.

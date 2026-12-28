@@ -24,6 +24,7 @@ var funcs = map[string]func(a []string) (res []byte, err error){
 	"sparse":                      dbSparseOverflow,
 	"sparse_unrelated":            dbSparseUnrelatedValue,
 	"sparse_unrelated_nofreelist": dbSparseUnrelatedNoFreelistValue,
+	"sparse_bucket_nofreelist":    dbSparseBucketNoFreelistValue,
 	"release":                     dbRelease,
 	"dec":                         gobDecode,
 	"enc":                         gobEncode,

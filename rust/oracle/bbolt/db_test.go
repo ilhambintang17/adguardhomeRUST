@@ -64,3 +64,14 @@ func TestSparseUnrelatedLargeValueNoFreelist(t *testing.T) {
 		t.Fatalf("sparse unrelated-value no-freelist result = %q", got)
 	}
 }
+
+func TestSparseBucketValueNoFreelist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bucket-flagged-large-value.db")
+	got, err := dbSparseBucketNoFreelistValue([]string{hex.EncodeToString([]byte(path))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "bucket b key k value v\n" {
+		t.Fatalf("sparse bucket-value result = %q", got)
+	}
+}

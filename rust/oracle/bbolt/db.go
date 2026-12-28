@@ -310,6 +310,138 @@ func dbSparseUnrelatedValueWithFreelist(a []string, withFreelist bool) (res []by
 	return []byte("bucket b key k value v\n"), err
 }
 
+func dbSparseBucketNoFreelistValue(a []string) (res []byte, err error) {
+	path := string(unhex(a[0]))
+	if err := writeSparseBucketNoFreelistValue(path); err != nil {
+		return nil, err
+	}
+
+	db, err := bbolt.Open(path, 0o600, &bbolt.Options{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := db.Close(); err == nil && closeErr != nil {
+			err = closeErr
+		}
+	}()
+
+	err = db.View(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket([]byte("b"))
+		if bucket == nil {
+			return fmt.Errorf("missing bucket b")
+		}
+		if got := bucket.Get([]byte("k")); !bytes.Equal(got, []byte("v")) {
+			return fmt.Errorf("bucket b key k: got %x, want 76", got)
+		}
+
+		return nil
+	})
+
+	return []byte("bucket b key k value v\n"), err
+}
+
+// writeSparseBucketNoFreelistValue puts a 512 MiB sparse value under a
+// bucket-flagged root leaf entry. Go opens the non-inline bucket from its
+// 16-byte header and never needs the remaining bytes to read bucket b.
+func writeSparseBucketNoFreelistValue(path string) error {
+	const (
+		pageSize    = uint64(4096)
+		rootID      = uint64(2)
+		valueSize   = uint64(512 << 20)
+		bucketKeyAt = uint64(48)
+		bucketValAt = uint64(49)
+		largeKeyAt  = uint64(65)
+		largeValAt  = uint64(66)
+	)
+
+	rootSpanBytes := largeValAt + valueSize
+	rootPages := (rootSpanBytes + pageSize - 1) / pageSize
+	bucketRootID := rootID + rootPages
+	largeBucketRootID := bucketRootID + 1
+	pgid := largeBucketRootID + 1
+
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Truncate(int64(pgid * pageSize)); err != nil {
+		return err
+	}
+	writeAt := func(data []byte, offset int64) error {
+		n, err := f.WriteAt(data, offset)
+		if err == nil && n != len(data) {
+			return io.ErrShortWrite
+		}
+		return err
+	}
+
+	root := make([]byte, pageSize)
+	binary.LittleEndian.PutUint64(root[0:], rootID)
+	binary.LittleEndian.PutUint16(root[8:], 0x02) // Leaf page.
+	binary.LittleEndian.PutUint16(root[10:], 2)
+	binary.LittleEndian.PutUint32(root[12:], uint32(rootPages-1))
+	// Bucket "b" has a one-key child page.
+	root[16] = 1 // Bucket entry.
+	binary.LittleEndian.PutUint32(root[20:], uint32(bucketKeyAt-16))
+	binary.LittleEndian.PutUint32(root[24:], 1)
+	binary.LittleEndian.PutUint32(root[28:], 16)
+	root[bucketKeyAt] = 'b'
+	binary.LittleEndian.PutUint64(root[bucketValAt:], bucketRootID)
+	// The bucket-flagged value for "z" is sparse after its bucket header.
+	binary.LittleEndian.PutUint32(root[32:], 1)
+	binary.LittleEndian.PutUint32(root[36:], uint32(largeKeyAt-32))
+	binary.LittleEndian.PutUint32(root[40:], 1)
+	binary.LittleEndian.PutUint32(root[44:], uint32(valueSize))
+	root[largeKeyAt] = 'z'
+	binary.LittleEndian.PutUint64(root[largeValAt:], largeBucketRootID)
+	if err := writeAt(root, int64(rootID*pageSize)); err != nil {
+		return err
+	}
+
+	bucket := make([]byte, pageSize)
+	binary.LittleEndian.PutUint64(bucket[0:], bucketRootID)
+	binary.LittleEndian.PutUint16(bucket[8:], 0x02) // Leaf page.
+	binary.LittleEndian.PutUint16(bucket[10:], 1)
+	binary.LittleEndian.PutUint32(bucket[20:], 16)
+	binary.LittleEndian.PutUint32(bucket[24:], 1)
+	binary.LittleEndian.PutUint32(bucket[28:], 1)
+	copy(bucket[32:], []byte("kv"))
+	if err := writeAt(bucket, int64(bucketRootID*pageSize)); err != nil {
+		return err
+	}
+
+	largeBucket := make([]byte, pageSize)
+	binary.LittleEndian.PutUint64(largeBucket[0:], largeBucketRootID)
+	binary.LittleEndian.PutUint16(largeBucket[8:], 0x02) // Empty leaf page.
+	if err := writeAt(largeBucket, int64(largeBucketRootID*pageSize)); err != nil {
+		return err
+	}
+
+	for id := uint64(0); id < 2; id++ {
+		page := make([]byte, pageSize)
+		binary.LittleEndian.PutUint64(page[0:], id)
+		binary.LittleEndian.PutUint16(page[8:], 0x04) // Meta page.
+		meta := page[16:]
+		binary.LittleEndian.PutUint32(meta[0:], 0xED0CDAED)
+		binary.LittleEndian.PutUint32(meta[4:], 2)
+		binary.LittleEndian.PutUint32(meta[8:], uint32(pageSize))
+		binary.LittleEndian.PutUint64(meta[16:], rootID)
+		binary.LittleEndian.PutUint64(meta[32:], ^uint64(0)) // NO_FREELIST.
+		binary.LittleEndian.PutUint64(meta[40:], pgid)
+		binary.LittleEndian.PutUint64(meta[48:], id)
+		h := fnv.New64a()
+		_, _ = h.Write(meta[:56])
+		binary.LittleEndian.PutUint64(meta[56:], h.Sum64())
+		if err := writeAt(page, int64(id*pageSize)); err != nil {
+			return err
+		}
+	}
+
+	return f.Sync()
+}
+
 func writeSparseUnrelatedValue(path string, withFreelist bool) error {
 	const (
 		pageSize     = uint64(4096)

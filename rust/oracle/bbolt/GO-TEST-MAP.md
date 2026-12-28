@@ -34,6 +34,15 @@ bucket values. The 601.15-second fuzz result preceded this final validation
 change; fresh post-validation fuzz passed in 600.65 s: seed `2026122601`, 525
 files, 1,112,148 script lines, 0 differences.
 
+`dbSparseBucketNoFreelistValue` writes a Go-readable `NO_FREELIST` database
+with bucket-flagged root entries `b` and `z`. The value for `z` is sparse and
+512 MiB long; its first 16 bytes point to a valid empty bucket page. Go opens
+the file and reads `b/k = v` without materializing the unrelated trailing
+bytes. The Rust counterpart,
+`agh-bbolt/tests/db.rs::sparse_bucket_value_no_freelist_opens_under_a_bounded_address_space`,
+checks both bucket names and the same value in a 256 MiB child. The Go fixture
+passes; Rust RED/GREEN and post-change gates are pending.
+
 The disk lookup compares only branch/leaf key ranges needed for binary search,
 then reads the selected key and value. Checked arithmetic and logical
 page-span bounds remain for those accessed ranges, with no maximum value-size
