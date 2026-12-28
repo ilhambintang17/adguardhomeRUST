@@ -65,10 +65,10 @@ Konteks: `aghtls` memeriksa rantai X.509, SAN (DNS & IP), masa berlaku, key type
 Keputusan: memakai `x509-parser = "=0.18.1"`, `rustls-pemfile = "=2.2.0"`, `rustls-pki-types = "=1.16.0"`, `pkcs1 = "=0.8.0"`, `pkcs8 = "=0.11.0"`, `sec1 = "=0.8.1"`, dan `rustls-webpki` / `rustls-platform-verifier` (serta `rcgen = "=0.14.12"` hanya untuk tes).
 Akibat: verifikasi rantai memakai CA sistem Linux dan pesan error `aghtls` dipertahankan.
 
-## ADR-016: Parser/emitter YAML memakai saphyr
-Konteks: `AdGuardHome.yaml` dan seluruh 35 skema migrasi memakai `go.yaml.in/yaml/v4`, dengan aturan khusus seperti petunjuk IP berakhiran titik dua (`logIPHint`) dan pesan error baris/kolom.
-Keputusan: memakai `saphyr = "=0.4.1"` untuk parsing/emitting YAML 1.2 beserta lapisan konversi bertipe di `agh-config` yang meniru semantik dan pesan error `go.yaml.in/yaml/v4`.
-Akibat: tanpa `serde_yaml` yang sudah deprecated, dan dukungan migrasi pohon YAML utuh untuk skema 1..35.
+## ADR-016: Parser/emitter YAML config adalah port `go.yaml.in/yaml/v4`
+Konteks: `AdGuardHome.yaml` dan migrasi skema 0 sampai 35 memakai `go.yaml.in/yaml/v4` v4.0.0. Masukan yang diterima, teks error, nomor baris, merge key, dan nilai bertipe terlihat oleh pengguna. `saphyr` dan `libyaml-safer` berbeda dari Go pada scanner, masukan yang diterima, atau diagnostik.
+Keputusan: `agh-config/src/yaml/` mem-port reader, scanner, parser, composer, resolver, constructor, dan emitter Go. `agh-config` tidak memakai crate YAML untuk decode/encode config. `yaml::with_stack` menjalankan rekursi dokumen dalam pada thread dengan stack sebanding kedalamannya.
+Akibat: perubahan versi YAML Go perlu dip-port manual dan dibuktikan dengan oracle/fuzz diferensial. Crate lain yang memakai `saphyr` di luar jalur config tetap mengikuti dependency crate masing-masing.
 
 ## ADR-017: Kripto DNSCrypt memakai ekosistem dalek dan RustCrypto
 Konteks: server DNSCrypt v2 dari `AdguardTeam/dnscrypt` membutuhkan X25519, Ed25519, XChaCha20-Poly1305, dan XSalsa20-Poly1305 (NaCl `secretbox`).

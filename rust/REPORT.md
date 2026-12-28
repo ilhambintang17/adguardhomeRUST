@@ -336,3 +336,22 @@ Review independen `39b9c25f`: tanpa P1, tak ada jalan pintas sepihak antara `gos
 - DHCP `prep-dhcp` HEAD `25cc93f` menambahkan test-only static DHCPv6 SOLICIT→REQUEST. Koordinator telah menjalankan Go oracle tiga paket + `go vet` tanpa diagnostik; agent melaporkan focused Rust test 1/1 PASS/34.39 s, belum rerun koordinator. DHCP agent dialihkan sementara menjadi reviewer read-only untuk Scope9.
 - Scope9 review sedang berjalan secara independen terhadap `7f9409e`; penulis menahan perubahan/build sampai reviewer melapor. Koordinator belum menjalankan Rust Cargo selama check_host fuzz.
 - Root `rust-rewrite` masih pada `482e9547` sebelum commit update laporan berikutnya. Tidak ada merge scope; seluruh §9 tetap belum lengkap.
+
+## Koordinator verifikasi Go tambahan
+
+- Scope 4 Go baseline, dari root `rust-rewrite` sebelum pencatatan ini: `go test -count=1 ./rust/oracle/config ./internal/configmigrate ./internal/configmgr ./internal/aghnet ./internal/aghtls ./internal/aghuser ./internal/home` → PASS dalam isolated user/network namespace; durasi per paket 3.476 s, 0.264 s, 0.009 s, 0.015 s, 0.918 s, 0.407 s, 1.541 s. `go vet` tujuh paket → exit 0, tanpa diagnostik. Ini hanya baseline Go, belum memverifikasi `agh-config` di Rust. Worktree idle `prep-config` dipastikan ancestor lalu fast-forward ke `rust-rewrite`; HEAD-nya sekarang `9f414b6c`, tanpa perubahan unik yang hilang.
+- Scope 8 oracle Go pada `.worktrees/prep-dhcp` HEAD `f93cd819`: koordinator `go test -count=1 ./rust/oracle/client` → PASS 6.471 s. Tidak ada Rust test dijalankan untuk Scope8 pada verifikasi ini.
+- Scope 6 Go baseline pada `.worktrees/prep-dhcp` HEAD `cdf6a469`: koordinator `go test -count=1 ./rust/oracle/dhcp ./internal/dhcpd ./internal/dhcpsvc` → PASS (11.822 s, 0.053 s, 1.047 s); `go vet` paket yang sama → exit 0. Agent Rust focused test dari commit `25cc93f` belum diverifikasi ulang koordinator.
+- Semua hasil di atas adalah baseline Go dan tidak menutup syarat paritas Rust, fuzz, lint, review, atau integrasi.
+
+## Review independen Scope 9
+
+- Reviewer read-only `dhcp_scope6` menilai commit Scope9 `7f9409e` / `4ffcde2`: `FIX FIRST`, P2 evidence gap pada `agh-stats/tests/oracle.rs:312`. Rust memiliki initial GET `ignored:null` dan PUT `ignored:[]`, tetapi tidak ada PUT valid `ignored:null` lalu GET yang membuktikan nil tetap terjaga. Reviewer tidak menemukan mismatch pada state nil-vs-empty yang sudah diuji, dan mengonfirmasi transaksi mulai sukses sebelum current unit dirotasi. Tidak ada Cargo/test dijalankan oleh reviewer.
+- Penulis Scope9 diaktifkan kembali untuk menambah Go-backed PUT-null→GET case dan menutup map/HANDOFF. Scope7 sedang memegang Cargo untuk check_host 600 s; penulis Scope9 menyiapkan oracle/test tanpa compile. Re-review independen dan coordinator rerun tetap wajib.
+
+## Follow-up saat Cargo queue berjalan
+
+- Scope9 author menambah test-only stats PUT `ignored:null`→GET dan memperbarui test map/HANDOFF pada commit `a6c81e4`. Direct Go oracle baseline yang dilaporkan author menghasilkan `200 200` dengan `ignored:null`; belum ada Rust run untuk test baru. Source production tidak berubah. Independent re-review dan coordinator test tetap pending.
+- Scope7 check_host campaign seed `2026122802` berjalan pada worktree HEAD `77c35578`; agent memperkirakan enam menit elapsed tanpa mismatch. Hasil final belum ada.
+- Independent reviewer untuk DNSCrypt delta `fc8ba86d` memberi `MERGE`: test synthetic 124-byte layout cocok dengan v0.0.3 offsets; Go unmarshal memeriksa serial/construction/dates, oracle round-trips wire, dan external fixture/signature tidak disalin. Reviewer tidak meninjau seluruh crate dan tidak menjalankan Cargo. Package gates dan fuzz tetap open.
+- Koordinator memperbaiki ADR-016 agar mencatat port YAML `go.yaml.in/yaml/v4` yang benar pada `agh-config`, dan menambahkan tiga perbedaan YAML yang sudah dicatat di crate HANDOFF ke `KNOWN_BUGS.md`. Perubahan ini dokumentasi saja; belum dikomit dan tidak mengubah runtime.

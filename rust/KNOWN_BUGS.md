@@ -53,3 +53,6 @@
 |---|---|---|
 | go.yaml.in/yaml/v4 `isBOM` | Fungsi memeriksa awal buffer, bukan posisi yang diminta. U+FEFF di tengah dokumen yang kebetulan jatuh di awal buffer membuat satu karakter di awal baris-baris berikutnya hilang | U+FEFF di tengah dokumen adalah karakter biasa (BOM kedua di awal berkas tetap ditiru) |
 | go.yaml.in/yaml/v4, `!!binary` | String Go menyimpan byte apa pun | Nilai string yang bukan UTF-8 ditolak: `string is not valid UTF-8` |
+| go.yaml.in/yaml/v4, kunci duplikat | Melaporkan semua pasangan duplikat; 60 baris dengan kunci sama menghasilkan 93.301 byte laporan | Setelah 1000 laporan, key berikutnya hanya dilaporkan sekali (54.558 byte pada fixture yang sama) untuk menjaga pertumbuhan memori linear; lokasi `agh_config::yaml` |
+| go.yaml.in/yaml/v4, urutan map bertimestamp/NaN | Urutan iterasi Go tidak ditentukan dan berubah antar-run | Oracle menerima hanya urutan yang teramati dari Go; fixture tidak mengklaim urutan tunggal universal |
+| go.yaml.in/yaml/v4, nesting ekstrem | Go dapat menghabiskan sekitar 1 GiB stack dan mati saat dokumen terlalu dalam | Rust mengembalikan `exceeded max depth` alih-alih crash proses pada batas yang sama |

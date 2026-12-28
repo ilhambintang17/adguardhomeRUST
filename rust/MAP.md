@@ -144,3 +144,9 @@ Three active agents: Scope4 user author, Scope10 DNSForward author, and gate-log
 | 10 DNSForward | `.worktrees/s1-os` HEAD `87ee56ec`; custom-route fix reviewed; full package, fuzz, and Scope12 outer-router wiring remain open. |
 
 Main branch is clean at `6a44f365`. The interrupted full workspace run has no aggregate result. `features.py` is `0/447`; no §9 completion claim is made. Full stop record and resume instructions: [PROMPT-RESUME-2026-12-28.md](PROMPT-RESUME-2026-12-28.md).
+
+## Review follow-up after resume
+
+- Scope 9 commit `7f9409e` / docs `4ffcde2` has an independent P2 evidence finding: add Go-backed stats PUT `ignored:null` then GET coverage. Other reviewed source paths preserve nil vs explicit empty and begin the DB transaction before rotating current stats. Author is adding the missing test and map row; review and coordinator gates remain open.
+- Scope 7 `check_host` 600 s campaign (seed `2026122802`) is currently the only active Cargo task. Scope 9 and DNSCrypt reviewer do not run Cargo during it.
+- Main source branch is `rust-rewrite` at the latest committed report checkpoint. Full details and exact commands remain in `REPORT.md` and `PROMPT-RESUME-2026-12-28.md`.
