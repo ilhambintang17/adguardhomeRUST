@@ -812,6 +812,27 @@ fn default_route_does_not_capture_a_trailing_slash_client_id() {
     assert_eq!(transport.path_client_id, None);
 }
 
+#[test]
+fn default_route_does_not_capture_a_multi_segment_client_id() {
+    let transport = Transport::from_connection(
+        Some("example.com".into()),
+        "example.com".into(),
+        "/dns-query/kid/extra",
+    );
+    assert_eq!(transport.path_client_id, None);
+}
+
+#[test]
+fn explicit_slash_route_captures_client_id_from_subpath() {
+    let transport = Transport::from_matched_route(
+        Some("example.com".into()),
+        "example.com".into(),
+        "/dns-query/kid/extra",
+        "/dns-query/{ClientID}/",
+    );
+    assert_eq!(transport.path_client_id.as_deref(), Some("kid"));
+}
+
 /// An upstream that never answers, and one that does.
 async fn with_fallback(records: Value, config: Config) -> World {
     let main = stub(json!([{"host": "a.example", "drop": true}])).await;

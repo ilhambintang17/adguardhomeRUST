@@ -62,7 +62,13 @@ fn route_client_id<'a>(route_path: &str, http_path: &'a str) -> Option<&'a str> 
     }
 
     let path = http_path.strip_prefix(prefix)?;
-    let id = path.strip_suffix(suffix)?;
+    // Go ServeMux treats a pattern ending in `/` as a subtree.  The wildcard
+    // still captures only the first path segment in that subtree.
+    let id = if suffix == "/" {
+        path.split_once('/')?.0
+    } else {
+        path.strip_suffix(suffix)?
+    };
     (!id.is_empty() && !id.contains('/')).then_some(id)
 }
 
