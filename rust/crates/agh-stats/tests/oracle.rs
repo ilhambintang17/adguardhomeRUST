@@ -301,6 +301,7 @@ fn random(rng: &mut Rng) -> Args {
 fn fixed_cases() -> String {
     let scripts = [
         "open 500000 24 1 -\nconfig",
+        "open 500000 24 1 -\nput {\"ignored\":null,\"interval\":86400000,\"enabled\":true,\"ignored_enabled\":false}\nconfig",
         "open 500000 24 1 -\nstats \ntop\nconfig",
         "open 500000 24 1 -\nupdate 192.0.2.1 a.example 2 10 127.0.0.1:53,5,- 127.0.0.2:53,7,c\nstats \nreset\nstats \ntop",
         "open 500000 720 1 -\nupdate 192.0.2.1 a.example 1 3000\nopen 500500 720 1 -\nupdate 192.0.2.2 b.example 3 11000\nstats \nstats recent=86400000\nopen 500721 720 1 -\nstats ",

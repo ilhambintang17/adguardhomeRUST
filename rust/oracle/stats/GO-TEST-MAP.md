@@ -12,6 +12,7 @@
 | `TestUnit_Deserialize` | oracle `interop` (Rust reads Go units, Go reads Rust units); core `reads_the_database_fixtures` |
 | `TestTopUpstreamsPairs` | oracle upstream statistics, cached and failed ones included |
 | `TestHandleStatsConfig` | oracle fixed `put` and `config` script with the same bodies; an added first script GETs config immediately after opening with Go's nil ignored slice |
+| Valid `PUT` with `ignored:null`, then GET | fixed differential script submits a valid config update with a nil ignored slice and immediately GETs it; Go returns `ignored:null`. |
 | `TestStatsCtx_handleStats` | oracle fixed `stats recent=` script with the same values |
 
 The hourly flush (`periodicFlush`) has no differential case: Go does not export it. Core `tick_writes_the_past_hour_and_drops_the_oldest` checks it against the Go source.

@@ -37,6 +37,7 @@
 
 - Before the Rust lane opened, the Go baseline passed: `go test -count=1 ./rust/oracle/querylog ./internal/querylog ./rust/oracle/stats ./internal/stats` (19.107 s, 0.917 s, 3.205 s, 0.152 s respectively); matching `go vet` exited 0 with no diagnostics.
 - Coordinator reran the unchanged Go baseline at `af21d7a`: four packages PASS (`querylog oracle` 26.095 s, querylog 1.292 s, stats oracle 5.004 s, stats 0.086 s); matching `go vet` exited 0 with no diagnostics. Direct Go outputs are `null` on initial nil and `[]` after explicit empty PUT.
+- Review follow-up Go baseline: the stats diff oracle accepted a valid `PUT` with `ignored:null` and then returned `200 200 {"ignored":null,"interval":86400000,"enabled":true,"ignored_enabled":false}` on the subsequent GET. A fixed Rust differential case now covers this state; it is not yet run. Existing production handler already records `req.ignored.is_nil()`, so no production change is made without a failing regression.
 
 ## Current author verification after `7f9409e` (2026-12-28)
 
