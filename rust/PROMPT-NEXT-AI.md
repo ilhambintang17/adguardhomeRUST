@@ -9,7 +9,7 @@ Rewrite the AdGuard Home core from Go to Rust until every applicable requirement
 ## Repository and current checkpoint
 
 - Worktree root: `/home/atomic/Documents/Tools/adguardrust/adguardhome-rs`
-- Main branch: `rust-rewrite`, HEAD `c6ace9d0` before this handoff documentation commit.
+- Main branch: `rust-rewrite`, HEAD `4cef4f4b` after this handoff documentation commit.
 - Remote mirror: `mirror` → `https://github.com/ilhambintang17/adguardhomeRUST.git`. The user previously authorized pushing all commits to this mirror. Never force-push.
 - No new worktrees. Reuse the existing worktrees below. Do not recreate or rewrite crates that already exist.
 - All subagents were stopped at the user's request. The last active DNSCrypt fuzz was stopped deliberately; it is not a pass. Start fresh assignments after checking the current Git state.
@@ -35,7 +35,7 @@ Run `git status`, `git worktree list`, and `git log --oneline -5` again before r
 | `.worktrees/s1-base` | `s1-base` / `a500c4df` | Scope1 base worktree. |
 | `.worktrees/harness` | `harness` / `8f492791` | Harness worktree. |
 
-There are also existing `s-dnsmsg` and other worktrees. Inspect all of them; do not infer their status from this abbreviated table.
+The WIP tips shown above were pushed to the `mirror` remote after the stop checkpoint. Verify the remote before making further pushes. There are also existing `s-dnsmsg` and other worktrees. Inspect all of them; do not infer their status from this abbreviated table.
 
 ## Read before acting
 

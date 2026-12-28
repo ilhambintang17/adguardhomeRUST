@@ -218,8 +218,8 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 ## Latest stop checkpoint
 
 - User requested all agents stop and a complete prompt handoff. All three agents have reported and stopped; no child process remains. The exact final state and continuation rules are in [PROMPT-NEXT-AI.md](PROMPT-NEXT-AI.md).
-- Main branch is `rust-rewrite` at `c6ace9d0` before this checkpoint's documentation commit. `features.py` reports `1/447`; this is proof coverage, not LOC completion. No §9 completion claim is made.
+- Main branch is `rust-rewrite` at `4cef4f4b` after this checkpoint's documentation commit. `features.py` reports `1/447`; this is proof coverage, not LOC completion. No §9 completion claim is made.
 - New local WIP tips: Scope12 `s-sys` `5b05a280`; Scope8 client RED setup `prep-dhcp` `c36863ac`; Scope7 test/map `prep-runtime` `068a3630`; DNSCrypt test/HANDOFF `s5-dnscrypt` `d5cc21bf`. Scope4 config remains clean at `s2-urlfilter` `78a58ce7`.
 - Scope5's final 600-second UDP/TCP fuzz was stopped after about five minutes, exit 130, no counters; it is not PASS. Scope12 has a Go oracle PASS, but its current Rust tests after the final WIP edits are unrun. Scope8's current WIP intentionally reverses the fix and has not been tested. Scope7's new test is unrun, and sequence 185 is still unresolved. Scope4's Rust RED/GREEN is still pending.
 - Root authored Scope12 HTTP foundation in the existing `s-sys` worktree and committed it WIP. See its crate HANDOFF for current files, CodeGraph mapping, evidence and gaps.
-- No new worktree was created. Mirror push of the new WIP branches is still pending; prior user authorization to push to `mirror` remains in force.
+- No new worktree was created. The new WIP tips were pushed to `mirror` successfully; verify remote state before further pushes.

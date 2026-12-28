@@ -455,4 +455,4 @@ All subagents stopped at the user's request. Agent PASS claims below are author 
 
 Other current worktree tips at stop: `s-bbolt` `da33b383` (already merged into root at `e66b4bc5`), `s3-dnsproxy` `b54f68e8`, `s1-os` `87ee56ec`, `s1-json` `160f1eaf`, `prep-config` `4ca78466`, `s1-base` `a500c4df`, and `harness` `8f492791`. Recheck all with Git; older entries in this report are historical.
 
-The prompt for the next AI, with exact restart rules, branch tips, priorities, resource limits and §9 requirements, is [PROMPT-NEXT-AI.md](PROMPT-NEXT-AI.md). The mirror push of current WIP commits remains pending; the user previously authorized pushing to the `mirror` remote without force.
+The prompt for the next AI, with exact restart rules, branch tips, priorities, resource limits and §9 requirements, is [PROMPT-NEXT-AI.md](PROMPT-NEXT-AI.md). The WIP tips `prep-dhcp` `c36863ac`, `prep-runtime` `068a3630`, `rust-rewrite` `4cef4f4b`, `s-sys` `5b05a280`, `s2-urlfilter` `78a58ce7`, and `s5-dnscrypt` `d5cc21bf` were pushed to `mirror` successfully. Verify remote state before further pushes.
