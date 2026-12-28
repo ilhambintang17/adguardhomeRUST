@@ -244,4 +244,10 @@ GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validat
   DB, 4 gob; 1 ignored); `cargo fmt -p agh-bbolt -- --check` passes after
   formatting; `cargo check -p agh-bbolt --target aarch64-unknown-linux-gnu`
   passes. All were run through `rust/tools/slot.sh` with toolchain 1.97 and
-  two build jobs. The post-fix 600-second file-script fuzz is pending.
+  two build jobs.
+- Post-fix file-script fuzz on source commit `629cd9d1`: 601.83 s, seed
+  `2026122601`, 453 files, 959301 script lines, 0 differences. Exact command:
+
+  ```sh
+  RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 GOCACHE="$PWD/rust/target/bbolt-lazy-gocache" TMPDIR="$PWD/rust/target/bbolt-lazy-fuzz-tmp" AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
+  ```

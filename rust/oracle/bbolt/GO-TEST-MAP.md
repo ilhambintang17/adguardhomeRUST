@@ -32,7 +32,8 @@ stable Go parity case.
 Verification after the fix: `go test -count=1 ./rust/oracle/bbolt` passes (4
 tests); `cargo test -p agh-bbolt --all-targets -- --nocapture` passes (9 unit,
 19 DB, 4 gob, 1 ignored); Clippy with `-D warnings` and the aarch64 package
-check pass. The post-fix 600-second file-script fuzz remains pending.
+check pass. Post-fix file-script fuzz on source commit `629cd9d1` passes in
+601.83 s: seed `2026122601`, 453 files, 959,301 script lines, 0 differences.
 
 Run the oracle with `go test -count=1 ./rust/oracle/bbolt`. Run the Rust
 regression with
