@@ -2,6 +2,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -53,6 +56,38 @@ fn open(
         session_ttl: Duration::from_secs(3600),
     })
     .unwrap()
+}
+
+fn go_panic(request: &str) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .unwrap();
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let exe = tmp.join(format!("oracle-users-panic-{}", std::process::id()));
+    let status = Command::new("go")
+        .current_dir(root)
+        .args(["build", "-o"])
+        .arg(&exe)
+        .arg("./rust/oracle/config")
+        .env("GOCACHE", tmp.join("go-cache"))
+        .status()
+        .unwrap();
+    assert!(status.success(), "the Go oracle does not build");
+
+    let mut child = Command::new(&exe)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::fs::remove_file(&exe).unwrap();
+    writeln!(child.stdin.as_mut().unwrap(), "{request}").unwrap();
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success(), "the Go oracle did not panic");
+
+    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 /// `TestDB`.
@@ -145,6 +180,24 @@ fn bcrypt_nul_minor_and_ignored_tail_match_go() {
 }
 
 #[test]
+fn bcrypt_salt_linebreaks_match_go() {
+    let mut go = Oracle::start("users-bcrypt-salt-linebreaks");
+    // Built with Go x/crypto/bcrypt using the 13-byte decoded salt
+    // `thirteenbyte!`; four CR/LF bytes are in the 22-byte encoded salt field.
+    let hash = b"$2a$04$bEfnalPjX\r\n\r\nU3gcVPjGOyHSNWDkUobIAlOxdYZlR3DXBKsLTVM6";
+    let want = go
+        .call(&format!(
+            r#"{{"op":"bcrypt","body":{},"db_file":{}}}"#,
+            b64(hash),
+            b64(b"")
+        ))
+        .unwrap();
+
+    assert_eq!(want, agh_json::Value::Bool(true), "Go fixture must verify");
+    assert!(DefaultPassword::new(hash.to_vec()).authenticate(b""));
+}
+
+#[test]
 fn session_debug_redacts_token() {
     let token = [0xa5; 16];
     let session = agh_user::Session {
@@ -209,7 +262,15 @@ type Records = Vec<(Vec<u8>, Vec<u8>)>;
 
 /// The records of the bucket after loading, or the error.
 fn rust_load(records: &[(Vec<u8>, Vec<u8>)], users: &[&str]) -> Result<Records, String> {
-    let dir = tmp("load");
+    rust_load_named("load", records, users)
+}
+
+fn rust_load_named(
+    name: &str,
+    records: &[(Vec<u8>, Vec<u8>)],
+    users: &[&str],
+) -> Result<Records, String> {
+    let dir = tmp(name);
     let path = dir.join("sessions.db");
     {
         let mut db = Bolt::open(&path, 0o600, Some(Duration::from_secs(1))).unwrap();
@@ -245,6 +306,29 @@ fn rust_load(records: &[(Vec<u8>, Vec<u8>)], users: &[&str]) -> Result<Records, 
         .into_iter()
         .map(|(k, v)| (k, v.unwrap_or_default()))
         .collect())
+}
+
+#[test]
+fn short_session_key_go_panic_is_rust_safety_exception() {
+    let now = 1_735_732_800_u32;
+    let key = [1_u8];
+    let mut value = now.to_be_bytes().to_vec();
+    value.extend((5_u16).to_be_bytes());
+    value.extend(b"alice");
+    let output = go_panic(&format!(
+        r#"{{"op":"sessions","now_unix":{now},"values":["alice"],"raw_records":[{{"key":{},"value":{}}}]}}"#,
+        b64(&key),
+        b64(&value)
+    ));
+    let panic = "panic: runtime error: cannot convert slice with length 1 to array or pointer to array with length 16";
+    assert!(output.contains(panic), "Go stderr: {output}");
+    let got =
+        rust_load_named("short-session-key", &[(key.to_vec(), value)], &["alice"]).unwrap_err();
+
+    assert_eq!(
+        got,
+        "loading sessions: cannot convert slice with length 1 to array or pointer to array with length 16"
+    );
 }
 
 fn go_load(
@@ -416,7 +500,7 @@ fn bcrypt_go() {
         let i = rng.below(5) as usize;
         let mut hash = hashes[i].clone();
         let mut password = passwords[i].to_vec();
-        match rng.below(8) {
+        match rng.below(9) {
             0 => {}
             1 => password.push(b'y'),
             2 => hash.extend(b"tail"),
@@ -430,6 +514,16 @@ fn bcrypt_go() {
             }
             6 => hash[4..6]
                 .copy_from_slice([b"+4", b"05", b"03", b"32", b"-4"][rng.below(5) as usize]),
+            7 => {
+                // Go ignores CR/LF in the fixed 22-byte salt field.  Replacing
+                // four distinct encoded bytes leaves a valid 18-character salt.
+                let mut positions: Vec<_> = (0..22).collect();
+                for i in 0..4 {
+                    let j = i + rng.below((22 - i) as u64) as usize;
+                    positions.swap(i, j);
+                    hash[7 + positions[i]] = if rng.below(2) == 0 { b'\r' } else { b'\n' };
+                }
+            }
             _ => {
                 let at = rng.below(hash.len() as u64) as usize;
                 hash[at] = b"./AZaz09$=! "[rng.below(12) as usize];

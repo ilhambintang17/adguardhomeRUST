@@ -61,7 +61,7 @@ pub fn hash_password(password: &[u8]) -> Result<String, HashError> {
     let salt: [u8; 16] = random();
     let mut out = format!("$2a${DEFAULT_COST:02}$").into_bytes();
     encode(&salt, &mut out);
-    encode(&digest(DEFAULT_COST, salt, password)[..23], &mut out);
+    encode(&digest(DEFAULT_COST, &salt, password)[..23], &mut out);
 
     Ok(out.iter().map(|&b| char::from(b)).collect())
 }
@@ -70,7 +70,7 @@ pub fn hash_password(password: &[u8]) -> Result<String, HashError> {
 fn compare(hash: &[u8], password: &[u8]) -> bool {
     parse(hash).is_some_and(|p| {
         let mut computed = Vec::with_capacity(31);
-        encode(&digest(p.cost, p.salt, password)[..23], &mut computed);
+        encode(&digest(p.cost, &p.salt, password)[..23], &mut computed);
 
         // Both sides are rebuilt from the same prefix and salt, so only the
         // digests can differ.
@@ -80,7 +80,7 @@ fn compare(hash: &[u8], password: &[u8]) -> bool {
 
 struct Parsed<'a> {
     cost: u32,
-    salt: [u8; 16],
+    salt: Vec<u8>,
     /// The digest of the hash, cut to what fits in 60 bytes.
     digest: &'a [u8],
 }
@@ -114,33 +114,65 @@ fn parse(hash: &[u8]) -> Option<Parsed<'_>> {
 
 /// The digest of bcrypt.  The key is the password and a zero byte, of which
 /// only 72 bytes matter.
-fn digest(cost: u32, salt: [u8; 16], password: &[u8]) -> [u8; 24] {
+fn digest(cost: u32, salt: &[u8], password: &[u8]) -> [u8; 24] {
     let mut key = [0_u8; 72];
     let n = password.len().min(72);
     key[..n].copy_from_slice(&password[..n]);
+    let key = &key[..(n + 1).min(72)];
 
-    bcrypt::bcrypt(cost, salt, &key[..(n + 1).min(72)])
+    // The Go bcrypt parser decodes a 22-byte salt field after ignoring CR/LF.
+    // That can leave fewer than 16 bytes, and the short salt is cycled by
+    // Blowfish's key expansion just like Go's implementation.
+    let mut state = blowfish::Blowfish::bc_init_state();
+    state.salted_expand_key(salt, key);
+    for _ in 0..(1_u32 << cost) {
+        state.bc_expand_key(key);
+        state.bc_expand_key(salt);
+    }
+
+    // OrpheanBeholderScryDoubt, encrypted 64 times in three 64-bit blocks.
+    #[allow(clippy::unreadable_literal)]
+    let mut text = [
+        0x4f727068, 0x65616e42, 0x65686f6c, 0x64657253, 0x63727944, 0x6f756274,
+    ];
+    for block in text.chunks_exact_mut(2) {
+        for _ in 0..64 {
+            let [left, right] = state.bc_encrypt([block[0], block[1]]);
+            block[0] = left;
+            block[1] = right;
+        }
+    }
+
+    let mut output = [0; 24];
+    for (chunk, word) in output.chunks_exact_mut(4).zip(text) {
+        chunk.copy_from_slice(&word.to_be_bytes());
+    }
+    output
 }
 
-/// Decodes the 22 characters of a salt.  Go also allows line breaks in them,
-/// which gives a shorter salt; such a hash is refused here.
-fn decode_salt(text: &[u8]) -> Option<[u8; 16]> {
-    let mut salt = [0; 16];
-    let (mut acc, mut bits, mut n) = (0_u32, 0_u32, 0);
+/// Decodes the 22-byte salt field like Go's bcrypt base64 decoder.
+///
+/// Go ignores CR/LF inside the field and pads based on its original byte
+/// length.  Since the field has 22 bytes, the remaining encoded characters
+/// must have the same two-character final quantum as a normal bcrypt salt.
+fn decode_salt(text: &[u8]) -> Option<Vec<u8>> {
+    let mut salt = Vec::with_capacity(16);
+    let (mut acc, mut bits, mut chars) = (0_u32, 0_u32, 0);
     for &c in text {
+        if matches!(c, b'\r' | b'\n') {
+            continue;
+        }
         let v = ALPHABET.iter().position(|&a| a == c)?;
+        chars += 1;
         acc = (acc << 6) | v as u32;
         bits += 6;
         if bits >= 8 {
             bits -= 8;
-            if let Some(b) = salt.get_mut(n) {
-                *b = (acc >> bits) as u8;
-                n += 1;
-            }
+            salt.push((acc >> bits) as u8);
         }
     }
 
-    Some(salt)
+    (chars % 4 == 2).then_some(salt)
 }
 
 /// Appends the unpadded base64 of bcrypt.

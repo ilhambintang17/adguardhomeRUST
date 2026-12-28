@@ -92,7 +92,7 @@ state cannot be observed; the error cases check the exact wrapped error only.
 | Go test | Oracle case | Status and note |
 |---|---|---|
 | `TestDB` | `TestUserDBOracle` / `user_db` | mapped: create, duplicate login, UUID/login lookup, password authentication, and sorted `All`. |
-| `TestDefaultSessionStorage` | `TestBootstrapSessionsAndTLSReload`, `TestSessionLoadPruningOracle` | partial: create/find/delete/reopen, expiry at find, and load-time pruning of expired, unknown-user and corrupt records under a controlled clock. No Rust cross-read/write proof. |
+| `TestDefaultSessionStorage` | `TestBootstrapSessionsAndTLSReload`, `TestSessionLoadPruningOracle` | partial: create/find/delete/reopen, expiry at find, and load-time pruning of expired, unknown-user and corrupt records under a controlled clock. Rust `tests/users.rs::cross_read_write` exercises Go-write/Rust-read and Rust-write/Go-read; `agh-user --all-targets` passed. A one-byte saved session key panics in Go but returns a recoverable Rust error, tracked as a tested safety exception. |
 
 ## `internal/home`
 
