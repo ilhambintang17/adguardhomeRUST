@@ -303,7 +303,7 @@ fn reads_go_database_with_minimum_meta_page_size() {
 fn sparse_go_overflow_opens_under_a_bounded_address_space() {
     const CHILD_PATH: &str = "AGH_BBOLT_SPARSE_OVERFLOW_CHILD_PATH";
     if let Some(path) = std::env::var_os(CHILD_PATH) {
-        let db = common::open(Path::new(&path)).unwrap();
+        let mut db = common::open(Path::new(&path)).unwrap();
         let tx = db.begin().unwrap();
         assert!(tx.buckets().unwrap().is_empty());
         return;
@@ -313,11 +313,8 @@ fn sparse_go_overflow_opens_under_a_bounded_address_space() {
     let path = dir.file("go-sparse-overflow.db");
     let mut go = Oracle::start();
     assert_eq!(
-        go.call(
-            "sparse",
-            &[path.as_os_str().as_encoded_bytes(), b"131072"]
-        )
-        .unwrap(),
+        go.call("sparse", &[path.as_os_str().as_encoded_bytes(), b"131072"])
+            .unwrap(),
         b"empty root\n"
     );
     drop(go);
@@ -338,7 +335,10 @@ fn sparse_go_overflow_opens_under_a_bounded_address_space() {
         .env(CHILD_PATH, &path)
         .status()
         .unwrap();
-    assert!(status.success(), "bounded sparse overflow child exited {status}");
+    assert!(
+        status.success(),
+        "bounded sparse overflow child exited {status}"
+    );
 }
 
 #[test]

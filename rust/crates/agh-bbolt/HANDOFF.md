@@ -41,15 +41,18 @@ Format berkas `go.etcd.io/bbolt` v1.5.1 dan nilai gob `unitDB` dari `stats.db`. 
   lalu menghentikannya saat pengguna meminta stop; tidak ada exit code akhir
   yang tercatat. Cuplikan output menunjukkan tes unit bbolt 9/9, DB 14/14,
   serta sebagian tes gob berhasil, tetapi jangan klaim workspace PASS.
-- Resource-safety regression added after review, pending all execution: the Go
-  oracle command `sparse` creates a 512 MiB sparse file with valid meta pages
-  and an empty root leaf spanning 131,073 pages; it then opens the file
-  read-only with bbolt and confirms the root has no buckets. The Rust test
-  opens that same file in a child limited to 256 MiB virtual address space. A
-  full overflow-span `Vec` must fail in the child before it can threaten host
-  memory; a reader that only loads the page header and actual payload should
-  pass while retaining the logical overflow-page count. This is not run yet,
-  so RED and Go baseline are unverified. Keep `reads_and_writes_go_database_with_17_mib_pages` unchanged. No fixed size cap is introduced: Go v1.5.1 maps files and allows custom `u32` page sizes, so a cap could reject Go-readable data.
+- Sparse overflow regression `sparse_go_overflow_opens_under_a_bounded_address_space`
+  now exercises the Go oracle's 512 MiB sparse file with an empty root leaf
+  spanning 131,073 pages. Before the Rust fix, the test reached the child only
+  after the Go oracle returned `empty root`; the child aborted trying to
+  allocate 536,875,008 bytes under its 256 MiB virtual-memory limit. The Rust
+  reader now checks the logical page span separately and reads only the
+  descriptor table and bytes required by the leaf/branch entries. Freelist
+  loading reads the encoded IDs only, and commit uses the page-span count
+  without reading the full span. The test passes after the fix. No arbitrary
+  page-size or overflow-span cap was added. Keep
+  `reads_and_writes_go_database_with_17_mib_pages` unchanged; it passes with
+  this reader.
 - Audit upstream: `go test ./internal/common ./internal/freelist` dari modul cache `go.etcd.io/bbolt@v1.5.1` — 68 passed di 2 package.
 - Tes `internal/stats/unit_internal_test.go` menguji logika `stats` (scope 9) dan `sessionstorage_test.go` logika `aghuser` (scope 4), jadi belum di-port di sini.
 
@@ -79,3 +82,34 @@ Audit dilakukan terhadap `internal/common/page_test.go` dan seluruh tes di `inte
 | `TestFreelist_read`, `TestFreelist_read_panics`, `TestFreelist_write`, `TestFreelist_E2E_HappyPath`, `TestFreelist_E2E_MultiSpanOverflows`, `TestFreelist_E2E_Reload`, `TestFreelist_E2E_SerDe_HappyPath`, `TestFreelist_E2E_SerDe_AcrossImplementations`, `Test_freelist_ReadIDs_and_getFreePageIDs` | Format baca/tulis lintas implementasi diuji oleh `scripts_same_as_go` dan `reads_and_rewrites_go_files`; tes terakhir menghasilkan 70.000 halaman bebas (melewati ambang `0xFFFF`) lalu Go membaca/check hasil Rust. `real_stats_db` menguji database stats pada empat ukuran halaman. |
 
 Tes dua allocator spesifik Go tidak diterapkan satu per satu karena Rust sengaja memakai satu struktur data berbeda. Padanan yang terlihat dari luar diuji melalui DB file dan hasil operasi yang sama; tes langsung allocator/parser baru lulus. Review independen tetap wajib sebelum merge.
+
+## Sparse overflow follow-up
+
+- The initial WIP test did not compile because its child called `db.begin()` on
+  an immutable binding. Changed it to mutable before the RED run; this was a
+  test compile fix, not a production change.
+- RED command (the test compiled after fixing its mutable binding):
+
+  ```sh
+  rtk proxy env RUSTUP_TOOLCHAIN=1.97 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-sparse-tmp GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-sparse-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh env CARGO_BUILD_JOBS=2 cargo test --manifest-path rust/Cargo.toml -p agh-bbolt --test db sparse_go_overflow_opens_under_a_bounded_address_space -- --exact --nocapture
+  ```
+
+  The Go oracle returned `empty root`; the Rust child then aborted with
+  `memory allocation of 536875008 bytes failed` (SIGABRT), so the test failed
+  for the expected production behavior.
+- After the prefix-read fix, the same exact test passed (outer test plus bounded
+  child; 0.35 s). `cargo test --manifest-path rust/Cargo.toml -p agh-bbolt
+  --all-targets -- --nocapture` passed: 9 unit, 15 DB, 4 gob, 1 ignored;
+  DB tests include the sparse case and 17 MiB page read/write; short DB fuzz
+  reported 3 files, 2,821 script lines, 0 differences, and gob reported 69,132
+  random streams, 0 differences.
+- These checks passed on the modified source:
+
+  ```sh
+  rtk proxy env RUSTUP_TOOLCHAIN=1.97 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh env CARGO_BUILD_JOBS=2 cargo fmt --manifest-path rust/Cargo.toml -p agh-bbolt -- --check
+  rtk proxy env RUSTUP_TOOLCHAIN=1.97 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh env CARGO_BUILD_JOBS=2 cargo clippy --manifest-path rust/Cargo.toml -p agh-bbolt --all-targets -- -D warnings
+  rtk proxy env RUSTUP_TOOLCHAIN=1.97 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh env CARGO_BUILD_JOBS=2 cargo check --manifest-path rust/Cargo.toml -p agh-bbolt --target aarch64-unknown-linux-gnu
+  ```
+- A new 600-second bbolt file-script fuzz and independent re-review are still
+  pending. Coordinator requested serialization while the DHCP 600-second fuzz
+  is running. Do not merge or call the scope complete until those are done.

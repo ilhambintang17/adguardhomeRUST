@@ -114,6 +114,13 @@ pub struct Db {
     lost: bool,
 }
 
+struct PageSpan {
+    header: [u8; page::HEADER],
+    offset: u64,
+    pages: u64,
+    len: u64,
+}
+
 impl Db {
     /// Opens or creates the database.  It waits for the lock of another process
     /// for `timeout`, or forever without one.
@@ -194,15 +201,14 @@ impl Db {
         }
     }
 
-    /// Reads a page and the ones that overflow from it.
-    fn read_page(&self, id: u64) -> Result<Vec<u8>> {
+    /// Checks the page header and describes its logical span without reading
+    /// overflow pages into memory.
+    fn read_page_span(&self, id: u64) -> Result<PageSpan> {
         const BAD: Error = Error::Corrupt("page out of bounds");
 
         if id < 2 || id >= self.meta.pgid {
             return Err(BAD);
         }
-        // `read_meta` checked that all pages below `pgid` are in the file.
-        let page_size = self.page_size();
         let offset = id.checked_mul(u64::from(self.meta.page_size)).ok_or(BAD)?;
         let mut header = [0; page::HEADER];
         self.disk.file.read_exact_at(&mut header, offset)?;
@@ -215,25 +221,69 @@ impl Db {
         if pages > self.meta.pgid - id {
             return Err(BAD);
         }
-        let page_count = usize::try_from(pages).map_err(|_| BAD)?;
-        let len = page_count.checked_mul(page_size).ok_or(BAD)?;
-        let end = offset
-            .checked_add(u64::try_from(len).map_err(|_| BAD)?)
+        let len = pages
+            .checked_mul(u64::from(self.meta.page_size))
             .ok_or(BAD)?;
+        let end = offset.checked_add(len).ok_or(BAD)?;
         if end > self.disk.file.metadata()?.len() {
             return Err(BAD);
         }
+
+        Ok(PageSpan {
+            header,
+            offset,
+            pages,
+            len,
+        })
+    }
+
+    /// Reads a prefix of a page's logical span.
+    fn read_page_prefix(&self, span: &PageSpan, len: usize) -> Result<Vec<u8>> {
+        const BAD: Error = Error::Corrupt("page out of bounds");
+
+        let len_u64 = u64::try_from(len).map_err(|_| BAD)?;
+        if len < page::HEADER || len_u64 > span.len {
+            return Err(BAD);
+        }
         let mut data = vec![0; len];
-        self.disk.file.read_exact_at(&mut data, offset)?;
+        data[..page::HEADER].copy_from_slice(&span.header);
+        if len > page::HEADER {
+            let offset = span.offset.checked_add(page::HEADER as u64).ok_or(BAD)?;
+            self.disk
+                .file
+                .read_exact_at(&mut data[page::HEADER..], offset)?;
+        }
 
         Ok(data)
     }
 
     /// Returns the node and the number of its pages.
     pub(crate) fn read_node(&self, id: u64) -> Result<(Node, u64)> {
-        let data = self.read_page(id)?;
+        const BAD: Error = Error::Corrupt("element out of its page");
 
-        Ok((page::parse(&data)?, (data.len() / self.page_size()) as u64))
+        let span = self.read_page_span(id)?;
+        let table_len = page::element_table_len(&span.header)?;
+        let table_len_u64 = u64::try_from(table_len).map_err(|_| BAD)?;
+        if table_len_u64 > span.len {
+            return Err(BAD);
+        }
+        let mut data = self.read_page_prefix(&span, table_len)?;
+        let required_len = page::required_len(&data)?;
+        let required_len_u64 = u64::try_from(required_len).map_err(|_| BAD)?;
+        if required_len_u64 > span.len {
+            return Err(BAD);
+        }
+        if required_len > data.len() {
+            let old_len = data.len();
+            data.resize(required_len, 0);
+            let offset = span
+                .offset
+                .checked_add(u64::try_from(old_len).map_err(|_| BAD)?)
+                .ok_or(BAD)?;
+            self.disk.file.read_exact_at(&mut data[old_len..], offset)?;
+        }
+
+        Ok((page::parse(&data)?, span.pages))
     }
 
     fn read_freelist(&self) -> Result<BTreeSet<u64>> {
@@ -247,23 +297,35 @@ impl Db {
             return Ok((2..self.meta.pgid).filter(|p| !used.contains(p)).collect());
         }
 
-        let data = self.read_page(self.meta.freelist)?;
-        if page::u16_at(&data, 8) != page::FREELIST {
+        let span = self.read_page_span(self.meta.freelist)?;
+        if page::u16_at(&span.header, 8) != page::FREELIST {
             return Err(BAD);
         }
-        let mut count = u64::from(page::u16_at(&data, 10));
-        let mut ids = &data[page::HEADER..];
-        if count == 0xFFFF {
-            count = page::u64_at(ids, 0);
-            ids = &ids[8..];
-        }
-        if count > ids.len() as u64 / 8 {
+        let short_count = page::u16_at(&span.header, 10);
+        let ids_offset = if short_count == 0xFFFF {
+            page::HEADER + 8
+        } else {
+            page::HEADER
+        };
+        let prefix = self.read_page_prefix(&span, ids_offset)?;
+        let count = if short_count == 0xFFFF {
+            page::u64_at(&prefix, page::HEADER)
+        } else {
+            u64::from(short_count)
+        };
+        let ids_len = count.checked_mul(8).ok_or(BAD)?;
+        let ids_len = usize::try_from(ids_len).map_err(|_| BAD)?;
+        let len = ids_offset.checked_add(ids_len).ok_or(BAD)?;
+        if u64::try_from(len).map_err(|_| BAD)? > span.len {
             return Err(BAD);
         }
+        let data = self.read_page_prefix(&span, len)?;
+        let ids = &data[ids_offset..];
+        let count = usize::try_from(count).map_err(|_| BAD)?;
 
         let mut free = BTreeSet::new();
-        let own = self.meta.freelist..self.meta.freelist + (data.len() / self.page_size()) as u64;
-        for i in 0..count as usize {
+        let own = self.meta.freelist..self.meta.freelist + span.pages;
+        for i in 0..count {
             let id = page::u64_at(ids, 8 * i);
             if id < 2 || id >= self.meta.pgid || own.contains(&id) || !free.insert(id) {
                 return Err(BAD);
@@ -741,9 +803,8 @@ impl Tx<'_> {
         };
 
         if self.db.meta.freelist != NO_FREELIST {
-            let old = self.db.read_page(self.db.meta.freelist)?;
-            self.pages
-                .release(self.db.meta.freelist, (old.len() / page_size) as u64)?;
+            let old = self.db.read_page_span(self.db.meta.freelist)?;
+            self.pages.release(self.db.meta.freelist, old.pages)?;
         }
         // Taking pages for the list only makes it shorter.
         let count = self.pages.avail.len() + self.pages.pending.len();
