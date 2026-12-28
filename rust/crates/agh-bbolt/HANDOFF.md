@@ -180,23 +180,31 @@ rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 AGH_FUZZ_SECS=600 AGH_FUZ
   No format cap or cumulative-range rejection was added.
 - Exact regression is GREEN: `repeated_large_overlap_opens_under_a_bounded_address_space`
   (outer test and limited child pass).
+- The limited child now opens the Go fixture's named bucket and calls
+  `tx.get(b"b", b"k")`; it asserts the returned value is exactly 1 MiB and
+  checks both endpoint bytes are `x`. The Go fixture likewise reads the key
+  and verifies the value length and endpoints before returning the oracle case.
+- Go oracle verification after this test change: `GOCACHE=/tmp/agh-bbolt-overlap-review-gocache
+  go test -count=1 ./rust/oracle/bbolt` passes (3 tests). The exact bounded
+  Rust test passes in 0.44 s, including its 256 MiB child.
 - After the fix, package `--all-targets` passes: 9 unit, 18 DB, 4 gob passed;
   1 gob fixture ignored. DB script smoke fuzz: 3 files/2,821 lines/0
-  differences; gob: 73,724 random streams/0 differences.
+  differences; gob: 71,706 random streams/0 differences.
 - `cargo fmt --all -- --check`, Clippy `-p agh-bbolt --all-targets -- -D
   warnings`, and `cargo check -p agh-bbolt --target aarch64-unknown-linux-gnu`
   pass on this source.
-- A new 600-second file-script fuzz is still required after this change. The
-  earlier 603.90-second PASS predates this fix; coordinator verification is
-  pending. Independent review of this allocation fix is also pending.
+- Post-final-change file-script fuzz PASS: seed `2026122601`, 569 files,
+  1,208,067 script lines, 0 differences, 602.07 s. Independent review and the
+  coordinator's rerun of this evidence remain pending.
 
 Commands for the new fixture and checks:
 
 ```sh
-rtk proxy env GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-ampl-gocache go test -count=1 ./rust/oracle/bbolt
-rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-ampl-tmp GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-ampl-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-bbolt --test db repeated_large_overlap_opens_under_a_bounded_address_space -- --exact --nocapture
-rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-ampl-tmp GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-ampl-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --manifest-path rust/Cargo.toml -p agh-bbolt --all-targets -- --nocapture
-rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo fmt --manifest-path rust/Cargo.toml --all -- --check
-rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo clippy --offline --manifest-path rust/Cargo.toml -p agh-bbolt --all-targets -- -D warnings
-rtk proxy env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo check --offline --manifest-path rust/Cargo.toml -p agh-bbolt --target aarch64-unknown-linux-gnu
+GOCACHE=/tmp/agh-bbolt-overlap-review-gocache rtk go test -count=1 ./rust/oracle/bbolt
+GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validation-tmp RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db repeated_large_overlap_opens_under_a_bounded_address_space -- --exact --nocapture
+GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validation-tmp RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --all-targets -- --nocapture
+RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo fmt --manifest-path rust/Cargo.toml -p agh-bbolt -- --check
+RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo clippy --offline --manifest-path rust/Cargo.toml -p agh-bbolt --all-targets -- -D warnings
+RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo check --offline --manifest-path rust/Cargo.toml -p agh-bbolt --target aarch64-unknown-linux-gnu
+GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validation-tmp AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
 ```

@@ -415,7 +415,11 @@ fn repeated_large_overlap_opens_under_a_bounded_address_space() {
     if let Some(path) = std::env::var_os(CHILD_PATH) {
         let mut db = common::open(Path::new(&path)).unwrap();
         let tx = db.begin().unwrap();
-        assert!(tx.buckets().unwrap().is_empty());
+        assert_eq!(tx.buckets().unwrap(), vec![b"b".to_vec()]);
+        let value = tx.get(b"b", b"k").unwrap().unwrap();
+        assert_eq!(value.len(), 1 << 20);
+        assert_eq!(value.first().copied(), Some(b'x'));
+        assert_eq!(value.last().copied(), Some(b'x'));
         return;
     }
 

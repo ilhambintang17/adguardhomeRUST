@@ -420,7 +420,11 @@ func dbOverlappingAmplification(a []string) (res []byte, err error) {
 	}()
 
 	err = db.View(func(tx *bbolt.Tx) error {
-		key, value := tx.Cursor().First()
+		bucket := tx.Bucket([]byte("b"))
+		if bucket == nil {
+			return fmt.Errorf("missing bucket b")
+		}
+		key, value := bucket.Cursor().First()
 		if string(key) != "k" || len(value) != 1<<20 || value[0] != 'x' || value[len(value)-1] != 'x' {
 			return fmt.Errorf("first entry: key %q, value len %d", key, len(value))
 		}
@@ -433,13 +437,16 @@ func dbOverlappingAmplification(a []string) (res []byte, err error) {
 func writeOverlappingAmplification(path string) error {
 	const pageSize = uint64(4096)
 	const rootID = uint64(2)
+	const leafID = rootID + 1
 	const count = uint64(1<<16 - 1)
 	const valueSize = uint64(1 << 20)
+	const bucketValueSize = uint64(16)
 
-	tableEnd := uint64(16) + count*16
-	spanBytes := tableEnd + 1 + valueSize
-	spanPages := (spanBytes + pageSize - 1) / pageSize
-	pgid := rootID + spanPages
+	rootKeyAt := uint64(32)
+	leafTableEnd := uint64(16) + count*16
+	leafSpanBytes := leafTableEnd + 1 + valueSize
+	leafSpanPages := (leafSpanBytes + pageSize - 1) / pageSize
+	pgid := leafID + leafSpanPages
 
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -450,23 +457,37 @@ func writeOverlappingAmplification(path string) error {
 		return err
 	}
 
-	root := make([]byte, spanPages*pageSize)
+	root := make([]byte, pageSize)
 	binary.LittleEndian.PutUint64(root[0:], rootID)
 	binary.LittleEndian.PutUint16(root[8:], 0x02) // Leaf page.
-	binary.LittleEndian.PutUint16(root[10:], uint16(count))
-	binary.LittleEndian.PutUint32(root[12:], uint32(spanPages-1))
-	keyAt := int(tableEnd)
+	binary.LittleEndian.PutUint16(root[10:], 1)
+	root[16] = 1 // Bucket entry.
+	binary.LittleEndian.PutUint32(root[20:], uint32(rootKeyAt-16))
+	binary.LittleEndian.PutUint32(root[24:], 1)
+	binary.LittleEndian.PutUint32(root[28:], uint32(bucketValueSize))
+	root[rootKeyAt] = 'b'
+	binary.LittleEndian.PutUint64(root[rootKeyAt+1:], leafID)
+
+	leaf := make([]byte, leafSpanPages*pageSize)
+	binary.LittleEndian.PutUint64(leaf[0:], leafID)
+	binary.LittleEndian.PutUint16(leaf[8:], 0x02) // Leaf page.
+	binary.LittleEndian.PutUint16(leaf[10:], uint16(count))
+	binary.LittleEndian.PutUint32(leaf[12:], uint32(leafSpanPages-1))
+	keyAt := int(leafTableEnd)
 	for i := uint64(0); i < count; i++ {
 		at := 16 + int(i*16)
-		binary.LittleEndian.PutUint32(root[at+4:], uint32(keyAt-at))
-		binary.LittleEndian.PutUint32(root[at+8:], 1)
-		binary.LittleEndian.PutUint32(root[at+12:], uint32(valueSize))
+		binary.LittleEndian.PutUint32(leaf[at+4:], uint32(keyAt-at))
+		binary.LittleEndian.PutUint32(leaf[at+8:], 1)
+		binary.LittleEndian.PutUint32(leaf[at+12:], uint32(valueSize))
 	}
-	root[keyAt] = 'k'
+	leaf[keyAt] = 'k'
 	for i := keyAt + 1; i < keyAt+1+int(valueSize); i++ {
-		root[i] = 'x'
+		leaf[i] = 'x'
 	}
 	if _, err := f.WriteAt(root, int64(rootID*pageSize)); err != nil {
+		return err
+	}
+	if _, err := f.WriteAt(leaf, int64(leafID*pageSize)); err != nil {
 		return err
 	}
 
