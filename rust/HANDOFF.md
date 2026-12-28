@@ -86,3 +86,10 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Instruksi pengguna terbaru menetapkan tepat 3 subagent aktif dan mengesampingkan angka 5 pada prompt lama. Tiga agen aktif: DHCP di `prep-dhcp`, bbolt di `s-bbolt`, DNSCrypt di `s5-dnscrypt`.
 - Tugas aktif: DHCP menjalankan dan memperbaiki regresi opsi DHCPv6 lalu fuzz 600 detik pasca-perubahan; bbolt membuktikan/memperbaiki alokasi sparse overflow tanpa batas format sembarang; DNSCrypt menambah fuzz UDP timed dan menutup kasus peta tes.
 - Tidak ada scope baru yang digabung. Klaim PASS dari agen menunggu verifikasi koordinator; setelah agen selesai, alihkan slot ke review independen atau scope terbuka berikutnya.
+
+## Resume koordinator 2026-12-28: posisi live terbaru
+
+- Tiga slot aktif: Scope 7 filtering author di `.worktrees/prep-runtime`; writer integrasi DNSProxy di `.worktrees/s3-dnsproxy` untuk P1 wrapper error context; DNSCrypt author di `.worktrees/s5-dnscrypt` menjalankan UDP+TCP differential fuzz 600 detik. bbolt author telah selesai; hasil sparse test dan all-targets suite sudah dijalankan ulang koordinator, sementara fuzz 600 detik dan review bersih belum ada.
+- DHCPv6 ORO regression lulus saat dijalankan ulang koordinator. Fuzz 600 detik hanya tercatat sebagai klaim agen sampai koordinator mengulanginya. DHCP veth tetap izin-blocked oleh port UDP 67/547 menurut PROMPT.md §11.
+- Reviewer menemukan bahwa `agh-dnscrypt` kini menambah konteks Go pada error fetch dan decrypt, tetapi `agh-dnsproxy` menambahnya sekali lagi. Tes langsung helper DNSProxy membuktikan teks Go persis sebelum merge; verifikasi jalur lintas-crate penuh dilakukan setelah commit DNSCrypt tersedia pada branch integrasi.
+- Tidak ada scope baru yang digabung. Pertahankan tepat tiga subagent aktif, isi slot begitu satu selesai, dan verifikasi ulang semua klaim PASS sebagai koordinator.

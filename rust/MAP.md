@@ -36,3 +36,15 @@ Instruksi pengguna terbaru: tepat 3 subagent aktif; instruksi lima agen dalam do
 | 3 | `s5-dnscrypt` | Tambah fuzz UDP ke loop timed, tutup kasus Go-map yang bisa dijangkau, lalu jalankan fuzz 600 detik. |
 
 Gate awal setelah stop: exit 101 (156 lulus, 7 gagal, 1 ignored, 16 suite); 7 kegagalan DNSCrypt socket/listener `Operation not permitted` di sandbox standar. Bukti lengkap ada di `REPORT.md`; gate belum PASS.
+
+## Posisi live setelah verifikasi koordinator 2026-12-28
+
+| Scope | Worktree/commit | Bukti terbaru dan sisa |
+|---|---|---|
+| 3b bbolt | `s-bbolt` `f318a3ec` | Koordinator menjalankan all-targets: 9 unit, 15 DB, 4 gob PASS; 1 ignored, 0 gagal. Sparse overflow, 17 MiB page, DB differential 2.821 baris, gob 71.073 stream semuanya 0 beda. Fuzz 600 detik dan review bersih masih terbuka. |
+| 5 DNSCrypt | `s5-dnscrypt` `d63fc2c9` | UDP masuk ke loop fuzz timed; reviewer menemukan wrapper error konteks DNSProxy ganda. Fuzz 600 detik berjalan; merge ditahan sampai campaign dan regresi helper wrapper selesai. |
+| 5 DNSProxy integrasi | `s3-dnsproxy` `d629b267` | Penulis membuat tes helper RED→GREEN untuk memastikan wrapper tidak mengulang konteks `fetching cert:` dan `exchanging: decrypting response:`. Jalur lintas-crate penuh menunggu merge DNSCrypt. |
+| 6 DHCP | `prep-dhcp` `eb4f72fe`, docs `c8e0ed28` | Koordinator mengulang tes DHCPv6 ORO: PASS 1/1. Fuzz 600 detik masih perlu rerun koordinator. Veth UDP 67/547 BLOCKED izin §11. |
+| 7 filtering | `prep-runtime` `508b9f06` | Agen sedang memverifikasi perilaku terhadap oracle Go dan gap Scope 7. Fuzz, review, RSS, dan gate akhir belum diverifikasi koordinator. |
+
+Tepat tiga agen aktif: filtering, DNSProxy wrapper fix, dan DNSCrypt fuzz. Klaim PASS tetap harus dijalankan ulang koordinator; lihat detail dan command di `REPORT.md`.
