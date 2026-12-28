@@ -208,3 +208,107 @@ RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adg
 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo check --offline --manifest-path rust/Cargo.toml -p agh-bbolt --target aarch64-unknown-linux-gnu
 GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validation-tmp AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
 ```
+
+## On-demand value read follow-up (2026-12-28)
+
+- Added a Go-readable sparse database whose root leaf contains bucket `b` and
+  an unrelated 512 MiB value under key `z`. The Go oracle opens it and reads
+  `b/k = v` without touching the sparse value range.
+- `go test -count=1 ./rust/oracle/bbolt` passes after adding the fixture and
+  `sparse_unrelated_large_value_lookup_uses_bounded_memory` Rust regression.
+  The Rust regression runs in a child with a 256 MiB address-space limit and
+  checks bucket listing and `get(b, k)`.
+- Test-first evidence on `59b86762`: the Rust child aborted while allocating
+  `536870930` bytes (SIGABRT); the parent test failed on child status. The Go
+  oracle passed. This reproduced the unrelated-value allocation without
+  weakening the test.
+- `find_page` now binary-searches by reading only the key ranges Go's cursor
+  compares, then reads the selected key/value ranges. Checked addition and
+  logical page-span bounds remain in place for every range it reads. It does
+  not reject values by size; any selected value whose descriptor fits its
+  Go-readable page span remains supported. `walk_bucket_names` reads bucket
+  names without materializing ordinary values and records every page in each
+  overflow span so duplicate/overlapping page use remains an error.
+- Corrupt descriptors extending beyond their logical page span are rejected
+  by Rust as `Corrupt`. bbolt v1.5.1's `UnsafeByteSlice` does not itself check
+  page bounds and can address adjacent mapped bytes for malformed files; that
+  unsafe malformed-file behavior is not treated as a stable Go parity case.
+  The differential fixture remains a valid Go-readable database with all
+  ranges inside the declared root span.
+- Focused Rust GREEN after the source fix: exact
+  `sparse_unrelated_large_value_lookup_uses_bounded_memory` passes in 0.34 s,
+  including its 256 MiB child. Go oracle `go test -count=1
+  ./rust/oracle/bbolt` passes (4 tests). Package gates after the final source
+  change: `cargo clippy -p agh-bbolt --all-targets -- -D warnings` passes;
+  `cargo test -p agh-bbolt --all-targets -- --nocapture` passes (9 unit, 19
+  DB, 4 gob; 1 ignored); `cargo fmt -p agh-bbolt -- --check` passes after
+  formatting; `cargo check -p agh-bbolt --target aarch64-unknown-linux-gnu`
+  passes. All were run through `rust/tools/slot.sh` with toolchain 1.97 and
+  two build jobs.
+- Post-fix file-script fuzz on source commit `629cd9d1`: 601.83 s, seed
+  `2026122601`, 453 files, 959301 script lines, 0 differences. Exact command:
+
+  ```sh
+  RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 GOCACHE="$PWD/rust/target/bbolt-lazy-gocache" TMPDIR="$PWD/rust/target/bbolt-lazy-fuzz-tmp" AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
+  ```
+
+## NO_FREELIST sparse unrelated-value regression (2026-12-28)
+
+- Added a Go-readable 512 MiB sparse unrelated-value fixture whose meta page
+  stores `NO_FREELIST`, plus a Go oracle test and a Rust bounded-child test.
+- Go oracle verified with
+  `GOCACHE="$PWD/rust/target/bbolt-nofreelist-gocache" go test -count=1
+  ./rust/oracle/bbolt`: PASS (`ok`, 0.008 s after the source fix).
+- Test-first RED on the prior source: the child aborted at the 256 MiB limit
+  trying to allocate 536,870,930 bytes; the exact outer test failed on child
+  SIGABRT. Before the source change, the first attempt lacked the worktree-local
+  GOCACHE and failed to build its Go oracle; the recorded RED is the rerun with
+  the local cache.
+- `walk_pages` now reads the page descriptor table directly. It checks every
+  branch key and leaf key/value range against the logical page span without
+  reading those contents. It follows branch child IDs and reads only
+  bucket-entry values needed to recurse; ordinary values are not materialized
+  while rebuilding the freelist.
+- The exact Rust bounded-child test passes after the change (outer and child
+  each 1/1). `cargo test -p agh-bbolt --all-targets -- --nocapture` passes (9
+  unit, 20 DB, 4 gob; 1 ignored). `cargo fmt -p agh-bbolt -- --check`, Clippy
+  `-D warnings`, and `cargo check -p agh-bbolt --target
+  aarch64-unknown-linux-gnu` pass. These Rust commands ran through the
+  root-worktree `rust/tools/slot.sh` with toolchain 1.97 and two build jobs;
+  `.worktrees/s-bbolt` predates `rust/tools/slot.sh`.
+- The 601.15-second fuzz result above was run before the final all-descriptor
+  range-validation change and does not cover the current source. Fresh
+  post-validation differential fuzz PASS: 600.65 s, seed `2026122601`, 525
+  files, 1,112,148 script lines, 0 differences. Exact command:
+
+  ```sh
+  GOCACHE="$PWD/rust/target/bbolt-nofreelist-gocache" TMPDIR="$PWD/rust/target/bbolt-nofreelist-tmp" AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
+  ```
+
+## NO_FREELIST bucket-value header regression (2026-12-28)
+
+- Added a Go-readable sparse database with `NO_FREELIST` and a bucket-flagged
+  root entry `z` whose 512 MiB sparse value begins with a valid 16-byte
+  non-inline bucket header. The Go oracle opens the file and reads `b/k = v`.
+- `go test -count=1 ./rust/oracle/bbolt` passes after adding the fixture.
+- Rust regression:
+  `sparse_bucket_value_no_freelist_opens_under_a_bounded_address_space`
+  opens the fixture in a 256 MiB child, checks bucket names `b,z`, and reads
+  `b/k = v`. Test-first RED on `4144539c` aborted while allocating 536,870,912
+  bytes; the outer test exited 101. The Go oracle passed first.
+- `walk_pages` now reads only the 16-byte header for non-inline bucket values.
+  For inline buckets it reads the inline page header and descriptor table,
+  validates every key/value range against both inline and page spans, and
+  reads only nested bucket headers needed for page traversal. Ordinary values
+  remain unread during freelist rebuild.
+- Exact bounded-child GREEN passes (outer and 256 MiB child). Package
+  `--all-targets` passes (9 unit, 21 DB, 4 gob; 1 ignored), fmt check passes,
+  Clippy `-D warnings` passes, and the package AArch64 check passes. All Rust
+  commands used `rust/tools/slot.sh`, toolchain 1.97, and two build jobs.
+- Fresh post-fix file-script differential fuzz on source commit `fab1f33a`
+  passes: 609.43 s, seed `2026122601`, 503 files, 1,061,441 script lines,
+  0 differences/errors. Exact command:
+
+  ```sh
+  rtk env AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-bucket-p2-tmp GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/s-bbolt/rust/target/bbolt-bucket-p2-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
+  ```

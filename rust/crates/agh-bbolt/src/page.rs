@@ -7,10 +7,10 @@ use std::sync::Arc;
 use crate::{Error, Result};
 
 pub(crate) const HEADER: usize = 16;
-const ELEMENT: usize = 16;
+pub(crate) const ELEMENT: usize = 16;
 
-const BRANCH: u16 = 0x01;
-const LEAF: u16 = 0x02;
+pub(crate) const BRANCH: u16 = 0x01;
+pub(crate) const LEAF: u16 = 0x02;
 pub(crate) const META: u16 = 0x04;
 pub(crate) const FREELIST: u16 = 0x10;
 
