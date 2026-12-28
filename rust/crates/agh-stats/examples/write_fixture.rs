@@ -15,6 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         limit: Duration::from_secs(24 * 3600),
         enabled: true,
         ignored: IgnoreEngine::new(Vec::new(), false)?,
+        ignored_nil: true,
         should_count_client: Box::new(|_| true),
         unit_id: Some(Box::new(|| 500_000)),
     })?;

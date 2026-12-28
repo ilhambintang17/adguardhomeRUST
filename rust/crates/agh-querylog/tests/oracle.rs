@@ -40,6 +40,7 @@ fn log() -> &'static QueryLog {
             enabled: true,
             file_enabled: true,
             anonymize_client_ip: false,
+            ignored_nil: true,
             ignored: IgnoreEngine::new(Vec::new(), false).unwrap(),
             find_client: Some(Box::new(|ids| {
                 let clients = CLIENTS.lock().unwrap();
@@ -807,6 +808,7 @@ fn fixed_cases() -> String {
         r#"{"enabled":true}"#,
         r#"{"enabled":true,"anonymize_client_ip":true}"#,
         r#"{"enabled":true,"anonymize_client_ip":true,"interval":3600000}"#,
+        r#"{"enabled":true,"anonymize_client_ip":true,"interval":3600000,"ignored":[]}"#,
         r#"{"enabled":true,"anonymize_client_ip":true,"interval":3600000,"ignored":null}"#,
         r#"{"enabled":true,"anonymize_client_ip":true,"interval":3600000,"ignored":["a","A"]}"#,
         r#"{"enabled":1}"#,

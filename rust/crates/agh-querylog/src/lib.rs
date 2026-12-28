@@ -102,6 +102,8 @@ pub struct Config {
     pub file_enabled: bool,
     pub anonymize_client_ip: bool,
     pub ignored: IgnoreEngine,
+    /// Whether the initial Go ignored-list value was nil rather than empty.
+    pub ignored_nil: bool,
     pub find_client: Option<Box<FindClient>>,
 }
 
@@ -192,7 +194,7 @@ impl QueryLog {
                     file_enabled: config.file_enabled,
                     anonymize_client_ip: config.anonymize_client_ip,
                     ignored: Arc::new(config.ignored),
-                    ignored_nil: false,
+                    ignored_nil: config.ignored_nil,
                 },
                 buffer: VecDeque::new(),
                 flush_pending: false,

@@ -42,6 +42,7 @@ fn log(mem_size: usize, file_enabled: bool, ignored: &[&str]) -> QueryLog {
         enabled: true,
         file_enabled,
         anonymize_client_ip: false,
+        ignored_nil: ignored.is_empty(),
         ignored: IgnoreEngine::new(ignored, enabled).unwrap(),
         find_client: Some(Box::new(|ids| {
             Ok(ids.iter().find_map(|&id| match id {

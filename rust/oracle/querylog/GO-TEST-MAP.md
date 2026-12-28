@@ -13,6 +13,7 @@
 | `TestQLogReader`, `TestQLogReader_ReadNext` | unit `reads_every_line_of_every_file` |
 | `TestQueryLog` | oracle `add` and `search`; core `memory_keeps_the_newest_entries` |
 | Initial `GET /control/querylog/config` | first fixed `initial_config` oracle call before any update; Go's nil ignored slice encodes as `null`. Rust regression is added but remains unrun. |
+| Explicit empty `ignored` config | fixed `config` oracle body with `"ignored":[]`; PUT then GET must preserve `[]`, distinct from the initial nil list. |
 | `TestQueryLogOffsetLimit` | core `bad_parameters_and_pagination`; oracle |
 | `TestQueryLogMaxFileScanEntries` | core `scans_at_most_50000_records_without_pagination`; `file_scan_test.go` |
 | `TestQueryLogFileDisabled` | core `memory_keeps_the_newest_entries` |

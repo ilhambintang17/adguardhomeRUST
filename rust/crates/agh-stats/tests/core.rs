@@ -34,6 +34,7 @@ fn open(path: &Path, limit: u64, id: &Arc<AtomicU32>) -> Stats {
         limit: Duration::from_secs(limit * 3600),
         enabled: true,
         ignored: IgnoreEngine::new(Vec::new(), false).unwrap(),
+        ignored_nil: true,
         should_count_client: Box::new(|_| true),
         unit_id: Some(Box::new(move || id.load(Ordering::Relaxed))),
     })

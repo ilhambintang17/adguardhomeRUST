@@ -38,6 +38,7 @@ fn open(path: &Path, id: u32, limit: u64, enabled: bool, ignored: &str) -> Stats
         limit: Duration::from_secs(limit * 3600),
         enabled,
         ignored: IgnoreEngine::new(list, ignore_enabled).unwrap(),
+        ignored_nil: ignored == "-",
         should_count_client: Box::new(|ids| !ids.iter().any(|s| s.starts_with('x'))),
         unit_id: Some(Box::new(move || id)),
     })

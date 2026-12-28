@@ -108,6 +108,8 @@ pub struct Config {
     pub limit: Duration,
     pub enabled: bool,
     pub ignored: IgnoreEngine,
+    /// Whether the initial Go ignored-list value was nil rather than empty.
+    pub ignored_nil: bool,
     pub should_count_client: Box<ShouldCountClient>,
     /// [`hour_id`] when there is none.
     pub unit_id: Option<Box<UnitIdGen>>,
@@ -233,7 +235,7 @@ impl Stats {
                     limit: config.limit,
                     enabled: config.enabled,
                     ignored: Arc::new(config.ignored),
-                    ignored_nil: false,
+                    ignored_nil: config.ignored_nil,
                 },
                 current,
             }),
@@ -401,8 +403,8 @@ fn begin_then_rotate<T>(
     id: u32,
     begin: impl FnOnce() -> Result<T, Error>,
 ) -> Result<(T, Unit), Error> {
-    let old = std::mem::replace(&mut state.current, Unit::new(id));
     let tx = begin()?;
+    let old = std::mem::replace(&mut state.current, Unit::new(id));
 
     Ok((tx, old))
 }
