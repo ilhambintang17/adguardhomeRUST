@@ -355,3 +355,10 @@ Review independen `39b9c25f`: tanpa P1, tak ada jalan pintas sepihak antara `gos
 - Scope7 check_host campaign seed `2026122802` berjalan pada worktree HEAD `77c35578`; agent memperkirakan enam menit elapsed tanpa mismatch. Hasil final belum ada.
 - Independent reviewer untuk DNSCrypt delta `fc8ba86d` memberi `MERGE`: test synthetic 124-byte layout cocok dengan v0.0.3 offsets; Go unmarshal memeriksa serial/construction/dates, oracle round-trips wire, dan external fixture/signature tidak disalin. Reviewer tidak meninjau seluruh crate dan tidak menjalankan Cargo. Package gates dan fuzz tetap open.
 - Koordinator memperbaiki ADR-016 agar mencatat port YAML `go.yaml.in/yaml/v4` yang benar pada `agh-config`, dan menambahkan tiga perbedaan YAML yang sudah dicatat di crate HANDOFF ke `KNOWN_BUGS.md`. Perubahan ini dokumentasi saja; belum dikomit dan tidak mengubah runtime.
+
+## Update lane berikutnya
+
+- Scope9 latest HEAD `a6c81e47` menambahkan tes-only valid stats PUT `ignored:null`→GET, bersama Go baseline/map/HANDOFF. Tidak ada source production change. Re-review independen sedang berjalan; Rust test belum dijalankan karena Scope7 sedang memegang Cargo.
+- DHCP latest HEAD `faa77fea` menambah `Step::Lookup` IPv6 setelah static lease handshake pada test-only case. Ini mengubah fixture Rust setelah klaim focused 1/1 pada `25cc93f`; hasil lama tidak mencakup lookup baru dan tidak memenuhi verifikasi commit ini. Koordinator harus rerun exact test nanti. DHCP author menunggu lane dan no veth/low-port test ran.
+- Scope7 `check_host` fuzz seed `2026122802` masih berjalan pada `77c35578`, sekitar 8 menit elapsed pada laporan agen, tanpa mismatch sejauh itu. Tunggu 600 detik penuh dan minta hitungan final; hasil belum PASS coordinator.
+- Root `rust-rewrite` HEAD `8986ad86`; `prep-config` yang tadinya tertinggal telah di-fast-forward agar sama dengan root. Scope4 Go baseline coordinator PASS, tetapi Rust test/review/fuzz tetap open.
