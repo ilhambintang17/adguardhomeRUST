@@ -499,6 +499,54 @@ fn sparse_unrelated_large_value_lookup_uses_bounded_memory() {
     );
 }
 
+/// Opening a no-freelist Go database must not materialize unrelated values
+/// while rebuilding the free-page set.
+#[test]
+fn sparse_unrelated_large_value_no_freelist_opens_under_a_bounded_address_space() {
+    const CHILD_PATH: &str = "AGH_BBOLT_SPARSE_NOFREELIST_CHILD_PATH";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let mut db = common::open(Path::new(&path)).unwrap();
+        let tx = db.begin().unwrap();
+        assert_eq!(tx.buckets().unwrap(), vec![b"b".to_vec()]);
+        assert_eq!(tx.get(b"b", b"k").unwrap(), Some(b"v".to_vec()));
+        return;
+    }
+
+    let dir = TempDir::new("sparse-no-freelist-unrelated-value");
+    let path = dir.file("go-sparse-no-freelist-unrelated-value.db");
+    let mut go = Oracle::start();
+    assert_eq!(
+        go.call(
+            "sparse_unrelated_nofreelist",
+            &[path.as_os_str().as_encoded_bytes()],
+        )
+        .unwrap(),
+        b"bucket b key k value v\n"
+    );
+    drop(go);
+
+    // Db::open rebuilds the free-page set for this valid NO_FREELIST file.
+    // The unrelated 512 MiB value must not be allocated in the child.
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 262144 || exit 97; exec \"$@\"")
+        .arg("sh")
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sparse_unrelated_large_value_no_freelist_opens_under_a_bounded_address_space",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(CHILD_PATH, &path)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "bounded sparse no-freelist child exited {status}"
+    );
+}
+
 #[test]
 fn open_errors() {
     let dir = TempDir::new("open");

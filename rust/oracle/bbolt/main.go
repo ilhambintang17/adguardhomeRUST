@@ -14,19 +14,20 @@ import (
 )
 
 var funcs = map[string]func(a []string) (res []byte, err error){
-	"apply":            dbApply,
-	"dump":             dbDump,
-	"hold":             dbHold,
-	"nested":           dbNested,
-	"amplify":          dbOverlappingAmplification,
-	"overlap":          dbOverlappingRanges,
-	"repage":           dbRepage,
-	"sparse":           dbSparseOverflow,
-	"sparse_unrelated": dbSparseUnrelatedValue,
-	"release":          dbRelease,
-	"dec":              gobDecode,
-	"enc":              gobEncode,
-	"samples":          gobSamples,
+	"apply":                       dbApply,
+	"dump":                        dbDump,
+	"hold":                        dbHold,
+	"nested":                      dbNested,
+	"amplify":                     dbOverlappingAmplification,
+	"overlap":                     dbOverlappingRanges,
+	"repage":                      dbRepage,
+	"sparse":                      dbSparseOverflow,
+	"sparse_unrelated":            dbSparseUnrelatedValue,
+	"sparse_unrelated_nofreelist": dbSparseUnrelatedNoFreelistValue,
+	"release":                     dbRelease,
+	"dec":                         gobDecode,
+	"enc":                         gobEncode,
+	"samples":                     gobSamples,
 }
 
 func must[T any](v T, err error) (res T) {

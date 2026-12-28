@@ -251,3 +251,14 @@ GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validat
   ```sh
   RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 GOCACHE="$PWD/rust/target/bbolt-lazy-gocache" TMPDIR="$PWD/rust/target/bbolt-lazy-fuzz-tmp" AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 rtk sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture
   ```
+
+## NO_FREELIST sparse unrelated-value regression (2026-12-28)
+
+- Added a Go-readable 512 MiB sparse unrelated-value fixture whose meta page
+  stores `NO_FREELIST`, plus a Go oracle test and a Rust bounded-child test.
+- Go oracle verified with
+  `GOCACHE="$PWD/rust/target/bbolt-nofreelist-gocache" go test -count=1
+  ./rust/oracle/bbolt`: PASS (`ok`, 0.007 s).
+- The Rust RED test, open-time lazy traversal fix, post-fix fuzz, and package
+  gates are pending the coordinator's Cargo lane. No Rust build or test has
+  been run for this follow-up.

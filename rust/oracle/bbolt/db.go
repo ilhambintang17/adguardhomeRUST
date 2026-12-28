@@ -272,8 +272,16 @@ func dbSparseOverflow(a []string) (res []byte, err error) {
 // and an unrelated 512 MiB value. A lookup in the bucket should not read that
 // value.
 func dbSparseUnrelatedValue(a []string) (res []byte, err error) {
+	return dbSparseUnrelatedValueWithFreelist(a, true)
+}
+
+func dbSparseUnrelatedNoFreelistValue(a []string) (res []byte, err error) {
+	return dbSparseUnrelatedValueWithFreelist(a, false)
+}
+
+func dbSparseUnrelatedValueWithFreelist(a []string, withFreelist bool) (res []byte, err error) {
 	path := string(unhex(a[0]))
-	if err := writeSparseUnrelatedValue(path); err != nil {
+	if err := writeSparseUnrelatedValue(path, withFreelist); err != nil {
 		return nil, err
 	}
 
@@ -302,12 +310,10 @@ func dbSparseUnrelatedValue(a []string) (res []byte, err error) {
 	return []byte("bucket b key k value v\n"), err
 }
 
-func writeSparseUnrelatedValue(path string) error {
+func writeSparseUnrelatedValue(path string, withFreelist bool) error {
 	const (
 		pageSize     = uint64(4096)
 		rootID       = uint64(2)
-		bucketLeafID = uint64(3)
-		freeID       = uint64(4)
 		valueSize    = uint64(512 << 20)
 		rootTableEnd = uint64(16 + 2*16)
 	)
@@ -315,8 +321,12 @@ func writeSparseUnrelatedValue(path string) error {
 	const rootSpanBytes = rootTableEnd + 1 + 16 + 1 + valueSize
 	const rootPages = (rootSpanBytes + pageSize - 1) / pageSize
 	const bucketRootID = rootID + rootPages
-	const freelistID = bucketRootID + 1
-	const pgid = freelistID + 1
+	freelistID := ^uint64(0)
+	pgid := bucketRootID + 1
+	if withFreelist {
+		freelistID = bucketRootID + 1
+		pgid = freelistID + 1
+	}
 
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -368,11 +378,13 @@ func writeSparseUnrelatedValue(path string) error {
 		return err
 	}
 
-	free := make([]byte, pageSize)
-	binary.LittleEndian.PutUint64(free[0:], freelistID)
-	binary.LittleEndian.PutUint16(free[8:], 0x10) // Freelist page.
-	if err := writeAt(free, int64(freelistID*pageSize)); err != nil {
-		return err
+	if withFreelist {
+		free := make([]byte, pageSize)
+		binary.LittleEndian.PutUint64(free[0:], freelistID)
+		binary.LittleEndian.PutUint16(free[8:], 0x10) // Freelist page.
+		if err := writeAt(free, int64(freelistID*pageSize)); err != nil {
+			return err
+		}
 	}
 
 	for id := uint64(0); id < 2; id++ {

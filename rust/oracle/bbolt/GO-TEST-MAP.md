@@ -20,6 +20,15 @@ allocation. After the lazy lookup fix, the exact test passes in 0.34 s,
 including the bounded child. The Rust assertion covers both `tx.buckets()` and
 `tx.get(b, k)`, so bucket listing also avoids loading the ordinary value.
 
+`dbSparseUnrelatedNoFreelistValue` writes the same sparse database with the
+meta freelist set to `NO_FREELIST`. The Go test verifies that Go reads
+`b/k = v`; it passed with `go test -count=1 ./rust/oracle/bbolt`. Rust's
+`sparse_unrelated_large_value_no_freelist_opens_under_a_bounded_address_space`
+is prepared to check the same result in a 256 MiB child. This exercises
+`Db::open`'s free-page rebuild as well as bucket listing and lookup, without
+allocating the unrelated 512 MiB value. Its Rust RED run and source fix are
+pending a Cargo lane.
+
 The disk lookup compares only branch/leaf key ranges needed for binary search,
 then reads the selected key and value. Checked arithmetic and logical
 page-span bounds remain for those accessed ranges, with no maximum value-size
