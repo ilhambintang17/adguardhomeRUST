@@ -1090,6 +1090,9 @@ fn v6_static_lease_solicit_and_request_match_go() -> Res {
         Step::V6(v6(1, 1, None, &solicit_options)),
         Step::V6(v6(3, 1, Some(server_duid()), &request_options)),
         Step::Leases,
+        // The application only resolves host/IP lookups through DHCPv4, but
+        // its MAC lookup also consults DHCPv6 leases.
+        Step::Lookup("2001:db8::5", "static-six"),
     ];
 
     check(&[(config, None, steps)], &mut Seen::default())

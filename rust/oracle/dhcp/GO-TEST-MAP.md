@@ -36,9 +36,9 @@ Case names refer to `legacy_test.go`; their full output is in
 | `TestV6GetLease` | Partial: Go-only `v6_solicit_request`, `v6_bound_transitions`; Rust wire parity covers initial SOLICIT, matching REQUEST, static/dynamic RENEW, and wrong-Server-ID silence in `legacy_v6_*` tests. `v6_static_lease_solicit_and_request_match_go` ports static-lease SOLICIT→REQUEST and final lease state; focused test PASS 1/1 (34.39 s, agent run; coordinator rerun pending). Passing Rust full-wire regressions cover expired dynamic Confirm (`legacy_v6_confirm_with_expired_dynamic_lease_matches_go_wire`) and no-lease Confirm (`legacy_v6_confirm_without_lease_returns_empty_reply_like_go`). Valid DUID-LLT extraction, no-IA_NA `ADGH` fallback, Rapid Commit echo, unsupported-DUID outer replies, malformed options, and relay peer EUI-64 MAC selection (`relay_peer_eui64_overrides_duid_mac_like_go`) pass. The full Go lease-table test matrix remains partial. |
 | `TestV6GetDynamicLease` | Partial: `v6_exhaustion_and_reclaim`; `legacy_v6_renewal_and_server_id_policy_match_go` and the `legacy_v6` unit test pass dynamic renewal wire/expiry checks. |
 | `TestIP6InRange` | Exception: private helper; no direct case. |
-| `TestV6_FindMACbyIP` | Partial: `lookup` step on one active v6 lease. |
-| `TestV6Server_HostByIP` | Partial: the application-level `HostByIP` returns "" for IPv6; the `v6Server` method is not reachable through it. |
-| `TestV6Server_IPByHost` | Partial: `IPByHost` of the application only consults DHCPv4. |
+| `TestV6_FindMACbyIP` | Partial: `v6_static_lease_solicit_and_request_match_go` exercises `mac_by_ip` on one active static v6 lease; the expired dynamic and absent-address table cases remain unrepresented. |
+| `TestV6Server_HostByIP` | Partial: the same test asserts that application-level `HostByIP` returns `""` for an IPv6 address, as the Go wrapper explicitly does; the direct `v6Server` method matrix remains inaccessible through the application oracle. |
+| `TestV6Server_IPByHost` | Partial: the same test asserts that application-level `IPByHost` remains v4-only; the direct `v6Server` method matrix remains inaccessible through the application oracle. |
 | `TestCreateICMPv6RAPacket` | Exception: Router Advertisement, not DHCP; no oracle. |
 | `TestV4Server_leasing` | Partial: discover/request, static and dynamic selection, hostname conflict; not the Go table. |
 | `TestV4Server_AddRemove_static` | Partial: `v4_http_static_lifecycle`; change notifications recorded in `notify`. |

@@ -135,9 +135,11 @@ PATH: ...`, `writing db: ...`); `database_io_errors_match_go` failed before.
   `internal/dhcpsvc` 1.039 s). This is Go baseline evidence only; it does not
   verify Rust parity or revalidate the old Rust fuzz claim.
 - Added `v6_static_lease_solicit_and_request_match_go` for the static lease
-  SOLICIT→REQUEST behavior from `TestV6GetLease`, and updated the corresponding
-  test map. Focused Rust command through `rust/tools/slot.sh`:
+  SOLICIT→REQUEST behavior from `TestV6GetLease`, then extended it to verify
+  application lookup semantics for a static IPv6 lease. Focused Rust command
+  through `rust/tools/slot.sh` before the lookup step was added:
   `cargo test --offline --manifest-path rust/Cargo.toml -p agh-dhcp --test
   service v6_static_lease_solicit_and_request_match_go -- --exact --nocapture`
   → PASS 1/1, 34.39 s, 13 filtered out, no mismatch. No production source was
-  changed; package gates and independent review remain open.
+  changed. The added `Step::Lookup` has not run yet; package gates and
+  independent review remain open.
