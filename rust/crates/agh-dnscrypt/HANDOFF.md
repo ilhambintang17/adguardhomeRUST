@@ -269,6 +269,11 @@ gate or workspace result is implied by this test.
   in a namespace exposing only its up `lo`. The namespace run used
   `unshare -Urnm` with `ip link set lo up`; `ip -o link show` listed only `lo`
   (`LOOPBACK,UP,LOWER_UP`). No host interface was changed.
+- The Rust IPv6 integration test requires the same isolated, only-`lo`
+  namespace. Run the focused Rust test and the full package `--all-targets`
+  command inside the exact wrapper below; running either outside it is expected
+  to fail because the Go oracle rejects wildcard binds on a network with other
+  interfaces. Do not skip or relax the source/wire assertions.
 - Go evidence after this test change:
   `go test -count=1 -run '^(TestSyntheticCertificateFixedFieldsMatchGoWireOffsets|TestSharedServerIPv6WildcardBindIsLoopbackOnly)$' ./rust/oracle/dnscrypt`
   passed on the host (0.005 s; wildcard rejection path), and
@@ -289,11 +294,14 @@ gate or workspace result is implied by this test.
 - Focused commands for the released Cargo lane (from this worktree):
 
   ```sh
-  RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --lib udp::tests::ipv6_packet_info_roundtrip_keeps_loopback_source -- --exact
-  rtk proxy unshare -Urnm sh -c 'ip link set lo up && RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --test oracle ipv6_udp_certificate_source_matches_go -- --exact --nocapture'
-  RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --all-targets -- --nocapture
-  AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=1879181995 sh rust/tools/slot.sh env CARGO_BUILD_JOBS=2 cargo test -p agh-dnscrypt --test oracle hostile_packets_same_as_go -- --nocapture
+  rtk proxy unshare -Urnm sh -c 'ip link set lo up && rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --test oracle ipv6_udp_certificate_source_matches_go -- --exact --nocapture'
+  rtk proxy unshare -Urnm sh -c 'ip link set lo up && rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --all-targets -- --nocapture'
+  rtk proxy unshare -Urnm sh -c 'ip link set lo up && rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=1879181995 sh rust/tools/slot.sh cargo test -p agh-dnscrypt --test oracle hostile_packets_same_as_go -- --nocapture'
+  rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo fmt --all -- --check
+  rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo clippy --workspace --all-targets -- -D warnings
+  rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh cargo check -p agh-dnscrypt --target aarch64-unknown-linux-gnu
   ```
 
-  After focused and all-target tests pass, rerun fmt/clippy/AArch64 and then
-  the 600-second hostile UDP/TCP campaign before claiming closure.
+  Package tests and the hostile UDP/TCP campaign are pending the Cargo lane;
+  fmt/clippy/AArch64 remain pending too. After these commands pass, record the
+  exact outputs and rerun independent review before claiming closure.
