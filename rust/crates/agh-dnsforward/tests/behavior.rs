@@ -833,6 +833,17 @@ fn explicit_slash_route_captures_client_id_from_subpath() {
     assert_eq!(transport.path_client_id.as_deref(), Some("kid"));
 }
 
+#[test]
+fn explicit_slash_route_with_custom_suffix_captures_client_id_from_subpath() {
+    let transport = Transport::from_matched_route(
+        Some("example.com".into()),
+        "example.com".into(),
+        "/dns-query/kid/edit/extra",
+        "/dns-query/{ClientID}/edit/",
+    );
+    assert_eq!(transport.path_client_id.as_deref(), Some("kid"));
+}
+
 /// An upstream that never answers, and one that does.
 async fn with_fallback(records: Value, config: Config) -> World {
     let main = stub(json!([{"host": "a.example", "drop": true}])).await;

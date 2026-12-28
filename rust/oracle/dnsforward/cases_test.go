@@ -68,6 +68,20 @@ func TestDoHClientIDExplicitSlashRouteMatchesSubpath(t *testing.T) {
 	}
 }
 
+func TestDoHClientIDExplicitCustomSuffixRouteMatchesSubpath(t *testing.T) {
+	const path = "/dns-query/kid/edit/extra"
+
+	pattern, clientID, status := matchDoHRoute("GET /dns-query/{ClientID}", path)
+	if pattern != "" || clientID != "" || status != http.StatusNotFound {
+		t.Fatalf("default route match = (%q, %q, %d), want no route and 404", pattern, clientID, status)
+	}
+
+	pattern, clientID, status = matchDoHRoute("GET /dns-query/{ClientID}/edit/", path)
+	if pattern != "GET /dns-query/{ClientID}/edit/" || clientID != "kid" || status != http.StatusOK {
+		t.Fatalf("custom suffix route match = (%q, %q, %d), want custom route, kid, 200", pattern, clientID, status)
+	}
+}
+
 // stage is the messages of one ServeDNS stage that ran to its end.
 func stage(name string, inner ...string) (msgs []string) {
 	msgs = append([]string{"started processing " + name}, inner...)

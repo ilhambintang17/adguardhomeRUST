@@ -62,10 +62,16 @@ fn route_client_id<'a>(route_path: &str, http_path: &'a str) -> Option<&'a str> 
     }
 
     let path = http_path.strip_prefix(prefix)?;
-    // Go ServeMux treats a pattern ending in `/` as a subtree.  The wildcard
-    // still captures only the first path segment in that subtree.
-    let id = if suffix == "/" {
-        path.split_once('/')?.0
+    // Go ServeMux treats any pattern ending in `/` as a subtree, including
+    // patterns with a fixed suffix after the wildcard. The wildcard still
+    // captures only the first path segment; the fixed suffix must match before
+    // the remaining subtree path is ignored.
+    let id = if suffix.ends_with('/') {
+        let (id, _) = path.split_once('/')?;
+        if !path.strip_prefix(id)?.starts_with(suffix) {
+            return None;
+        }
+        id
     } else {
         path.strip_suffix(suffix)?
     };
