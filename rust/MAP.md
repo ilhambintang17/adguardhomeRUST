@@ -174,6 +174,6 @@ Main branch is clean at `6a44f365`. The interrupted full workspace run has no ag
 |---|---|---|---|
 | 3b bbolt | `s-bbolt` `fab1f33a` | Author reports sparse bucket regression GREEN and package gates pass; independent review MERGE; fresh 600 s differential campaign is running. | Coordinator rerun, finish fuzz, then merge and workspace test. |
 | 8 client | `prep-dhcp` `ae1b4875` | Source reorder clears DHCP before calling `Leases()`; public panic regression is present, but no Rust run yet. | Exact RED/GREEN, package gates and fuzz after bbolt releases Cargo. |
-| 4 config | `s2-urlfilter` `7d630fe` | Oracle now preserves Go `remaining_legacy_files`; no Rust run yet. | Exact RED/GREEN, migration package gates/fuzz and independent review. |
+| 4 config | `s2-urlfilter` `47f95c4` | Go config + migration oracle rerun passes in isolated namespace; Rust oracle preserves `remaining_legacy_files`, with no Cargo run yet. | Exact RED/GREEN, migration package gates/fuzz and independent review. |
 
 Exactly three subagents remain active. Only bbolt currently owns the Cargo lane; Scope 8 and Scope 4 do no parallel Rust build. Root reruns all claimed PASS results before merge.
