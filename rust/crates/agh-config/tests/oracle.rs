@@ -116,7 +116,13 @@ impl Oracle {
         // An empty body is null in JSON.
         let bytes = STANDARD.decode(body.as_str().unwrap_or("")).unwrap();
 
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        if matches!(op, Op::MigrateLegacyFiles { .. }) {
+            let remaining: Vec<String> =
+                serde_json::from_value(ok["remaining_legacy_files"].clone()).unwrap();
+            Ok(with_remaining_legacy_files(&bytes, &remaining))
+        } else {
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        }
     }
 }
 

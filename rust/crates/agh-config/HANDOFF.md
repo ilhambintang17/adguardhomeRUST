@@ -69,9 +69,11 @@ Lihat `rust/KNOWN_BUGS.md`, bagian "Perilaku Go yang tidak ditiru". Selain itu:
     go test -v -count=1 -run '^TestMigrations/(1|2)$' ./rust/oracle/config
   ```
 
-  Test Rust `legacy_files_removed_by_v1_and_v2` ada di commit `d79f74f`;
-  RED/GREEN dan pemeliharaan field `remaining_legacy_files` masih menunggu lane
-  Cargo.
+  Test Rust `legacy_files_removed_by_v1_and_v2` ada di commit `d79f74f` dan
+  menguji target 1, 2, serta 0→2. `Oracle::call` sekarang mempertahankan field
+  Go `remaining_legacy_files` pada hasil operasi khusus ini. Exact Rust RED dan
+  GREEN belum dijalankan karena lane Cargo dipakai scope lain; jangan klaim
+  parity sebelum tes diferensial dijalankan.
 - urlfilter diukur ulang (3 run Rust, 100 ribu aturan sintetis): 157,45-158,11
   B/rule, klaim 158,02 cocok. Go 1 run: 6828,69 B/rule sesudah hit pass (hampir
   semuanya regexp terkompilasi; index saja sekitar 420 B/rule).
