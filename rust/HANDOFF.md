@@ -145,3 +145,4 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Coordinator post-commit fuzz on `ddb09372` passed 601.41 s (491,865 cases, 222,879 accepted, 0 mismatches). Cargo lane now goes to DNSForward's two focused RED tests; Scope4 and Scope8 remain paused from Cargo.
 - Scope4 follow-up tests now have Go-verified accepted fixtures for all valid ignored-byte counts (0/4/8/12/16/20; salt lengths 16/13/10/7/4/1); direct unused `bcrypt` was removed. No source change; lock and final reruns await coordinator.
 - DNSForward direct behavior RED is proven; listener assertion is blocked by sandbox loopback permissions. Author is implementing route-aware behavior with Cargo paused.
+- Scope4 follow-up commit `7d304d6d` is clean and lock-synced; package test/fmt/clippy/AArch64 and 600s fuzz must be rerun. DNSForward has the Cargo lane after its source fix; Scope4 and Scope8 are paused from builds.
