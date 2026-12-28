@@ -278,8 +278,8 @@ GOCACHE=/tmp/agh-bbolt-overlap-review-gocache TMPDIR=/tmp/agh-bbolt-ampl-validat
   `.worktrees/s-bbolt` predates `rust/tools/slot.sh`.
 - The 601.15-second fuzz result above was run before the final all-descriptor
   range-validation change and does not cover the current source. Fresh
-  post-validation differential fuzz is IN PROGRESS; do not treat it as PASS
-  until the process exits and records its counters. Exact command:
+  post-validation differential fuzz PASS: 600.65 s, seed `2026122601`, 525
+  files, 1,112,148 script lines, 0 differences. Exact command:
 
   ```sh
   GOCACHE="$PWD/rust/target/bbolt-nofreelist-gocache" TMPDIR="$PWD/rust/target/bbolt-nofreelist-tmp" AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122601 RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-bbolt --test db scripts_same_as_go -- --exact --nocapture

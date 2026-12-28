@@ -31,8 +31,8 @@ aborted trying to allocate 536,870,930 bytes. After the fix, the exact test and
 the all-targets suite passed. The traversal checks every branch-key and leaf
 key/value range against the logical page span while reading contents only for
 bucket values. The 601.15-second fuzz result preceded this final validation
-change; fresh post-validation fuzz is in progress and does not count as PASS
-until its full-duration result is recorded.
+change; fresh post-validation fuzz passed in 600.65 s: seed `2026122601`, 525
+files, 1,112,148 script lines, 0 differences.
 
 The disk lookup compares only branch/leaf key ranges needed for binary search,
 then reads the selected key and value. Checked arithmetic and logical
