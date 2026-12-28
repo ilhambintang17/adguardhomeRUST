@@ -12,6 +12,7 @@ parity evidence.
 | Go test | Oracle case | Status and note |
 |---|---|---|
 | `configmigrate.TestMigrateConfig_Migrate` (`v1..v35`) | `main_test.TestMigrations` (`v1..v35`) | mapped: compares each fixture’s full YAML output; covers transitions 0→1 through 34→35. v5 verifies the generated bcrypt hash against fixture plaintext. |
+| `configmigrate.TestMigrateConfig_Migrate` (v1/v2 legacy-file cleanup) | `main_test.TestMigrations/1`, `/2` | mapped: with both legacy files seeded, 0→1 leaves only `Corefile` and 1→2 leaves only `dnsfilter.txt`; the Go oracle response carries `remaining_legacy_files`. |
 | `configmigrate.TestMigrateConfig_Migrate_v29` | `main_test.TestMigrations/29` | mapped: applies the same path and userfilters substitutions before structured YAML comparison. |
 | `configmigrate.TestMigrateConfig_Migrate_v35NoChange` | `main_test.TestSchema35WithoutLegacyNoEtcHosts` | mapped: reads the Go v35 input fixture, uses `LegacyNoEtcHosts=false`, and compares the full YAML after only the schema version changes. |
 | `configmigrate.TestUpgradeSchema1to2` | `TestUpstreamMigrationCases/v2/*` | mapped: the upstream disk config; migrated YAML compared byte for byte. |
