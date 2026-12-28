@@ -45,3 +45,8 @@
 - RED before the fix: `tests::begin_failure_keeps_current_unit` changed current id to 500001 on failed begin; GREEN after reordering begin and rotate: 1/1.
 - Combined `cargo test -p agh-querylog -p agh-stats --all-targets -- --test-threads=1` → PASS, exit 0: querylog 3 unit + 9 core + 1 oracle; stats 1 unit + 5 core + 3 oracle; example target 0 tests.
 - These are author-run focused/package results. Coordinator reruns, final 600 s stats-route differential fuzz on this source, fmt/clippy/AArch64 checks after the API change, and independent review remain pending.
+
+## Coordinator and review follow-up at `a6c81e47`
+
+- Coordinator reran combined `cargo test -p agh-querylog -p agh-stats --all-targets -- --test-threads=1` on the latest Scope9 branch: PASS. Querylog had 3 unit + 9 core + 1 oracle tests; stats had 1 unit + 5 core + 3 oracle; example target had 0 tests. The stats oracle includes initial null, valid PUT null→GET, explicit empty PUT→GET, and database two-way checks.
+- Independent review re-review returned MERGE for the nil PUT→GET evidence gap. Still pending: post-change 600 s stats-route differential fuzz, fmt, clippy `-D warnings`, AArch64, and coordinator reruns of the focused author checks.

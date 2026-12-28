@@ -44,3 +44,8 @@
 - GREEN after the fix: `cargo test -p agh-querylog --test oracle matches_go -- --exact --nocapture` → 92 fixed + 2,000 random cases, seed 1, 0 differences (7.55 s).
 - Combined `cargo test -p agh-querylog -p agh-stats --all-targets -- --test-threads=1` → PASS, exit 0: querylog 3 unit + 9 core + 1 oracle; stats 1 unit + 5 core + 3 oracle; example target 0 tests.
 - These are author-run focused/package results. Coordinator reruns, final 600 s differential fuzz on this source, fmt/clippy/AArch64 checks after the API change, and independent review remain pending.
+
+## Coordinator and review follow-up at `a6c81e47`
+
+- Coordinator reran combined `cargo test -p agh-querylog -p agh-stats --all-targets -- --test-threads=1` on the latest Scope9 branch: PASS. Querylog had 3 unit + 9 core + 1 oracle tests; stats had 1 unit + 5 core + 3 oracle; example target had 0 tests. `matches_go` included the added stats nil PUT→GET case and the database two-way test.
+- Independent review re-review returned MERGE for the nil PUT→GET evidence gap. Still pending: post-change 600 s querylog differential fuzz, fmt, clippy `-D warnings`, AArch64, and coordinator reruns of the focused author checks.
