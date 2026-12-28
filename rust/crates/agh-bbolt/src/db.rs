@@ -7,6 +7,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
 use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
 use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,8 @@ const MAX_TXID: u64 = u64::MAX - 1;
 const MAX_DEPTH: usize = 64;
 /// The bytes of a meta page after the page header.
 const META_LEN: usize = 64;
+/// A page must hold the page header and the whole meta payload.
+const MIN_PAGE_SIZE: u32 = (page::HEADER + META_LEN) as u32;
 /// A bucket value begins with its root page and its sequence.
 const BUCKET_HEADER: usize = 16;
 
@@ -112,6 +115,13 @@ pub struct Db {
     lost: bool,
 }
 
+struct PageSpan {
+    header: [u8; page::HEADER],
+    offset: u64,
+    pages: u64,
+    len: u64,
+}
+
 impl Db {
     /// Opens or creates the database.  It waits for the lock of another process
     /// for `timeout`, or forever without one.
@@ -192,30 +202,57 @@ impl Db {
         }
     }
 
-    /// Reads a page and the ones that overflow from it.
-    fn read_page(&self, id: u64) -> Result<Vec<u8>> {
+    /// Checks the page header and describes its logical span without reading
+    /// overflow pages into memory.
+    fn read_page_span(&self, id: u64) -> Result<PageSpan> {
         const BAD: Error = Error::Corrupt("page out of bounds");
 
         if id < 2 || id >= self.meta.pgid {
             return Err(BAD);
         }
-        // `read_meta` checked that all pages below `pgid` are in the file.
-        let offset = id * u64::from(self.meta.page_size);
-        let mut data = vec![0; self.page_size()];
-        self.disk.file.read_exact_at(&mut data, offset)?;
-        if page::u64_at(&data, 0) != id {
+        let offset = id.checked_mul(u64::from(self.meta.page_size)).ok_or(BAD)?;
+        let mut header = [0; page::HEADER];
+        self.disk.file.read_exact_at(&mut header, offset)?;
+        if page::u64_at(&header, 0) != id {
             return Err(Error::Corrupt("wrong page number"));
         }
-        let pages = u64::from(page::u32_at(&data, 12)) + 1;
+        let pages = u64::from(page::u32_at(&header, 12))
+            .checked_add(1)
+            .ok_or(BAD)?;
         if pages > self.meta.pgid - id {
             return Err(BAD);
         }
-        if pages > 1 {
-            data.resize(pages as usize * self.page_size(), 0);
-            self.disk.file.read_exact_at(
-                &mut data[self.page_size()..],
-                offset + self.page_size() as u64,
-            )?;
+        let len = pages
+            .checked_mul(u64::from(self.meta.page_size))
+            .ok_or(BAD)?;
+        let end = offset.checked_add(len).ok_or(BAD)?;
+        if end > self.disk.file.metadata()?.len() {
+            return Err(BAD);
+        }
+
+        Ok(PageSpan {
+            header,
+            offset,
+            pages,
+            len,
+        })
+    }
+
+    /// Reads a prefix of a page's logical span.
+    fn read_page_prefix(&self, span: &PageSpan, len: usize) -> Result<Vec<u8>> {
+        const BAD: Error = Error::Corrupt("page out of bounds");
+
+        let len_u64 = u64::try_from(len).map_err(|_| BAD)?;
+        if len < page::HEADER || len_u64 > span.len {
+            return Err(BAD);
+        }
+        let mut data = vec![0; len];
+        data[..page::HEADER].copy_from_slice(&span.header);
+        if len > page::HEADER {
+            let offset = span.offset.checked_add(page::HEADER as u64).ok_or(BAD)?;
+            self.disk
+                .file
+                .read_exact_at(&mut data[page::HEADER..], offset)?;
         }
 
         Ok(data)
@@ -223,9 +260,63 @@ impl Db {
 
     /// Returns the node and the number of its pages.
     pub(crate) fn read_node(&self, id: u64) -> Result<(Node, u64)> {
-        let data = self.read_page(id)?;
+        const BAD: Error = Error::Corrupt("element out of its page");
 
-        Ok((page::parse(&data)?, (data.len() / self.page_size()) as u64))
+        let span = self.read_page_span(id)?;
+        let table_len = page::element_table_len(&span.header)?;
+        let table_len_u64 = u64::try_from(table_len).map_err(|_| BAD)?;
+        if table_len_u64 > span.len {
+            return Err(BAD);
+        }
+        let table = self.read_page_prefix(&span, table_len)?;
+        let node = page::parse_ranges(&table, span.len, |ranges| {
+            let mut values: Vec<Option<page::Bytes>> =
+                std::iter::repeat_with(|| None).take(ranges.len()).collect();
+            let mut intervals = Vec::with_capacity(ranges.len());
+            for (index, &(from, len)) in ranges.iter().enumerate() {
+                let end = from.checked_add(len).ok_or(BAD)?;
+                if u64::try_from(end).map_err(|_| BAD)? > span.len {
+                    return Err(BAD);
+                }
+                if len == 0 {
+                    values[index] = Some(page::Bytes::owned(Vec::new()));
+                } else {
+                    intervals.push((from, end, index));
+                }
+            }
+            intervals.sort_unstable_by_key(|&(from, end, _)| (from, end));
+
+            let mut first = 0;
+            while first < intervals.len() {
+                let start = intervals[first].0;
+                let mut end = intervals[first].1;
+                let mut after = first + 1;
+                while after < intervals.len() && intervals[after].0 <= end {
+                    end = end.max(intervals[after].1);
+                    after += 1;
+                }
+
+                let mut data = vec![0; end.checked_sub(start).ok_or(BAD)?];
+                let offset = span
+                    .offset
+                    .checked_add(u64::try_from(start).map_err(|_| BAD)?)
+                    .ok_or(BAD)?;
+                self.disk.file.read_exact_at(&mut data, offset)?;
+                let backing: Arc<[u8]> = Arc::from(data);
+                for &(from, to, index) in &intervals[first..after] {
+                    values[index] = Some(page::Bytes::shared(
+                        Arc::clone(&backing),
+                        from - start..to - start,
+                    )?);
+                }
+
+                first = after;
+            }
+
+            values.into_iter().map(|value| value.ok_or(BAD)).collect()
+        })?;
+
+        Ok((node, span.pages))
     }
 
     fn read_freelist(&self) -> Result<BTreeSet<u64>> {
@@ -239,23 +330,35 @@ impl Db {
             return Ok((2..self.meta.pgid).filter(|p| !used.contains(p)).collect());
         }
 
-        let data = self.read_page(self.meta.freelist)?;
-        if page::u16_at(&data, 8) != page::FREELIST {
+        let span = self.read_page_span(self.meta.freelist)?;
+        if page::u16_at(&span.header, 8) != page::FREELIST {
             return Err(BAD);
         }
-        let mut count = u64::from(page::u16_at(&data, 10));
-        let mut ids = &data[page::HEADER..];
-        if count == 0xFFFF {
-            count = page::u64_at(ids, 0);
-            ids = &ids[8..];
-        }
-        if count > ids.len() as u64 / 8 {
+        let short_count = page::u16_at(&span.header, 10);
+        let ids_offset = if short_count == 0xFFFF {
+            page::HEADER + 8
+        } else {
+            page::HEADER
+        };
+        let prefix = self.read_page_prefix(&span, ids_offset)?;
+        let count = if short_count == 0xFFFF {
+            page::u64_at(&prefix, page::HEADER)
+        } else {
+            u64::from(short_count)
+        };
+        let ids_len = count.checked_mul(8).ok_or(BAD)?;
+        let ids_len = usize::try_from(ids_len).map_err(|_| BAD)?;
+        let len = ids_offset.checked_add(ids_len).ok_or(BAD)?;
+        if u64::try_from(len).map_err(|_| BAD)? > span.len {
             return Err(BAD);
         }
+        let data = self.read_page_prefix(&span, len)?;
+        let ids = &data[ids_offset..];
+        let count = usize::try_from(count).map_err(|_| BAD)?;
 
         let mut free = BTreeSet::new();
-        let own = self.meta.freelist..self.meta.freelist + (data.len() / self.page_size()) as u64;
-        for i in 0..count as usize {
+        let own = self.meta.freelist..self.meta.freelist + span.pages;
+        for i in 0..count {
             let id = page::u64_at(ids, 8 * i);
             if id < 2 || id >= self.meta.pgid || own.contains(&id) || !free.insert(id) {
                 return Err(BAD);
@@ -292,7 +395,7 @@ impl Db {
             }
             Node::Leaf(entries) => {
                 for e in entries.iter().filter(|e| e.flags & BUCKET != 0) {
-                    let bucket = Bucket::parse(&e.value)?;
+                    let bucket = Bucket::parse(e.value.as_slice())?;
                     self.walk_pages(&bucket.root, used, depth + 1)?;
                 }
             }
@@ -320,7 +423,7 @@ impl Db {
 
                 Ok(found
                     .ok()
-                    .map(|i| (entries[i].flags, entries[i].value.clone())))
+                    .map(|i| (entries[i].flags, entries[i].value.to_vec())))
             }
             Node::Branch(items) => self.find(&items[position(items, key)].child, key, depth + 1),
         }
@@ -434,7 +537,7 @@ fn read_meta(file: &File) -> Result<Meta> {
             .or((len >= PAGE_SIZE as u64).then_some(PAGE_SIZE as u32))
             .ok_or(Error::Invalid)?,
     };
-    if !(128..=1 << 16).contains(&page_size) {
+    if page_size < MIN_PAGE_SIZE {
         return Err(Error::Invalid);
     }
 
@@ -570,7 +673,7 @@ impl Tx<'_> {
         self.db
             .walk(&self.root, &mut BTreeSet::new(), 0, &mut |e| {
                 if e.flags & BUCKET != 0 {
-                    names.push(e.key.clone());
+                    names.push(e.key.to_vec());
                 }
             })?;
 
@@ -582,8 +685,8 @@ impl Tx<'_> {
         let mut entries = Vec::new();
         self.with_bucket(bucket, |tree| {
             self.db.walk(tree, &mut BTreeSet::new(), 0, &mut |e| {
-                let value = (e.flags & BUCKET == 0).then(|| e.value.clone());
-                entries.push((e.key.clone(), value));
+                let value = (e.flags & BUCKET == 0).then(|| e.value.to_vec());
+                entries.push((e.key.to_vec(), value));
             })
         })?;
 
@@ -614,8 +717,8 @@ impl Tx<'_> {
 
         let entry = page::Entry {
             flags: 0,
-            key: key.to_vec(),
-            value: value.to_vec(),
+            key: key.to_vec().into(),
+            value: value.to_vec().into(),
         };
         self.change(|db, pages, root, buckets| {
             let bucket = open_bucket(db, root, buckets, bucket)?;
@@ -647,9 +750,9 @@ impl Tx<'_> {
 
         let entry = page::Entry {
             flags: BUCKET,
-            key: name.to_vec(),
+            key: name.to_vec().into(),
             // Replaced at commit.
-            value: inline(0, &[]),
+            value: inline(0, &[]).into(),
         };
         self.change(|db, pages, root, buckets| {
             insert(db, pages, root, entry, 0)?;
@@ -720,8 +823,8 @@ impl Tx<'_> {
             };
             let entry = page::Entry {
                 flags: BUCKET,
-                key: name,
-                value,
+                key: name.into(),
+                value: value.into(),
             };
             insert(self.db, &mut self.pages, &mut self.root, entry, 0)?;
         }
@@ -733,9 +836,8 @@ impl Tx<'_> {
         };
 
         if self.db.meta.freelist != NO_FREELIST {
-            let old = self.db.read_page(self.db.meta.freelist)?;
-            self.pages
-                .release(self.db.meta.freelist, (old.len() / page_size) as u64)?;
+            let old = self.db.read_page_span(self.db.meta.freelist)?;
+            self.pages.release(self.db.meta.freelist, old.pages)?;
         }
         // Taking pages for the list only makes it shorter.
         let count = self.pages.avail.len() + self.pages.pending.len();
@@ -842,12 +944,14 @@ fn insert(
         return Err(Error::Corrupt("tree too deep"));
     }
     match load(db, pages, tree)? {
-        Node::Leaf(entries) => match entries.binary_search_by(|e| e.key.cmp(&entry.key)) {
-            Ok(i) => entries[i] = entry,
-            Err(i) => entries.insert(i, entry),
-        },
+        Node::Leaf(entries) => {
+            match entries.binary_search_by(|e| e.key.as_slice().cmp(entry.key.as_slice())) {
+                Ok(i) => entries[i] = entry,
+                Err(i) => entries.insert(i, entry),
+            }
+        }
         Node::Branch(items) => {
-            let i = position(items, &entry.key);
+            let i = position(items, entry.key.as_slice());
             insert(db, pages, &mut items[i].child, entry, depth + 1)?;
         }
     }
@@ -984,7 +1088,7 @@ fn spill(pages: &mut Pages, page_size: usize, node: Node) -> Vec<(Vec<u8>, u64)>
                 let id = pages.write(page_size, size, |b, id, overflow| {
                     page::write_leaf(b, id, overflow, part);
                 });
-                out.push((part.first().map(|e| e.key.clone()).unwrap_or_default(), id));
+                out.push((part.first().map(|e| e.key.to_vec()).unwrap_or_default(), id));
             }
         }
         Node::Branch(items) => {
@@ -999,7 +1103,7 @@ fn spill(pages: &mut Pages, page_size: usize, node: Node) -> Vec<(Vec<u8>, u64)>
                         spill(pages, page_size, *child)
                             .into_iter()
                             .map(|(key, id)| Branch {
-                                key,
+                                key: key.into(),
                                 child: Child::Disk(id),
                             }),
                     ),
@@ -1013,7 +1117,7 @@ fn spill(pages: &mut Pages, page_size: usize, node: Node) -> Vec<(Vec<u8>, u64)>
                 let part: Vec<_> = part
                     .iter()
                     .filter_map(|b| match b.child {
-                        Child::Disk(id) => Some((b.key.clone(), id)),
+                        Child::Disk(id) => Some((b.key.to_vec(), id)),
                         Child::Mem(_) => None,
                     })
                     .collect();
@@ -1035,7 +1139,7 @@ fn spill_root(pages: &mut Pages, page_size: usize, node: Node) -> u64 {
         let items = level
             .into_iter()
             .map(|(key, id)| Branch {
-                key,
+                key: key.into(),
                 child: Child::Disk(id),
             })
             .collect();

@@ -193,6 +193,268 @@ fn reads_and_rewrites_go_files() {
     );
 }
 
+/// A Go database with a custom page size above the common 64 KiB maximum.
+#[test]
+fn reads_go_database_with_128_kib_pages() {
+    let dir = TempDir::new("largepages");
+    let mut go = Oracle::start();
+    let source = dir.file("source");
+    let target = dir.file("go-128k");
+    let bucket = hex(b"bucket");
+    go.apply(
+        &source,
+        &format!(
+            "begin\nmk {bucket}\nput {bucket} {} 19 7\ncommit\n",
+            hex(b"key")
+        ),
+    )
+    .unwrap();
+    go.call(
+        "repage",
+        &[
+            source.as_os_str().as_encoded_bytes(),
+            target.as_os_str().as_encoded_bytes(),
+            b"131072",
+        ],
+    )
+    .unwrap();
+
+    let want = go.dump(&target).unwrap();
+    assert_eq!(common::dump(&target).unwrap().as_bytes(), want);
+}
+
+/// The fallback page-size scan limit does not restrict a valid first meta page.
+#[test]
+fn reads_and_writes_go_database_with_17_mib_pages() {
+    let dir = TempDir::new("largepages-17m");
+    let mut go = Oracle::start();
+    let source = dir.file("source");
+    let target = dir.file("go-17m");
+    let bucket = hex(b"bucket");
+    go.apply(
+        &source,
+        &format!(
+            "begin\nmk {bucket}\nput {bucket} {} 19 7\ncommit\n",
+            hex(b"key")
+        ),
+    )
+    .unwrap();
+    go.call(
+        "repage",
+        &[
+            source.as_os_str().as_encoded_bytes(),
+            target.as_os_str().as_encoded_bytes(),
+            b"17825792",
+        ],
+    )
+    .unwrap();
+
+    let original = go.dump(&target).unwrap();
+    assert_eq!(common::dump(&target).unwrap().as_bytes(), original);
+    let mut db = common::open(&target).unwrap();
+    let mut tx = db.begin().unwrap();
+    assert_eq!(
+        tx.get(b"bucket", b"key").unwrap(),
+        Some(common::value(19, 7))
+    );
+    tx.put(b"bucket", b"rust-key", b"rust-value").unwrap();
+    tx.commit().unwrap();
+    drop(db);
+
+    let want = go.dump(&target).unwrap();
+    assert_eq!(common::dump(&target).unwrap().as_bytes(), want);
+}
+
+/// A page of the smallest size that can contain a bbolt meta page.
+#[test]
+fn reads_go_database_with_minimum_meta_page_size() {
+    let dir = TempDir::new("largepages-minimum");
+    let mut go = Oracle::start();
+    let source = dir.file("source");
+    let target = dir.file("go-80");
+    let bucket = hex(b"bucket");
+    go.apply(
+        &source,
+        &format!(
+            "begin\nmk {bucket}\nput {bucket} {} 19 7\ncommit\n",
+            hex(b"key")
+        ),
+    )
+    .unwrap();
+    go.call(
+        "repage",
+        &[
+            source.as_os_str().as_encoded_bytes(),
+            target.as_os_str().as_encoded_bytes(),
+            b"80",
+        ],
+    )
+    .unwrap();
+    let go_dump = go.dump(&target).unwrap();
+    assert_eq!(
+        common::dump(&target).unwrap().as_bytes(),
+        go_dump,
+        "Go and Rust disagree on the minimum meta page size"
+    );
+}
+
+/// A sparse Go-readable overflow span must not force a whole-span allocation.
+#[test]
+fn sparse_go_overflow_opens_under_a_bounded_address_space() {
+    const CHILD_PATH: &str = "AGH_BBOLT_SPARSE_OVERFLOW_CHILD_PATH";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let mut db = common::open(Path::new(&path)).unwrap();
+        let tx = db.begin().unwrap();
+        assert!(tx.buckets().unwrap().is_empty());
+        return;
+    }
+
+    let dir = TempDir::new("sparse-overflow");
+    let path = dir.file("go-sparse-overflow.db");
+    let mut go = Oracle::start();
+    assert_eq!(
+        go.call("sparse", &[path.as_os_str().as_encoded_bytes(), b"131072"])
+            .unwrap(),
+        b"empty root\n"
+    );
+    drop(go);
+
+    // The sparse file is 512 MiB, while only its small root-page prefix carries
+    // content.  Under this child-only limit the old full-span read fails fast.
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 262144 || exit 97; exec \"$@\"")
+        .arg("sh")
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sparse_go_overflow_opens_under_a_bounded_address_space",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(CHILD_PATH, &path)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "bounded sparse overflow child exited {status}"
+    );
+}
+
+/// A tiny entry near the end of a sparse overflow span must not allocate the
+/// unused gap between its descriptor and its bytes.
+#[test]
+fn sparse_go_far_offset_entry_opens_under_a_bounded_address_space() {
+    const CHILD_PATH: &str = "AGH_BBOLT_SPARSE_FAR_ENTRY_CHILD_PATH";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let mut db = common::open(Path::new(&path)).unwrap();
+        let tx = db.begin().unwrap();
+        assert_eq!(tx.get(b"b", b"k").unwrap(), Some(b"v".to_vec()));
+        return;
+    }
+
+    let dir = TempDir::new("sparse-far-entry");
+    let path = dir.file("go-sparse-far-entry.db");
+    let mut go = Oracle::start();
+    assert_eq!(
+        go.call(
+            "sparse",
+            &[path.as_os_str().as_encoded_bytes(), b"131072", b"268435456",],
+        )
+        .unwrap(),
+        b"bucket b key k value v\n"
+    );
+    drop(go);
+
+    // The bucket name and root header are tiny, while its key/value lives at
+    // byte 256 MiB of a 512 MiB sparse root span.
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 262144 || exit 97; exec \"$@\"")
+        .arg("sh")
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sparse_go_far_offset_entry_opens_under_a_bounded_address_space",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(CHILD_PATH, &path)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "bounded sparse far-entry child exited {status}"
+    );
+}
+
+/// Go slices each leaf descriptor independently, including overlapping ranges.
+#[test]
+fn reads_go_leaf_with_overlapping_entry_ranges() {
+    let dir = TempDir::new("overlap-ranges");
+    let path = dir.file("go-overlap-ranges.db");
+    let mut go = Oracle::start();
+    assert_eq!(
+        go.call("overlap", &[path.as_os_str().as_encoded_bytes()])
+            .unwrap(),
+        b"b k v\nc k w\n"
+    );
+    drop(go);
+
+    let mut db = common::open(&path).unwrap();
+    let tx = db.begin().unwrap();
+    assert_eq!(tx.get(b"b", b"k").unwrap(), Some(b"v".to_vec()));
+    assert_eq!(tx.get(b"c", b"k").unwrap(), Some(b"w".to_vec()));
+}
+
+/// Repeated overlapping values must share page backing instead of copying the
+/// same large byte range once per descriptor.
+#[test]
+fn repeated_large_overlap_opens_under_a_bounded_address_space() {
+    const CHILD_PATH: &str = "AGH_BBOLT_REPEATED_OVERLAP_CHILD_PATH";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let mut db = common::open(Path::new(&path)).unwrap();
+        let tx = db.begin().unwrap();
+        assert_eq!(tx.buckets().unwrap(), vec![b"b".to_vec()]);
+        let value = tx.get(b"b", b"k").unwrap().unwrap();
+        assert_eq!(value.len(), 1 << 20);
+        assert_eq!(value.first().copied(), Some(b'x'));
+        assert_eq!(value.last().copied(), Some(b'x'));
+        return;
+    }
+
+    let dir = TempDir::new("repeated-overlap");
+    let path = dir.file("go-repeated-overlap.db");
+    let mut go = Oracle::start();
+    assert_eq!(
+        go.call("amplify", &[path.as_os_str().as_encoded_bytes()])
+            .unwrap(),
+        b"k 1048576 120\n"
+    );
+    drop(go);
+
+    // 65,535 descriptors reference the same 1 MiB value; Go reads it from the
+    // mapped page while a per-descriptor Rust copy exceeds this 256 MiB limit.
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 262144 || exit 97; exec \"$@\"")
+        .arg("sh")
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "repeated_large_overlap_opens_under_a_bounded_address_space",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(CHILD_PATH, &path)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "bounded repeated-overlap child exited {status}"
+    );
+}
+
 #[test]
 fn open_errors() {
     let dir = TempDir::new("open");

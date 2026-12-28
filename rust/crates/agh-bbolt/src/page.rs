@@ -1,6 +1,9 @@
 //! The pages of the file, see `internal/common` of bbolt.  All numbers are in
 //! the byte order of the machine, which is little-endian on the targets.
 
+use std::ops::Range;
+use std::sync::Arc;
+
 use crate::{Error, Result};
 
 pub(crate) const HEADER: usize = 16;
@@ -15,15 +18,65 @@ pub(crate) const FREELIST: u16 = 0x10;
 pub(crate) const BUCKET: u32 = 0x01;
 
 #[derive(Debug, Clone)]
+pub(crate) enum Bytes {
+    Owned(Vec<u8>),
+    Shared {
+        data: Arc<[u8]>,
+        range: Range<usize>,
+    },
+}
+
+impl Bytes {
+    pub(crate) fn owned(data: Vec<u8>) -> Self {
+        Self::Owned(data)
+    }
+
+    pub(crate) fn shared(data: Arc<[u8]>, range: Range<usize>) -> Result<Self> {
+        if range.start > range.end || range.end > data.len() {
+            return Err(Error::Corrupt("element out of its page"));
+        }
+
+        Ok(Self::Shared { data, range })
+    }
+
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(data) => data,
+            Self::Shared { data, range } => &data[range.clone()],
+        }
+    }
+
+    pub(crate) fn to_vec(&self) -> Vec<u8> {
+        self.as_slice().to_vec()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+}
+
+impl From<Vec<u8>> for Bytes {
+    fn from(data: Vec<u8>) -> Self {
+        Self::Owned(data)
+    }
+}
+
+impl Default for Bytes {
+    fn default() -> Self {
+        Self::Owned(Vec::new())
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct Entry {
     pub(crate) flags: u32,
-    pub(crate) key: Vec<u8>,
-    pub(crate) value: Vec<u8>,
+    pub(crate) key: Bytes,
+    pub(crate) value: Bytes,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct Branch {
-    pub(crate) key: Vec<u8>,
+    pub(crate) key: Bytes,
     pub(crate) child: Child,
 }
 
@@ -131,55 +184,137 @@ pub(crate) fn put_header(b: &mut [u8], id: u64, flags: u16, count: u16, overflow
     put(b, 12, &overflow.to_le_bytes());
 }
 
+/// The header and element descriptors of a page.
+pub(crate) fn element_table_len(data: &[u8]) -> Result<usize> {
+    const BAD: Error = Error::Corrupt("element out of its page");
+
+    if data.len() < HEADER {
+        return Err(Error::Corrupt("short page"));
+    }
+    let count = usize::from(u16_at(data, 10));
+    HEADER
+        .checked_add(count.checked_mul(ELEMENT).ok_or(BAD)?)
+        .ok_or(BAD)
+}
+
 /// Reads a branch or leaf page.
 pub(crate) fn parse(data: &[u8]) -> Result<Node> {
+    let len = u64::try_from(data.len()).map_err(|_| Error::Corrupt("element out of its page"))?;
+    let backing: Arc<[u8]> = Arc::from(data);
+    parse_ranges(data, len, |ranges| {
+        ranges
+            .iter()
+            .map(|&(from, size)| {
+                let end = from
+                    .checked_add(size)
+                    .filter(|&end| end <= backing.len())
+                    .ok_or(Error::Corrupt("element out of its page"))?;
+                Bytes::shared(Arc::clone(&backing), from..end)
+            })
+            .collect()
+    })
+}
+
+/// Parses page descriptors and returns each key/value as a shared slice.
+/// Ranges may overlap. `data` must hold the page header and complete element table.
+pub(crate) fn parse_ranges(
+    data: &[u8],
+    span_len: u64,
+    read_ranges: impl FnOnce(&[(usize, usize)]) -> Result<Vec<Bytes>>,
+) -> Result<Node> {
     const BAD: Error = Error::Corrupt("element out of its page");
 
     if data.len() < HEADER {
         return Err(Error::Corrupt("short page"));
     }
     let (flags, count) = (u16_at(data, 8), usize::from(u16_at(data, 10)));
-    if HEADER + count * ELEMENT > data.len() {
+    let table_len = element_table_len(data)?;
+    if table_len > data.len() || u64::try_from(table_len).map_err(|_| BAD)? > span_len {
         return Err(BAD);
     }
-    // Elements of a real page do not overlap.
-    let mut total = 0usize;
-    let mut bytes = |from: usize, len: u32| {
-        let len = len as usize;
-        let to = from.checked_add(len).filter(|&to| to <= data.len());
-        total = total.checked_add(len).ok_or(BAD)?;
-        match to {
-            Some(to) if total <= data.len() => Ok(data[from..to].to_vec()),
-            _ => Err(BAD),
+    let mut requested = Vec::new();
+    let mut range = |from: usize, len: u32| {
+        let len = usize::try_from(len).map_err(|_| BAD)?;
+        let to = from.checked_add(len).ok_or(BAD)?;
+        if u64::try_from(to).map_err(|_| BAD)? > span_len {
+            return Err(BAD);
         }
+        let index = requested.len();
+        requested.push((from, len));
+
+        Ok(index)
     };
+    enum Descriptor {
+        Leaf {
+            flags: u32,
+            key: usize,
+            value: usize,
+        },
+        Branch {
+            key: usize,
+            child: u64,
+        },
+    }
+    let mut descriptors = Vec::with_capacity(count);
     let elements = (0..count).map(|i| HEADER + i * ELEMENT);
 
-    match flags {
-        LEAF => elements
-            .map(|at| {
-                let from = at.checked_add(u32_at(data, at + 4) as usize).ok_or(BAD)?;
-                let ksize = u32_at(data, at + 8);
-                let key = bytes(from, ksize)?;
-                let after = from.checked_add(ksize as usize).ok_or(BAD)?;
-                let value = bytes(after, u32_at(data, at + 12))?;
+    if flags == LEAF {
+        for at in elements {
+            let from = at.checked_add(u32_at(data, at + 4) as usize).ok_or(BAD)?;
+            let ksize = u32_at(data, at + 8);
+            let key = range(from, ksize)?;
+            let after = from.checked_add(ksize as usize).ok_or(BAD)?;
+            let value = range(after, u32_at(data, at + 12))?;
+            descriptors.push(Descriptor::Leaf {
+                flags: u32_at(data, at),
+                key,
+                value,
+            });
+        }
+    } else if flags == BRANCH && count > 0 {
+        for at in elements {
+            let from = at.checked_add(u32_at(data, at) as usize).ok_or(BAD)?;
+            let key = range(from, u32_at(data, at + 4))?;
+            descriptors.push(Descriptor::Branch {
+                key,
+                child: u64_at(data, at + 8),
+            });
+        }
+    } else {
+        return Err(Error::Corrupt("unexpected page type"));
+    }
 
-                Ok(Entry {
-                    flags: u32_at(data, at),
-                    key,
-                    value,
-                })
+    let values = read_ranges(&requested)?;
+    if values.len() != requested.len()
+        || values
+            .iter()
+            .zip(&requested)
+            .any(|(value, &(_, len))| value.len() != len)
+    {
+        return Err(BAD);
+    }
+
+    match flags {
+        LEAF => descriptors
+            .into_iter()
+            .map(|descriptor| match descriptor {
+                Descriptor::Leaf { flags, key, value } => Ok(Entry {
+                    flags,
+                    key: values[key].clone(),
+                    value: values[value].clone(),
+                }),
+                Descriptor::Branch { .. } => Err(BAD),
             })
             .collect::<Result<_>>()
             .map(Node::Leaf),
-        BRANCH if count > 0 => elements
-            .map(|at| {
-                let from = at.checked_add(u32_at(data, at) as usize).ok_or(BAD)?;
-
-                Ok(Branch {
-                    key: bytes(from, u32_at(data, at + 4))?,
-                    child: Child::Disk(u64_at(data, at + 8)),
-                })
+        BRANCH => descriptors
+            .into_iter()
+            .map(|descriptor| match descriptor {
+                Descriptor::Branch { key, child } => Ok(Branch {
+                    key: values[key].clone(),
+                    child: Child::Disk(child),
+                }),
+                Descriptor::Leaf { .. } => Err(BAD),
             })
             .collect::<Result<_>>()
             .map(Node::Branch),
@@ -198,9 +333,9 @@ pub(crate) fn write_leaf(b: &mut [u8], id: u64, overflow: u32, entries: &[Entry]
         put(b, at + 4, &((data - at) as u32).to_le_bytes());
         put(b, at + 8, &(e.key.len() as u32).to_le_bytes());
         put(b, at + 12, &(e.value.len() as u32).to_le_bytes());
-        put(b, data, &e.key);
+        put(b, data, e.key.as_slice());
         data += e.key.len();
-        put(b, data, &e.value);
+        put(b, data, e.value.as_slice());
         data += e.value.len();
     }
 }
