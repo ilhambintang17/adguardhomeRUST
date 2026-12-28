@@ -7,7 +7,7 @@ mod common;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -559,6 +559,119 @@ impl Random {
     }
 }
 
+// Consumes the same random draws as `url` without depending on a live oracle.
+// Keep this in lockstep with that function so the replay hook can skip earlier
+// sequences without changing the generated requests for the selected one.
+fn skip_url_draws(random: &mut Random) {
+    let _ = url_for(
+        "http://127.0.0.1:12345",
+        Path::new("/tmp/ops-replay"),
+        random,
+    );
+}
+
+fn skip_rewrite_entry_draws(random: &mut Random) {
+    random.pick(DOMAINS);
+    random.pick(ANSWERS);
+    if random.flag() {
+        random.flag();
+    }
+}
+
+// Consumes the random draws made by `operation` but performs no I/O. This is
+// used only to reach an exact sequence requested by AGH_FUZZ_SEQUENCE.
+fn skip_operation_draws(random: &mut Random) {
+    match random.below(20) {
+        0 | 1 => {
+            random.pick(PATHS);
+            random.below(5);
+            random.pick(CONTENTS);
+        }
+        2 => {
+            random.pick(LOCAL_FILES);
+            random.pick(CONTENTS);
+        }
+        3..=5 => {
+            skip_url_draws(random);
+            random.pick(FILTER_NAMES);
+            random.below(4);
+        }
+        6 => {
+            skip_url_draws(random);
+            random.below(4);
+        }
+        7 | 8 => {
+            skip_url_draws(random);
+            if !random.flag() {
+                skip_url_draws(random);
+            }
+            random.pick(SET_URL_NAMES);
+            random.below(3);
+            random.below(4);
+        }
+        9 => {
+            random.below(4);
+        }
+        10 => {
+            for _ in 0..random.below(3) {
+                random.pick(USER_RULES);
+            }
+        }
+        11 => {
+            random.below(4);
+            random.below(5);
+        }
+        12 | 13 | 14 => skip_rewrite_entry_draws(random),
+        15 => {
+            skip_rewrite_entry_draws(random);
+            skip_rewrite_entry_draws(random);
+        }
+        16 => {
+            random.below(4);
+        }
+        17 => {
+            for _ in 0..random.below(3) {
+                random.pick(BLOCKED_SERVICE_IDS);
+            }
+        }
+        18 => {
+            for _ in SAFE_SEARCH_FIELDS {
+                random.below(3);
+            }
+        }
+        _ => {}
+    }
+
+    random.pick(HOSTS);
+    random.pick(Q_TYPES);
+    random.pick(CLIENTS);
+}
+
+fn skip_sequence_draws(random: &mut Random) {
+    for _ in PATHS {
+        random.pick(CONTENTS);
+    }
+    for _ in 0..80 {
+        skip_operation_draws(random);
+    }
+}
+
+fn parse_sequence(value: &str) -> Result<u64, std::num::ParseIntError> {
+    value.parse()
+}
+
+/// `AGH_FUZZ_SEQUENCE` is an optional zero-based index (`0` selects the first
+/// sequence). Values must be UTF-8 u64 integers; values outside that range fail
+/// before either server is started. With the variable absent, fuzzing remains
+/// time-based and runs every generated sequence as before.
+fn exact_sequence_from_env() -> Option<u64> {
+    let value = std::env::var_os("AGH_FUZZ_SEQUENCE")?;
+    let value = value
+        .into_string()
+        .expect("AGH_FUZZ_SEQUENCE must be valid UTF-8");
+    Some(parse_sequence(&value).expect("AGH_FUZZ_SEQUENCE must be a zero-based u64 index"))
+}
+
 const PATHS: &[&str] = &["/a", "/b", "/c", "/d"];
 
 const CONTENTS: &[&str] = &[
@@ -597,20 +710,48 @@ const ANSWERS: &[&str] = &[
     "bad answer",
 ];
 
-fn url(both: &Both, random: &mut Random) -> String {
-    let local = both.dir.path().join("local");
+const LOCAL_FILES: &[&str] = &["one.txt", "two.txt", "outside.txt"];
+const INVALID_URLS: &[&str] = &["", "ftp://x/y", "notaurl", "http://[::1", "//x", "a b"];
+const FILTER_NAMES: &[&str] = &["", "", "mine"];
+const SET_URL_NAMES: &[&str] = &["", "n"];
+const USER_RULES: &[&str] = &[
+    "||a.example^",
+    "@@||b.example^",
+    "||r.example^",
+    "||a.example^$client=192.0.2.7",
+];
+const BLOCKED_SERVICE_IDS: &[&str] = &["youtube", "facebook", "nope", "x y"];
+const SAFE_SEARCH_FIELDS: &[&str] = &[
+    "enabled",
+    "bing",
+    "duckduckgo",
+    "ecosia",
+    "google",
+    "pixabay",
+    "yandex",
+    "youtube",
+];
+const Q_TYPES: &[&str] = &["A", "AAAA", "HTTPS"];
+const CLIENTS: &[&str] = &["", "", "192.0.2.7", "kid"];
+
+fn url_for(base: &str, dir: &Path, random: &mut Random) -> String {
+    let local = dir.join("local");
     let local = local.display();
     match random.below(12) {
         0 => format!("{local}/one.txt"),
         1 => format!("{local}/two.txt"),
         2 => format!("{local}/missing.txt"),
-        3 => format!("{}/outside.txt", both.dir.path().display()),
+        3 => format!("{}/outside.txt", dir.display()),
         4 => random
             // "http://" passes validation in both, and the error then is the client's.
-            .pick(&["", "ftp://x/y", "notaurl", "http://[::1", "//x", "a b"])
+            .pick(INVALID_URLS)
             .into(),
-        _ => format!("{}{}", both.base, random.pick(PATHS)),
+        _ => format!("{base}{}", random.pick(PATHS)),
     }
+}
+
+fn url(both: &Both, random: &mut Random) -> String {
+    url_for(&both.base, both.dir.path(), random)
 }
 
 fn rewrite_entry(random: &mut Random) -> Vec<(&'static str, Value)> {
@@ -635,7 +776,7 @@ fn operation(both: &mut Both, random: &mut Random) {
             both.serve(path, status, content);
         }
         2 => {
-            let name = random.pick(&["one.txt", "two.txt", "outside.txt"]);
+            let name = random.pick(LOCAL_FILES);
             let dir = match name {
                 "outside.txt" => both.dir.path().to_owned(),
                 _ => both.dir.path().join("local"),
@@ -647,7 +788,7 @@ fn operation(both: &mut Both, random: &mut Random) {
         3..=5 => {
             let body = object(vec![
                 ("url", string(&url(both, random))),
-                ("name", string(random.pick(&["", "", "mine"]))),
+                ("name", string(random.pick(FILTER_NAMES))),
                 ("whitelist", Value::Bool(random.below(4) == 0)),
             ]);
             post_to(both, "POST", "/control/filtering/add_url", body);
@@ -668,7 +809,7 @@ fn operation(both: &mut Both, random: &mut Random) {
             };
             let data = object(vec![
                 ("url", string(&new)),
-                ("name", string(random.pick(&["", "n"]))),
+                ("name", string(random.pick(SET_URL_NAMES))),
                 ("enabled", Value::Bool(random.below(3) != 0)),
             ]);
             let body = object(vec![
@@ -684,14 +825,7 @@ fn operation(both: &mut Both, random: &mut Random) {
         }
         10 => {
             let rules = (0..random.below(3))
-                .map(|_| {
-                    string(random.pick(&[
-                        "||a.example^",
-                        "@@||b.example^",
-                        "||r.example^",
-                        "||a.example^$client=192.0.2.7",
-                    ]))
-                })
+                .map(|_| string(random.pick(USER_RULES)))
                 .collect();
             let body = object(vec![("rules", Value::Array(rules))]);
             post_to(both, "POST", "/control/filtering/set_rules", body);
@@ -723,24 +857,15 @@ fn operation(both: &mut Both, random: &mut Random) {
         }
         17 => {
             let ids = (0..random.below(3))
-                .map(|_| string(random.pick(&["youtube", "facebook", "nope", "x y"])))
+                .map(|_| string(random.pick(BLOCKED_SERVICE_IDS)))
                 .collect();
             let body = object(vec![("ids", Value::Array(ids))]);
             post_to(both, "PUT", "/control/blocked_services/update", body);
         }
         18 => {
-            let fields = [
-                "enabled",
-                "bing",
-                "duckduckgo",
-                "ecosia",
-                "google",
-                "pixabay",
-                "yandex",
-                "youtube",
-            ];
-            let body = fields
-                .into_iter()
+            let body = SAFE_SEARCH_FIELDS
+                .iter()
+                .copied()
                 .map(|k| (k, Value::Bool(random.below(3) != 0)))
                 .collect();
             post_to(both, "PUT", "/control/safesearch/settings", object(body));
@@ -749,8 +874,8 @@ fn operation(both: &mut Both, random: &mut Random) {
     }
 
     let host = random.pick(HOSTS);
-    let qtype = random.pick(&["A", "AAAA", "HTTPS"]);
-    let client = random.pick(&["", "", "192.0.2.7", "kid"]);
+    let qtype = random.pick(Q_TYPES);
+    let client = random.pick(CLIENTS);
     both.check(host, qtype, client);
 }
 
@@ -779,12 +904,23 @@ fn differential_operations() {
         })
         .max(1);
     let mut random = Random(seed);
+    let exact_sequence = exact_sequence_from_env();
+    if let Some(target) = exact_sequence {
+        for _ in 0..target {
+            skip_sequence_draws(&mut random);
+        }
+    }
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut sequences = 0u32;
     let mut operations = 0u32;
     let mut statuses = BTreeMap::new();
-    while Instant::now() < deadline {
-        eprintln!("sequence {sequences} of seed {seed}");
+    let mut sequence_index = exact_sequence.unwrap_or(0);
+    loop {
+        if exact_sequence.is_none() && Instant::now() >= deadline {
+            break;
+        }
+
+        eprintln!("sequence {sequence_index} of seed {seed}");
         let mut both = Both::new();
         for path in PATHS {
             let content = random.pick(CONTENTS);
@@ -802,6 +938,38 @@ fn differential_operations() {
             }
         }
         sequences += 1;
+        sequence_index = sequence_index.saturating_add(1);
+        if exact_sequence.is_some() {
+            break;
+        }
     }
     eprintln!("operations fuzz: {sequences} sequences, {operations} operations, {statuses:?}");
+}
+
+#[test]
+fn replay_sequence_185_input_is_stable() {
+    let mut random = Random(2026122803);
+    for _ in 0..185 {
+        skip_sequence_draws(&mut random);
+    }
+
+    // This is the RNG state immediately before sequence 185. Keeping it
+    // pinned makes the opt-in replay hook's draw count explicit.
+    assert_eq!(random.0, 0x8b19702ddf60ecc1);
+
+    let initial_contents: Vec<_> = (0..PATHS.len()).map(|_| random.pick(CONTENTS)).collect();
+    assert_eq!(
+        initial_contents,
+        vec![CONTENTS[6], CONTENTS[2], CONTENTS[4], CONTENTS[0]]
+    );
+    assert_eq!(random.below(20), 7);
+}
+
+#[test]
+fn replay_sequence_env_uses_zero_based_u64_indices() {
+    assert_eq!(parse_sequence("0").unwrap(), 0);
+    assert_eq!(parse_sequence("185").unwrap(), 185);
+    assert_eq!(parse_sequence("18446744073709551615").unwrap(), u64::MAX);
+    assert!(parse_sequence("18446744073709551616").is_err());
+    assert!(parse_sequence("not-a-number").is_err());
 }
