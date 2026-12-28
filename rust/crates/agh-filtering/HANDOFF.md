@@ -515,3 +515,32 @@ Exact replay commands (run only after the Cargo lane is released):
 rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/agh-filtering-s7-replay-tmp GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/agh-filtering-s7-replay-gocache sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-filtering --test ops replay_sequence_185_input_is_stable -- --exact --nocapture
 rtk env RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 TMPDIR=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/agh-filtering-s7-replay-tmp GOCACHE=/home/atomic/Documents/Tools/adguardrust/adguardhome-rs/.worktrees/prep-runtime/rust/target/agh-filtering-s7-replay-gocache AGH_FUZZ_SEED=2026122803 AGH_FUZZ_SEQUENCE=185 sh /home/atomic/Documents/Tools/adguardrust/adguardhome-rs/rust/tools/slot.sh cargo test --offline --manifest-path rust/Cargo.toml -p agh-filtering --test ops differential_operations -- --exact --nocapture
 ```
+
+## Read-only publication-order review and sequence 185 plan
+
+- Static comparison: Go `EnableFilters(true)` snapshots and queues work. The
+  single updates worker builds outside `engineLock` and publishes under that
+  lock without a generation check. The ops oracle waits 20 ms after a mutating
+  request and then calls synchronous `EnableFilters(false)`. A build already
+  running in the worker can therefore publish an older snapshot after that
+  synchronous build. This is only a plausible nondeterminism path; the old
+  sequence-185 mismatch JSON was not retained, so it is not a proven cause.
+- Current Rust takes a monotonically increasing generation while holding the
+  list snapshot read lock. `build_and_install` publishes only if that
+  generation is still current. This rejects stale completion; no Rust
+  production change is justified without a reproduced differential mismatch.
+- The deterministic generator makes sequence index 185 exactly 80 operations.
+  A read-only trace of the current xorshift generator gives RNG state
+  `0xb455ff675eafb382` immediately before that sequence and
+  `0xc9b53f4e32e8bc77` after it. The sequence includes filtering mutations at
+  operation indices 0, 1, 5–7, 11–12, 15–16, 18, 21–22, 25, 31, 33–34, 36–37,
+  42–43, 45–46, 48, 50–51, 54–55, 61, 65, 76, and 78. This trace is planning
+  evidence only; rerun `replay_sequence_185_input_is_stable` to verify it in
+  Rust after the Cargo lane opens.
+- After the coordinator releases Cargo, run the pin test first, then run the
+  exact replay command above in 20 fresh test processes, each with a distinct
+  stdout/stderr log under the worktree-local replay TMPDIR. Preserve the first
+  nonzero run's complete mismatch JSON and history. If all runs pass, keep the
+  old mismatch unresolved: its missing payload prevents proving that the
+  historical failure was caused by stale publication or fixed by the replay
+  hook.
