@@ -79,6 +79,7 @@ impl Oracle {
             Op::Yaml => ("yaml", 0, false),
             Op::Load { legacy } => ("load", 0, legacy),
             Op::Migrate { target, legacy } => ("migrate", target, legacy),
+            Op::MigrateLegacyFiles { target } => ("migrate", target, false),
         };
         let request = json!({
             "op": name,
@@ -86,9 +87,11 @@ impl Oracle {
             "target": target,
             "data_dir": match op {
                 Op::Migrate { .. } => format!("{NOWHERE}/data"),
+                Op::MigrateLegacyFiles { .. } => format!("{NOWHERE}/data"),
                 _ => NOWHERE.to_owned(),
             },
             "legacy_no_etc_hosts": legacy,
+            "legacy_files": matches!(op, Op::MigrateLegacyFiles { .. }),
         });
         let stdin = self.stdin.as_mut().unwrap();
         writeln!(stdin, "{request}").unwrap();
@@ -105,7 +108,7 @@ impl Oracle {
         }
 
         let ok = &answer["ok"];
-        let body = if matches!(op, Op::Migrate { .. }) {
+        let body = if matches!(op, Op::Migrate { .. } | Op::MigrateLegacyFiles { .. }) {
             &ok["body"]
         } else {
             ok
@@ -129,6 +132,52 @@ enum Op {
     Yaml,
     Load { legacy: bool },
     Migrate { target: u32, legacy: bool },
+    MigrateLegacyFiles { target: u32 },
+}
+
+fn with_remaining_legacy_files(body: &[u8], names: &[String]) -> String {
+    format!(
+        "{}\n--remaining_legacy_files:{}",
+        String::from_utf8_lossy(body),
+        serde_json::to_string(names).unwrap()
+    )
+}
+
+fn rust_migrate_legacy_files(target: u32, body: &[u8]) -> Outcome {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "agh-config-legacy-files-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ignored = fs::remove_dir_all(&dir);
+    let result = (|| {
+        fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+        for name in ["dnsfilter.txt", "Corefile"] {
+            fs::write(dir.join(name), b"legacy test file\n")
+                .map_err(|e| format!("writing {name}: {e}"))?;
+        }
+
+        let migrator = Migrator {
+            working_dir: dir.clone(),
+            data_dir: format!("{NOWHERE}/data"),
+            legacy_no_etc_hosts: false,
+        };
+        let migrated = migrator
+            .migrate(body, target)
+            .map_err(|e| e.to_string())?;
+        let remaining: Vec<String> = ["dnsfilter.txt", "Corefile"]
+            .into_iter()
+            .filter(|name| dir.join(name).exists())
+            .map(str::to_owned)
+            .collect();
+
+        Ok(with_remaining_legacy_files(&migrated.body, &remaining))
+    })();
+    let _ignored = fs::remove_dir_all(dir);
+
+    result
 }
 
 fn rust(op: &Op, body: &[u8]) -> Outcome {
@@ -158,6 +207,31 @@ fn rust(op: &Op, body: &[u8]) -> Outcome {
                 .map(|m| text(m.body))
                 .map_err(|e| e.to_string())
         }
+        Op::MigrateLegacyFiles { target } => rust_migrate_legacy_files(target, body),
+    }
+}
+
+#[test]
+fn legacy_files_removed_by_v1_and_v2() {
+    let mut go = Oracle::start();
+    let cases: &[(u32, &[u8], &[&str])] = &[
+        (1, b"schema_version: 0\n", &["Corefile"]),
+        (2, b"schema_version: 1\n", &["dnsfilter.txt"]),
+        (2, b"schema_version: 0\n", &[]),
+    ];
+
+    for &(target, body, expected_files) in cases {
+        let op = Op::MigrateLegacyFiles { target };
+        let expected_files_json = serde_json::to_string(expected_files).unwrap();
+        let expected_suffix = format!("--remaining_legacy_files:{expected_files_json}");
+        let go_result = go.call(&op, body);
+        assert!(
+            go_result
+                .as_ref()
+                .is_ok_and(|result| result.ends_with(&expected_suffix)),
+            "Go oracle did not preserve expected remaining legacy files for target {target}: {go_result:?}"
+        );
+        assert_eq!(go_result, rust(&op, body), "target {target}");
     }
 }
 
