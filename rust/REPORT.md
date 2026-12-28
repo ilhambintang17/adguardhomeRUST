@@ -203,3 +203,11 @@ Review independen `39b9c25f`: tanpa P1, tak ada jalan pintas sepihak antara `gos
 - Scope 5 transport: live `s3-dnsproxy` `HEAD 8ee71dd1` memakai `LazyEndpoint` dan memiliki tes constructor socketless; HANDOFF lama yang menyatakan eager binding stale. `plain_proxy_go` pernah gagal 1× lalu lulus 3×, sebab belum diketahui. Go-test map masih kehilangan bootstrap timeout, DoT race/pool/deadline/bootstrap/invalid bootstrap, dan QUIC truncated request. Fuzz 600 s/review/current gates masih perlu dibuktikan ulang.
 - Scope 7 filtering: `prep-runtime` sinkron di `14582d68`; A4 membaca review findings. RSS kemungkinan memerlukan API/storage change pada `agh-urlfilter` di luar crate scope. `set_url` cancellation/refresh race dan stale engine overwrite perlu tes/fix; adapter `agh-dnsforward` merupakan integrasi scope 10. Tidak ada klaim gate atau RAM PASS dari checkpoint baru ini.
 - Scope 9 masih partial di `s1-json` HEAD `96fa4da9`; Rust `older_than` between-row test, full HTTP fields, map Go lengkap, review, fuzz, workspace, dan aarch64 masih open.
+
+## Resume koordinator 2026-12-28: gate pertama setelah checkpoint stop
+
+- Pada root `rust-rewrite` `5d35b744`, worktree utama dan semua worktree terdaftar bersih; tidak ada proses Cargo/Rust/Go/fuzz saat mulai.
+- Perintah gate tanpa flag pelonggar: `RUSTUP_TOOLCHAIN=1.97 CARGO_BUILD_JOBS=2 sh rust/tools/slot.sh sh rust/tools/gate.sh`. Hasil dalam sandbox standar: exit 101; 156 lulus, 7 gagal, 1 ignored, 16 suite.
+- Ketujuh kegagalan ada di `agh-dnscrypt --lib` dan berasal dari bind socket yang ditolak `Operation not permitted` (tes TCP/UDP lokal dan klien TCP). Log ada di `rust/target/coord/test.log`. Ini bukan bukti mismatch protokol; gate tetap GAGAL dan belum PASS.
+- `rtk proxy unshare -Urnm true` gagal di sandbox standar dengan `Operation not permitted`. Preflight yang sama dengan akses namespace terisolasi yang disetujui keluar 0. Gate harus dijalankan ulang setelah pekerjaan aktif selesai, dalam namespace yang diizinkan dan tanpa skip.
+- Tepat tiga subagent aktif untuk DHCP, bbolt, dan DNSCrypt sesuai instruksi pengguna terbaru. Mereka bekerja di worktree masing-masing; hasil menunggu verifikasi koordinator dan review independen.

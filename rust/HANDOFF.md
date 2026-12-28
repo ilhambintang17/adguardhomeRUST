@@ -78,3 +78,11 @@ python3 rust/bench/bench.py go=bin/agh-go goslice=bin/goslice rust=<binary> --li
 - Scope 3b bbolt, `.worktrees/s-bbolt`, WIP `b07a4744` adds a Go sparse-file oracle and constrained-child regression for huge overflow spans. No Go or Rust test was run and no production fix is present; review's possible unbounded allocation remains open.
 - The workspace gate log remains 334 passed / 8 failed / 1 ignored / 34 suites; the two failures are `agh-dnscrypt --lib` loopback permission and `agh-slice::same_replies_as_goslice` spawn ENOENT. A4 could not identify the missing executable from the retained log; `strace` of the focused parity test is the next diagnostic. The rootless `uid_map` gate failure was separately observed in the DNSForward worktree.
 - Stop checkpoint: main `rust-rewrite` is at `b2395f5b` before this final stop-doc commit. All three subagents were interrupted; `ps` showed no Cargo, rustc, Go test or fuzz process. Worktrees were saved with WIP/docs commits above; none of these scopes is merged based on this checkpoint. Four runtime slots include the coordinator, so at most three subagents can run concurrently.
+
+## Resume aktual koordinator 2026-12-28
+
+- Root branch `rust-rewrite` HEAD `5d35b744`; root dan semua worktree bersih saat pemeriksaan. Tidak ada proses Cargo/Rust/Go/fuzz sebelum gate.
+- Gate awal dijalankan sendirian tanpa skip: exit 101, 156 lulus / 7 gagal / 1 ignored / 16 suite. Semua 7 kegagalan berada pada tes listener/client TCP DNSCrypt dengan `Operation not permitted`. Log: `rust/target/coord/test.log`. Namespace preflight default juga ditolak; preflight namespace terisolasi dengan akses yang disetujui lulus. Jangan menyebut gate PASS; jalankan ulang setelah slot build bebas.
+- Instruksi pengguna terbaru menetapkan tepat 3 subagent aktif dan mengesampingkan angka 5 pada prompt lama. Tiga agen aktif: DHCP di `prep-dhcp`, bbolt di `s-bbolt`, DNSCrypt di `s5-dnscrypt`.
+- Tugas aktif: DHCP menjalankan dan memperbaiki regresi opsi DHCPv6 lalu fuzz 600 detik pasca-perubahan; bbolt membuktikan/memperbaiki alokasi sparse overflow tanpa batas format sembarang; DNSCrypt menambah fuzz UDP timed dan menutup kasus peta tes.
+- Tidak ada scope baru yang digabung. Klaim PASS dari agen menunggu verifikasi koordinator; setelah agen selesai, alihkan slot ke review independen atau scope terbuka berikutnya.

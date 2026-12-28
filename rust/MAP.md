@@ -24,3 +24,15 @@ Tujuan: core AdGuard Home dalam Rust dengan perilaku sama, DNS lebih cepat, RAM 
 | 13 | Integrasi | semua | terbuka | semua |
 
 Di luar lingkup: `internal/next`, `scripts/`, Windows, macOS, BSD.
+
+## Resume koordinator 2026-12-28
+
+Instruksi pengguna terbaru: tepat 3 subagent aktif; instruksi lima agen dalam dokumen historis tidak berlaku untuk run ini. Worktree bersih saat resume, HEAD utama `5d35b744`.
+
+| Aktif | Worktree | Tugas |
+|---|---|---|
+| 1 | `prep-dhcp` | Jalankan regresi DHCPv6 baru, perbaiki mismatch live-Go, lalu fuzz 600 detik setelah perubahan terakhir. |
+| 2 | `s-bbolt` | Verifikasi oracle/test sparse overflow dan perbaiki risiko alokasi tanpa menolak format yang Go baca. |
+| 3 | `s5-dnscrypt` | Tambah fuzz UDP ke loop timed, tutup kasus Go-map yang bisa dijangkau, lalu jalankan fuzz 600 detik. |
+
+Gate awal setelah stop: exit 101 (156 lulus, 7 gagal, 1 ignored, 16 suite); 7 kegagalan DNSCrypt socket/listener `Operation not permitted` di sandbox standar. Bukti lengkap ada di `REPORT.md`; gate belum PASS.
