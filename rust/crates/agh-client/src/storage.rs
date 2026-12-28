@@ -616,8 +616,8 @@ impl Storage {
 
         let mut state = self.state();
         // Go serializes reading the snapshot with replacing runtime DHCP data.
-        state.runtime.clear_source(Source::Dhcp);
         let leases = leases();
+        state.runtime.clear_source(Source::Dhcp);
         for (ip, host) in leases {
             state.runtime.set_info(ip, Source::Dhcp, vec![host]);
         }

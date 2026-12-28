@@ -143,6 +143,21 @@ parser's error texts are not covered.
 - Workspace-wide test and clippy after the latest changes; package-level gates
   and Scope8 differential fuzz passed as recorded above.
 
+## Coordinator stop checkpoint
+
+- Branch `prep-dhcp` was at `8d7d7eeb` before this stop. The worktree has one
+  uncommitted source edit in `src/storage.rs` that moves `leases()` before
+  `clear_source(Source::Dhcp)`. This is an intentional RED setup only; no test
+  was run on this temporary ordering and it is not a parity claim.
+- The committed implementation at `ae1b4875` clears DHCP data before calling
+  the lease provider. The public panic regression and recorded package/fuzz
+  results above apply to the committed source, but have not been rerun by the
+  coordinator after the latest test-first setup.
+- Next: run the exact focused panic test on the RED setup, restore the
+  Go-compatible order, prove GREEN, then rerun package gates and a fresh
+  600-second differential fuzz after the last source change. Obtain an
+  independent review and update `rust/REPORT.md` before merge.
+
 ## IPSET notes (unchanged)
 
 - IP set manager core: Go-compatible configuration parsing, most-specific
