@@ -31,6 +31,24 @@ Go source: `internal/filtering` with `hashprefix`, `rewrite`, `rulelist`,
 | `safesearch_test.go::TestDefault_Update` | `tests/filtering.rs::safe_search_disabled_and_update` |
 | `rewritehttp_test.go`, `http_internal_test.go` | scope 12; the operations behind them are in `tests/updates.rs` and `tests/ops.rs` |
 
+## Route-level cases still owned by Scope 12
+
+The following Go tests exercise HTTP handlers that are not part of
+`agh-filtering`; the handler behavior must be represented by the `agh-home`
+oracle and must not be counted as covered by the crate-only state tests above:
+
+| Go test | Required Rust route coverage |
+|---|---|
+| `http_internal_test.go::TestDNSFilter_handleSettings` | `agh-home` filtering settings route: request validation, status/body, and persisted config. |
+| `http_internal_test.go::TestDNSFilter_handleSafeBrowsingStatus` | `agh-home` safe-browsing status route and response encoding. |
+| `http_internal_test.go::TestDNSFilter_handleParentalStatus` | `agh-home` parental status route and response encoding. |
+| `http_internal_test.go::TestDNSFilter_HandleCheckHost` | `agh-home` check-host request parsing, filtering result encoding, and errors. |
+| `rewritehttp_test.go::TestDNSFilter_HandleRewriteHTTP`, `TestDNSFilter_HandleRewriteHTTP_errors`, `TestDNSFilter_HandleRewriteSettings` | `agh-home` rewrite CRUD/settings routes, HTTP status/body, and persisted config. |
+
+These are still open until Scope 12 adds a Rust route oracle and runs it against
+the live Go handlers. `agh-filtering` behavior tests only cover the underlying
+filter/rewrite operations.
+
 ## Differential tests
 
 | Rust test | Go oracle | Compares |

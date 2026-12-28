@@ -435,3 +435,17 @@ Differential fuzz against Go, 0 differences:
 - RSS/performance measurement is still pending and was intentionally deferred
   until all builds are idle. Workspace formatting still includes the unrelated
   `agh-urlfilter/tests/oracle.rs:1600` difference; no fix was made here.
+
+## Coordinator resume run (author evidence; not yet coordinator-verified)
+
+- At clean worktree HEAD `195e350b`, parser differential fuzz passed with the
+  exact command (via `rust/tools/slot.sh`, toolchain 1.97,
+  `CARGO_BUILD_JOBS=2`):
+  `AGH_FUZZ_SECS=600 AGH_FUZZ_SEED=2026122801 cargo test --offline --manifest-path rust/Cargo.toml -p agh-filtering --lib download::tests::differential_parser_fuzz -- --exact --nocapture`
+  Result: 600.13 s, 1,950,860 cases, 0 mismatch/crash, exit 0. The worktree
+  root lacks Cargo.toml, so an earlier attempt without `--manifest-path`
+  exited 101 before compilation and produced no campaign result.
+- This is author-run evidence and remains unverified by the coordinator.
+  Fresh 600 s `check_host` and operations campaigns remain open (seeds
+  `2026122802` and `2026122803`). Current package gates, aarch64, RSS/rebuild
+  measurement, and independent review are also open.
