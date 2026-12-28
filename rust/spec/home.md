@@ -2,9 +2,9 @@
 
 This document plans `agh-home` and its admin HTTP surface. It is an ownership
 and evidence map, not an implementation or PASS claim. The source of truth for
-the complete route inventory and current app-case counts is
-[`FEATURES.md`](../FEATURES.md); it lists 73 HTTP route IDs, currently 0/73
-proven.
+the complete route inventory is [`FEATURES.md`](../FEATURES.md). It lists 73
+HTTP route IDs; its app-case counts predate the three records added below and
+must be regenerated. None of these additions is a PASS claim.
 
 Keep the scope boundary clear:
 
@@ -137,21 +137,28 @@ written config/session/database state as well as the immediate response.
 
 | Route group | Existing Go tests to port or preserve | Oracle cases still required |
 |---|---|---|
-| W1 install/auth/profile/mobileconfig/static | `internal/home/{authhttp_internal_test.go,authglinet_internal_test.go,authratelimiter_internal_test.go,auth_internal_test.go,profilehttp_internal_test.go,mobileconfig_internal_test.go,doh_internal_test.go}`; `TestAuthMiddlewareDefault`, `TestAuthMiddlewareDefault_public`, `TestAuthMiddlewareGLiNet`, `TestAuth_ServeHTTP_firstRun`, `TestAuth_ServeHTTP_auth`, `TestAuth_ServeHTTP_logout`, `TestAuth_UsersList`, all `TestAuthRateLimiter_*`, both `TestWeb_Handle*Profile`, both `TestMobileConfigHandler_*`, `TestWebAPI_wrapMux`. | Run auth and install differential tools (`authdiff.py`, `installdiff.py`) against the built Rust binary. Add a real first-run `configure` → restart → configured route case; test install-only routes after setup and public mobileconfig paths. `ANY /control/install/configure` currently has no app-case. |
+| W1 install/auth/profile/mobileconfig/static | `internal/home/{authhttp_internal_test.go,authglinet_internal_test.go,authratelimiter_internal_test.go,auth_internal_test.go,profilehttp_internal_test.go,mobileconfig_internal_test.go,doh_internal_test.go}`; `TestAuthMiddlewareDefault`, `TestAuthMiddlewareDefault_public`, `TestAuthMiddlewareGLiNet`, `TestAuth_ServeHTTP_firstRun`, `TestAuth_ServeHTTP_auth`, `TestAuth_ServeHTTP_logout`, `TestAuth_UsersList`, all `TestAuthRateLimiter_*`, both `TestWeb_Handle*Profile`, both `TestMobileConfigHandler_*`, `TestWebAPI_wrapMux`. | Run auth and install differential tools (`authdiff.py`, `installdiff.py`) against the built Rust binary. `1158-install-configure-post-install` checks the configured-state 404 only; it does not prove first-run configuration, config write, restart, or re-registration. `installdiff.py` remains required. |
 | W2 DNS/access/clients/filtering | `internal/dnsforward/http_internal_test.go` (`TestDNSForwardHTTP_handleGetConfig`, `TestDNSForwardHTTP_handleSetConfig`, upstream-file cases, `TestServer_HandleTestUpstreamDNS`); `internal/home/clientshttp_internal_test.go` (`TestClientsContainer_HandleAddClient`, `HandleDelClient`, `HandleUpdateClient`, `HandleSearchClient`); `internal/filtering/http_internal_test.go` (`TestDNSFilter_handleFilteringSetURL`, `handleSettings`, `handleSafeBrowsingStatus`, `handleParentalStatus`, `HandleCheckHost`); `internal/filtering/rewritehttp_test.go` (`TestDNSFilter_HandleRewriteHTTP`, `_errors`, `HandleRewriteSettings`). | Preserve app-cases for each route, including malformed JSON/types, missing targets, null vs empty fields, no-auth and wrong-method cases. Assert add/update/remove/refresh effects with local rule-list stubs; exercise the registered `/control/filtering/check_host` route in addition to the direct-handler Go test. Keep `dnsforward_script` and `filter_check` algorithm proof in `runtime.md`, separate from API proof. |
-| W3 querylog/stats/DHCP/TLS/status/update | `internal/querylog/http_internal_test.go` (`TestQuerylog_HandleQueryLog_reasonSearchCriterion`, `TestQuerylog_ParseSearchParams_pagination`); `internal/stats/http_internal_test.go` (`TestHandleStatsConfig`, `TestStatsCtx_handleStats`); `internal/dhcpd/http_unix_internal_test.go` (`TestServer_handleDHCPStatus`, `TestServer_HandleUpdateStaticLease`, validation) and Windows `TestServer_notImplemented`; `internal/home/web_internal_test.go` (`TestWebAPI_HandleTLSConfigure`, busy-port, status, validation, TLS validate). | Preserve app-cases and state checks for querylog/stats updates/reset and DHCP lease/config mutations. Add a deterministic `/control/dhcp/interfaces` response case; `FEATURES.md` currently has no app-case for it. Add `/control/update` disabled/no-network/no-file-change proof; that route also currently has no app-case. Do not call the updater. |
+| W3 querylog/stats/DHCP/TLS/status/update | `internal/querylog/http_internal_test.go` (`TestQuerylog_HandleQueryLog_reasonSearchCriterion`, `TestQuerylog_ParseSearchParams_pagination`); `internal/stats/http_internal_test.go` (`TestHandleStatsConfig`, `TestStatsCtx_handleStats`); `internal/dhcpd/http_unix_internal_test.go` (`TestServer_handleDHCPStatus`, `TestServer_HandleUpdateStaticLease`, validation) and Windows `TestServer_notImplemented`; `internal/home/web_internal_test.go` (`TestWebAPI_HandleTLSConfigure`, busy-port, status, validation, TLS validate). The three new direct Go route tests are listed in [`oracle/home/GO-TEST-MAP.md`](../oracle/home/GO-TEST-MAP.md). | `1156-dhcp-interfaces` expects `{}` only in a loopback-only network namespace; it must not become a host-interface golden. `1157-update-disabled` expects the 400 disabled response; the pending direct Go oracle checks for update/restart side effects. Do not regenerate that case by posting to the Go application binary. |
 | W4 application shell and CLI | `internal/home/options_internal_test.go` (`TestParse*`, `TestOptsToArgs`), `optionsdeprecated_internal_test.go::TestFilterNoOpOpts`, startup/config oracle, `doh_internal_test.go::TestWebAPI_wrapMux`, signal lifecycle coverage where injectable. | Exercise CLI precedence, `--check-config`, service flags, shutdown/reload signals, log target/format and embedded asset fallback with deterministic temp paths. Run `rust-anything app replay . --build <binary>` at 100%; run Playwright `client_v2/tests/e2e` against Rust without editing `client_v2/`. Verify the built binary runs without Go, Node or files from `Adguardhome/`. |
 
-There are three route IDs with no app-case at this checkpoint:
+The three route gaps from the previous map now have configured-state app-case
+records, but those records are not all sufficient route proof:
 
-1. `GET /control/dhcp/interfaces`: host interface enumeration is environment
-   dependent. Use a Go injection seam or an isolated, fixed interface namespace;
-   do not freeze the developer machine's interface list as a golden response.
-2. `POST /control/update`: add a local deterministic case proving disabled
-   response and absence of update/download/restart side effects. Never contact
-   the public update service or install a release.
-3. `ANY /control/install/configure`: cover the full first-run write and restart
-   transition, not just the separate get-addresses/check-config calls.
+1. `GET /control/dhcp/interfaces`: `1156-dhcp-interfaces` expects `{}` only
+   in a loopback-only network namespace. Never freeze host interface output.
+2. `POST /control/update`: `1157-update-disabled` expects status 400 and
+   `update request isn't allowed now`. The direct Go oracle is intended to
+   check the config bytes and working directory remain unchanged. Never
+   contact the update service, install a release, or invoke `Updater.Update`.
+3. `ANY /control/install/configure`: `1158-install-configure-post-install`
+   checks the post-install 404 only. First-run validation has a separate Go
+   oracle test; the route stays unproven until a case covers full config write,
+   restart, and control-route re-registration. `installdiff.py` remains open.
+
+`rust/FEATURES.md` has not been regenerated after adding these cases. Run
+`python3 rust/tools/features.py` after the oracle cases are reviewed; app-case
+presence alone is not PASS evidence.
 
 The route table in `FEATURES.md` remains the exhaustive checklist. Every one of
 its 73 rows needs a passing route-level case; app replay alone does not replace

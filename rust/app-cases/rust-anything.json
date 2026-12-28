@@ -1177,6 +1177,9 @@
     "1153-login-limit",
     "1154-login-limit",
     "1155-login-limit",
+    "1156-dhcp-interfaces",
+    "1157-update-disabled",
+    "1158-install-configure-post-install",
     "example-001-get-control"
   ]
 }
